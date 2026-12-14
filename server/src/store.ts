@@ -42,6 +42,7 @@ export type Chat = {
 };
 
 export type Entry =
+  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
   | { kind: 'user'; text: string; images?: string[] }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
@@ -63,7 +64,7 @@ export type Entry =
       /** Ход остановлен тобой («Стоп»), а не упал. */
       stopped?: boolean;
       subtype: string;
-      costUsd: number;
+      costUsd?: number;
       durationMs: number;
       numTurns: number;
       errors?: string[];

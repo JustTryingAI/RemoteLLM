@@ -90,6 +90,10 @@ export class Runtime {
         const type = sniffImage(data);
         return type ? this.media.save(data, type) : undefined;
       },
+      saveImageFile: (cwd, file) => {
+        const image = readImageFile(file, cwd, [cwd, ...this.cfg.imageRoots]);
+        return this.media.save(image.data, image.type);
+      },
     });
     this.engines.set(id, engine);
     if (engine.recentDirs) registerDirSource(() => engine.recentDirs!());
@@ -331,11 +335,12 @@ export class Runtime {
         if (model !== this.store.get(chatId)?.model) this.store.update(chatId, { model });
       },
       ask: (request, signal) => this.ask(chatId, request, signal),
-      turnEnd: (r) => {
+      turnEnd: (r, queued) => {
         const stopped = !!live.interrupted;
         live.interrupted = false;
         const ok = r.ok || stopped;
-        const total = r.totalCostUsd ?? (this.store.get(chatId)?.costUsd ?? 0) + r.costUsd;
+        const prior = this.store.get(chatId)?.costUsd;
+        const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
         this.store.append(chatId, {
           kind: 'result',
           ok,
@@ -346,8 +351,8 @@ export class Runtime {
           numTurns: r.numTurns,
           ...(r.errors?.length && !stopped ? { errors: r.errors } : {}),
         });
-        this.store.update(chatId, { status: ok ? 'idle' : 'error', unread: true, costUsd: total });
-        this.armIdle(live);
+        this.store.update(chatId, { status: queued ? 'working' : ok ? 'idle' : 'error', unread: !queued, costUsd: total });
+        if (!queued) this.armIdle(live);
       },
       context: (summary) => {
         if (this.store.get(chatId)) this.store.update(chatId, { context: summary });
