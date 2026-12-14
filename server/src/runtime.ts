@@ -83,6 +83,10 @@ export class Runtime {
         const type = sniffImage(data);
         return type ? this.media.save(data, type) : undefined;
       },
+      saveImageFile: (cwd, file) => {
+        const image = readImageFile(file, cwd, [cwd, ...this.cfg.imageRoots]);
+        return this.media.save(image.data, image.type);
+      },
     });
     this.engines.set(id, engine);
     if (engine.recentDirs) registerDirSource(() => engine.recentDirs!());

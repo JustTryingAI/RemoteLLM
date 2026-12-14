@@ -4,6 +4,7 @@ import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
 import { projectHooks, type HookChange } from './hooks.js';
+import { compactAt, windowModels, type WindowConfig } from './window.js';
 
 type CodexOptions = SessionOptions & { fullAuto?: boolean; fullAccess?: boolean };
 
@@ -20,6 +21,8 @@ function turnInput(text: string, images: OutgoingImage[]) {
 }
 
 class CodexSession implements EngineSession {
+  private catalog: Awaited<ReturnType<typeof windowModels>> = [];
+  private windowConfig?: WindowConfig;
   private rpc: Rpc;
   private thread?: Thread;
   private queue: Prompt[] = [];
@@ -30,7 +33,7 @@ class CodexSession implements EngineSession {
   private stopTimer?: NodeJS.Timeout;
   readonly done: Promise<void>;
 
-  constructor(private opts: CodexOptions, run: Launch) {
+  constructor(private opts: CodexOptions, run: Launch, private context: EngineContext) {
     this.rpc = new Rpc(run(opts.cwd), (msg) => this.receive(msg));
     this.done = this.rpc.done.finally(() => this.cleanup());
     void this.open().catch((err) => this.rpc.fail(err));
@@ -41,6 +44,16 @@ class CodexSession implements EngineSession {
     if (this.closing) return;
     const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const { resume, sessionId, cwd } = this.opts;
+    const [catalog, settings] = await Promise.all([
+      windowModels(),
+      this.rpc.call<{ config: WindowConfig }>('config/read', { cwd }).catch(() => undefined),
+    ]);
+    this.catalog = catalog;
+    if (settings?.config) {
+      const { model_context_window, model_auto_compact_token_limit, model_auto_compact_token_limit_scope } = settings.config;
+      this.windowConfig = { model_context_window, model_auto_compact_token_limit, model_auto_compact_token_limit_scope };
+    }
+    if (this.closing) return;
     this.thread = await this.rpc.call<Thread>(resume ? 'thread/resume' : 'thread/start', {
       ...(resume ? { threadId: sessionId, excludeTurns: true } : {}), cwd, sandbox, approvalPolicy, approvalsReviewer,
     });
@@ -80,7 +93,10 @@ class CodexSession implements EngineSession {
     }
     const model = this.opts.model ?? this.thread.model;
     const effort = this.opts.effort ?? this.thread.reasoningEffort;
-    const active: Active = { key: next.key, model, effort, started: Date.now(), items: new Items(this.opts.events), stopping: false };
+    const active: Active = {
+      key: next.key, model, effort, started: Date.now(), stopping: false,
+      items: new Items(this.opts.events, this.context, this.opts.cwd),
+    };
     this.active = active;
     const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const input = turnInput(next.text, next.images);
@@ -133,8 +149,11 @@ class CodexSession implements EngineSession {
         this.opts.events.context(undefined);
         return;
       }
+      const meta = this.catalog.find(m => m.slug === a.model);
       this.opts.events.context({
         totalTokens, maxTokens, model: a.model, effort: a.effort, at: new Date().toISOString(),
+        modelWindow: meta?.max_context_window ?? meta?.context_window,
+        compactAt: compactAt(maxTokens, meta, this.windowConfig),
         percentage: Math.min(100, Math.round(totalTokens * 100 / maxTokens)),
       });
     } else if (method === 'turn/completed' && turn) {
@@ -250,7 +269,7 @@ export class CodexEngine implements Engine {
   }
 
   start(opts: CodexOptions): CodexSession {
-    return new CodexSession({ ...opts }, this.run);
+    return new CodexSession({ ...opts }, this.run, this.ctx);
   }
 
   async models(): Promise<ModelView[]> {

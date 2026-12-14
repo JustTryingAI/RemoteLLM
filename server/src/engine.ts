@@ -42,7 +42,10 @@ export type ModelView = {
 
 export type OutgoingImage = { type: ImageType; data: Buffer };
 
-export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string; model?: string; effort?: string };
+export type ContextSummary = {
+  percentage: number; totalTokens: number; maxTokens: number; at: string;
+  model?: string; effort?: string; modelWindow?: number; compactAt?: number;
+};
 
 /** Подробная заполненность контекста (как /context). Всё, кроме summary, необязательно. */
 export type ContextDetail = {
@@ -199,4 +202,5 @@ export type EngineContext = {
   anyProjectDir: () => string | undefined;
   /** Сохранить картинку из ответа агента в медиатеку; вернёт id для записи в ленте. */
   saveImage: (data: Buffer) => string | undefined;
+  saveImageFile?: (cwd: string, file: string) => string | undefined;
 };

@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { test, type TestContext } from 'node:test';
 import { CodexEngine } from '../src/engines/codex/index.js';
+import { compactAt } from '../src/engines/codex/window.js';
 import type { Launch } from '../src/engines/codex/rpc.js';
 import type { PermissionReply, SessionEvents, TurnResult } from '../src/engine.js';
 import type { Entry } from '../src/store.js';
@@ -56,6 +57,8 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   const threadId = resume ? 'old' : 'new';
   async function open() {
     await p.init();
+    const read = await p.next('config/read');
+    p.send({ id: read.id, result: { config: {} } });
     const m = await p.next(resume ? 'thread/resume' : 'thread/start');
     assert.equal(m.params.cwd, process.cwd());
     assert.equal(m.params.sandbox, fullAuto && fullAccess ? 'danger-full-access' : fullAuto ? 'workspace-write' : 'read-only');
@@ -77,6 +80,17 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
 }
 
 const timeout = { timeout: 5000 };
+
+test('порог сжатия учитывает доступное окно и явную настройку', () => {
+  const model = { slug: 'fixture', max_context_window: 872000, effective_context_window_percent: 95 };
+  const cfg = { model_context_window: 1000000 };
+  assert.equal(compactAt(828400, model, cfg), 784800);
+  assert.equal(compactAt(828400, model, { ...cfg, model_auto_compact_token_limit: 300000 }), 300000);
+  assert.equal(compactAt(828400, model, { ...cfg, model_auto_compact_token_limit: 999999 }), 784800);
+  assert.equal(compactAt(828400, model, { ...cfg, model_auto_compact_token_limit_scope: 'body_after_prefix' }), undefined);
+  assert.equal(compactAt(200000, model, cfg), undefined);
+  assert.equal(compactAt(828400, undefined, cfg), undefined);
+});
 
 test('смена настроек между ходами затрагивает уже поставленное в очередь сообщение', timeout, async t => {
   const p = session(t);
