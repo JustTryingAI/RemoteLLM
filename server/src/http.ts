@@ -224,12 +224,23 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     {
       method: 'GET',
       pattern: /^\/api\/models$/,
-      handler: () => runtime.models(),
+      handler: ({ url }) => runtime.models(url.searchParams.get('chatId') ?? undefined),
     },
     {
       method: 'GET',
       pattern: /^\/api\/connect-info$/,
       handler: async () => ({ tailscale: await tailscaleInfo(cfg.port) }),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/chats\/([\w-]+)\/(full-auto|full-access)$/,
+      handler: ({ params, body }) => {
+        const b = obj(body);
+        if (b.confirmed !== true) throw new HttpError(400, 'Подтвердите включение режима «Авто»');
+        const fullAccess = params[1] === 'full-access';
+        if (fullAccess && b.scope !== 'full-access') throw new HttpError(400, 'Подтвердите полный доступ к файлам и сети');
+        return view(runtime.enableFullAuto(params[0], reqString(b.projectId, 'projectId'), reqString(b.engineId, 'engineId'), fullAccess));
+      },
     },
     {
       method: 'POST',

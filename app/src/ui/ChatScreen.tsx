@@ -5,7 +5,7 @@ import { cost } from '../format';
 import { back } from '../router';
 import { actions, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
-import { Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
+import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
@@ -30,7 +30,7 @@ function ChatMenu({
 }) {
   const [view, setView] = useState<'menu' | 'rename' | 'about'>('menu');
   const [models, setModels] = useState<ModelInfo[]>();
-  useEffect(() => void actions.models().then(setModels, () => undefined), []);
+  useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
   const [title, setTitle] = useState(chat.title);
   const [error, setError] = useState('');
   const busy = chat.status === 'working' || chat.status === 'waiting';
@@ -98,7 +98,7 @@ function ChatMenu({
           <Icon name="shield" />
           <span class="menu__text">
             Режим разрешений
-            <span class="menu__value">{modeInfo(chat.permissionMode).title}</span>
+            <span class="menu__value">{chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}</span>
           </span>
           <Icon name="chevron" />
         </button>
@@ -110,14 +110,16 @@ function ChatMenu({
           </span>
           <Icon name="chevron" />
         </button>
-        <button type="button" class="menu__item" onClick={onContext}>
-          <Icon name="layers" />
-          <span class="menu__text">
-            Контекст
-            <span class="menu__value">{chat.context ? `Занято ${chat.context.percentage}%` : 'Пока нет данных'}</span>
-          </span>
-          <Icon name="chevron" />
-        </button>
+        {chat.agent?.canShowContext !== false && (
+          <button type="button" class="menu__item" onClick={onContext}>
+            <Icon name="layers" />
+            <span class="menu__text">
+              Контекст
+              <span class="menu__value">{chat.context ? `Занято ${chat.context.percentage}%` : 'Пока нет данных'}</span>
+            </span>
+            <Icon name="chevron" />
+          </button>
+        )}
         <button type="button" class="menu__item" onClick={() => setView('rename')}>
           <Icon name="edit" /> Переименовать
         </button>
@@ -422,6 +424,8 @@ export function ChatScreen({ id }: { id: string }) {
   }
 
   const perms = pendingPermissions(entries, chat.pendingPermissions);
+  const nextMode = chat.nextSettings?.mode ?? chat;
+  const next = chat.nextSettings;
   const working = chat.status === 'working' || chat.status === 'waiting';
 
   return (
@@ -431,7 +435,10 @@ export function ChatScreen({ id }: { id: string }) {
         <button type="button" class="chat-head__titles" onClick={() => setSheet('title')} aria-label={chat.title}>
           <Avatar name={projectName} small />
           <span class="chat-head__text">
-            <span class="chat-head__title">{chat.title}</span>
+            <span class="chat-head__title">
+              {chat.fullAuto && <span class="status--waiting">{AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title} · </span>}
+              {chat.title}
+            </span>
             <span class="chat-head__sub" aria-live="polite">
               <span class="chat-head__project">{projectName}</span>
               <span aria-hidden="true">·</span>
@@ -487,7 +494,7 @@ export function ChatScreen({ id }: { id: string }) {
           <PermissionCard
             key={perms[0].requestId}
             perm={perms[0]}
-            agentName={agent.name}
+            agent={agent}
             index={0}
             total={perms.length}
             offline={offline}
@@ -519,13 +526,14 @@ export function ChatScreen({ id }: { id: string }) {
       )}
       {sheet === 'model' && (
         <ModelSheet
-          value={chat.modelChoice ?? ''}
-          effort={chat.effort ?? ''}
+          chat={chat}
+          value={next?.model !== undefined ? next.model ?? '' : chat.modelChoice ?? ''}
+          effort={next?.effort !== undefined ? next.effort ?? '' : chat.effort ?? ''}
           offline={offline}
-          note={working ? 'Текущий ход доработает на прежней модели, новая — со следующего сообщения.' : undefined}
+          note={working && agent.settingsBetweenTurns ? 'Модель и усилие изменятся после текущего хода.' : undefined}
           onApply={async (m, e) => {
             await actions.setModel(chat.id, m, e);
-            rememberModel(m, e);
+            rememberModel(agent.id, m, e);
           }}
           onClose={() => setSheet('none')}
         />
@@ -533,12 +541,18 @@ export function ChatScreen({ id }: { id: string }) {
       {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
       {sheet === 'mode' && (
         <ModeSheet
-          value={chat.permissionMode}
+          agent={agent}
+          auto={agent.canFullAuto ? {
+            project: projectName, enabled: !!nextMode.fullAuto, full: nextMode.fullAccess,
+            working: working && !!agent.settingsBetweenTurns,
+            enable: async full => { await actions.enableFullAuto(chat.id, chat.projectId, agent.id, full); },
+          } : undefined}
+          value={nextMode.permissionMode}
           pending={perms.length > 0}
           offline={offline}
           onApply={async (m) => {
             await actions.setMode(chat.id, m);
-            rememberMode(m);
+            rememberMode(agent, m);
           }}
           onClose={() => setSheet('none')}
         />
@@ -547,7 +561,7 @@ export function ChatScreen({ id }: { id: string }) {
         <Sheet title="Название чата" onClose={() => setSheet('none')}>
           <p style={{ margin: 0 }}>{chat.title}</p>
           <p class="sheet__note">
-            {projectName} · режим: {modeInfo(chat.permissionMode).title}
+            {projectName} · режим: {chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}
           </p>
         </Sheet>
       )}

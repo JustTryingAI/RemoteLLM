@@ -1,0 +1,345 @@
+import { strict as assert } from 'node:assert';
+import { spawn } from 'node:child_process';
+import { test, type TestContext } from 'node:test';
+import { CodexEngine } from '../src/engines/codex/index.js';
+import { compactAt } from '../src/engines/codex/window.js';
+import type { Launch } from '../src/engines/codex/rpc.js';
+import type { PermissionReply, SessionEvents, TurnResult } from '../src/engine.js';
+import type { Entry } from '../src/store.js';
+
+// Дочерний процесс отражает строки в обе стороны через IPC. Родитель играет роль
+// app-server, чтобы проверять реальные каналы stdin/stdout без аккаунта и запросов к модели.
+function peer(t: TestContext) {
+  const child = spawn(process.execPath, ['-e', `
+    process.on('message', m => process.stdout.write(JSON.stringify(m) + '\\n'));
+    require('node:readline').createInterface({input: process.stdin})
+      .on('line', l => process.send(JSON.parse(l))).on('close', () => process.exit(0));
+  `], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  const messages: { id: number; method: string; params: Record<string, unknown>; result?: unknown; error?: unknown }[] = [];
+  let wake: (() => void) | undefined;
+  child.on('message', (m: typeof messages[number]) => { messages.push(m); wake?.(); });
+  const send = (msg: object) => child.send(msg);
+  async function next(method?: string) {
+    if (!messages.length) await new Promise<void>((resolve) => { wake = resolve; });
+    const m = messages.shift()!;
+    if (method) assert.equal(m.method, method);
+    return m;
+  }
+  async function init() {
+    const { id } = await next('initialize');
+    send({ id, result: {} });
+    await next('initialized');
+  }
+  const engine = new CodexEngine({ anyProjectDir: () => undefined, saveImage: () => undefined }, () => child as ReturnType<Launch>);
+  return { engine, next, send, init, messages, child };
+}
+
+function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], fullAuto = false, fullAccess = false) {
+  const p = peer(t);
+  const history: Entry[] = [];
+  const deltas: string[] = [];
+  const ends: (TurnResult & { queued?: boolean })[] = [];
+  const ids: string[] = [];
+  const contexts: Parameters<SessionEvents['context']>[0][] = [];
+  const s = p.engine.start({
+    cwd: process.cwd(), sessionId: 'old', resume, fullAuto, fullAccess, permissionMode: 'default', effort: 'medium',
+    events: {
+      started: (info) => ids.push(info.sessionId),
+      entry: (e) => history.push(e),
+      delta: (text) => deltas.push(text),
+      turnEnd: (r, queued) => ends.push({ ...r, queued }),
+      ask: ask ?? (async () => ({ decision: 'deny', always: false })),
+      activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
+    },
+  });
+  t.after(() => s.close(0));
+  const threadId = resume ? 'old' : 'new';
+  async function open() {
+    await p.init();
+    const read = await p.next('config/read');
+    p.send({ id: read.id, result: { config: {} } });
+    const m = await p.next(resume ? 'thread/resume' : 'thread/start');
+    assert.equal(m.params.cwd, process.cwd());
+    assert.equal(m.params.sandbox, fullAuto && fullAccess ? 'danger-full-access' : fullAuto ? 'workspace-write' : 'read-only');
+    assert.equal(m.params.approvalPolicy, fullAuto ? 'never' : 'on-request');
+    assert.equal(m.params.approvalsReviewer, 'user');
+    assert.equal(m.params.threadId, resume ? threadId : undefined);
+    p.send({ id: m.id, result: { thread: { id: threadId }, model: 'test-model', reasoningEffort: 'low' } });
+  }
+  async function start(id: string) {
+    const m = await p.next('turn/start');
+    assert.equal(m.params.threadId, threadId);
+    p.send({ id: m.id, result: { turn: { id } } });
+    return m.params;
+  }
+  function event(method: string, params: object, id?: number) {
+    p.send({ method, id, params: { threadId, ...params } });
+  }
+  return { ...p, s, history, deltas, ends, ids, contexts, open, start, event };
+}
+
+const timeout = { timeout: 5000 };
+
+test('порог сжатия учитывает доступное окно и явную настройку', () => {
+  const model = { slug: 'fixture', max_context_window: 872000, effective_context_window_percent: 95 };
+  const cfg = { model_context_window: 1000000 };
+  assert.equal(compactAt(828400, model, cfg), 784800);
+  assert.equal(compactAt(828400, model, { ...cfg, model_auto_compact_token_limit: 300000 }), 300000);
+  assert.equal(compactAt(828400, model, { ...cfg, model_auto_compact_token_limit: 999999 }), 784800);
+  assert.equal(compactAt(828400, model, { ...cfg, model_auto_compact_token_limit_scope: 'body_after_prefix' }), undefined);
+  assert.equal(compactAt(200000, model, cfg), undefined);
+  assert.equal(compactAt(828400, undefined, cfg), undefined);
+});
+
+test('смена настроек между ходами затрагивает уже поставленное в очередь сообщение', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  p.s.send('next', []);
+  await p.open();
+  const first = await p.start('a');
+  assert.equal(first.approvalPolicy, 'on-request');
+  p.s.configureNextTurn({ permissionMode: 'default', effort: 'high', fullAuto: true, fullAccess: true });
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.equal(second.effort, 'high');
+  assert.equal(second.approvalPolicy, 'never');
+  assert.deepEqual(second.sandboxPolicy, { type: 'dangerFullAccess' });
+  p.s.close(0);
+});
+
+test('контекст Codex учитывает только последний замер своего хода, включая уменьшение после сжатия', timeout, async t => {
+  const p = session(t);
+  p.s.send('test', []);
+  await p.open();
+  await p.start('a');
+  const usage = (totalTokens: number, modelContextWindow: number | null, turnId = 'a', threadId = 'new') =>
+    p.event('thread/tokenUsage/updated', { turnId, threadId,
+      tokenUsage: { total: { totalTokens: 9000000 }, last: { totalTokens }, modelContextWindow },
+    });
+  usage(1, 100, 'other');
+  usage(2, 100, 'a', 'other');
+  usage(250973, 828400);
+  usage(100, 1000);
+  usage(90, null);
+  usage(0, 0);
+  usage(0, 100);
+  usage(101, 100);
+  p.event('unknown/request', { turnId: 'a' }, 99);
+  await p.next();
+  assert.deepEqual(p.contexts.map(c => c?.percentage), [30, 10, undefined, undefined, 0, 100]);
+  assert.equal(p.contexts[0]?.model, 'test-model');
+  assert.equal(p.contexts[0]?.effort, 'medium');
+  assert.equal(p.contexts[0]?.totalTokens, 250973);
+  assert.equal(p.contexts[0]?.maxTokens, 828400);
+});
+
+test('model/list: страницы, модель по умолчанию и неизвестные уровни', timeout, async (t) => {
+  const p = peer(t);
+  const models = p.engine.models();
+  await p.init();
+  const first = await p.next('model/list');
+  p.send({ id: first.id, result: { data: [], nextCursor: 'page2' } });
+  const second = await p.next('model/list');
+  assert.equal(second.params.cursor, 'page2');
+  p.send({ id: second.id, result: { data: [{ model: 'test', isDefault: true,
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] }] } });
+  const result = await models;
+  assert.deepEqual(result.map((m) => m.value), ['default', 'test']);
+  assert.deepEqual(result[0].effortLevels, ['medium']);
+});
+
+test('первое сообщение ждёт запуска, очередь сохраняет порядок, итог не дублируется', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('один', []);
+  p.s.send('два', [{ type: 'image/png', data: Buffer.from('abc') }]);
+  await p.open();
+  const first = await p.start('a');
+  assert.deepEqual(p.ids, ['new']);
+  assert.equal(first.effort, 'medium');
+  assert.deepEqual(first.input, [{ type: 'text', text: 'один' }]);
+  assert.deepEqual(p.messages, []);
+  p.event('item/agentMessage/delta', { turnId: 'a', delta: 'тест' });
+  p.event('item/agentMessage/delta', { threadId: 'other', turnId: 'a', delta: 'чужой' });
+  for (let i = 0; i < 2; i++) p.event('item/completed', { turnId: 'a', item: { id: 'm', type: 'agentMessage', text: 'тест' } });
+  await p.s.setPermissionMode('plan');
+  await p.s.setModel('new-model');
+  await p.s.setEffort('low');
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.equal(second.model, 'new-model');
+  assert.equal(second.effort, 'low');
+  assert.equal(second.approvalPolicy, 'never');
+  assert.deepEqual(second.input, [{ type: 'text', text: 'два' }, { type: 'image', url: 'data:image/png;base64,YWJj' }]);
+  assert.deepEqual(p.deltas, ['тест']);
+  assert.deepEqual(p.history, [{ kind: 'assistant', text: 'тест' }]);
+  assert.equal(p.ends[0].queued, true);
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  p.event('turn/completed', { turn: { id: 'b', status: 'failed', error: { message: 'test failure' } } });
+  await until(() => p.ends.length === 2);
+  assert.deepEqual(p.ends[1].errors, ['test failure']);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+async function until(test: () => boolean) {
+  for (let i = 0; i < 150 && !test(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(test());
+}
+
+test('продолжение, однократное подтверждение и отказ в дополнительных правах', timeout, async (t) => {
+  const prompts: string[] = [];
+  const p = session(t, true, async (ask) => {
+    prompts.push(ask.detail);
+    return { decision: prompts.length === 1 ? 'allow' : 'deny', always: true };
+  });
+  p.s.send('продолжить', []);
+  await p.open();
+  const turnId = 'a';
+  await p.start(turnId);
+  const item = { type: 'commandExecution', id: 'tool', command: 'echo test' };
+  p.event('item/started', { turnId, item });
+  p.event('item/commandExecution/requestApproval', { turnId, itemId: item.id }, 3);
+  assert.deepEqual(await p.next(), { id: 3, result: { decision: 'accept' } });
+  p.event('item/completed', { turnId, item: { ...item, exitCode: 0, aggregatedOutput: 'test' } });
+  const edit = { id: 'edit', type: 'fileChange', changes: [{ path: 'example', diff: '+line' }] };
+  p.event('item/started', { turnId, item: edit });
+  p.event('item/fileChange/requestApproval', { turnId, itemId: edit.id }, 4);
+  assert.deepEqual(await p.next(), { id: 4, result: { decision: 'decline' } });
+  assert.deepEqual(prompts, ['echo test', 'example\n+line']);
+  assert.deepEqual(p.history.map((e) => e.kind), ['tool_use', 'tool_result', 'tool_use']);
+  p.event('item/permissions/requestApproval', { turnId }, 5);
+  assert.deepEqual(await p.next(), { id: 5, result: { permissions: {} } });
+  p.event('unknown/request', { turnId }, 6);
+  assert.ok((await p.next()).error);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('стоп до инициализации отменяет очередь и не запускает ход', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('не запускать', []);
+  await p.s.interrupt();
+  await p.open();
+  p.s.send('новый ход', []);
+  const params = await p.start('next');
+  assert.equal(p.ends[0].subtype, 'interrupted');
+  assert.deepEqual(params.input, [{ type: 'text', text: 'новый ход' }]);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('остановка во время согласования снимает запрос и не запускает очередь', timeout, async (t) => {
+  let signal: AbortSignal | undefined;
+  const p = session(t, false, (_, s) => new Promise<PermissionReply>((resolve) => {
+    signal = s;
+    s?.addEventListener('abort', () => resolve({ decision: 'deny', always: false }));
+  }));
+  p.s.send('тест', []);
+  p.s.send('очередь', []);
+  await p.open();
+  await p.start('a');
+  p.event('item/commandExecution/requestApproval', { turnId: 'a', command: 'echo test' }, 100);
+  await until(() => !!signal);
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  assert.deepEqual(stop.params, { threadId: 'new', turnId: 'a' });
+  p.send({ id: stop.id, result: {} });
+  p.event('turn/completed', { turn: { id: 'a', status: 'interrupted' } });
+  await until(() => p.ends.length === 1);
+  assert.ok(signal?.aborted);
+  assert.equal(p.ends[0].queued, false);
+  assert.deepEqual(p.messages, []);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('отсутствие CLI завершает сессию с ошибкой', timeout, async () => {
+  const run: Launch = (cwd) => spawn('missing-remotellm-codex-binary', [], { cwd, stdio: 'pipe' });
+  const engine = new CodexEngine({ anyProjectDir: () => undefined, saveImage: () => undefined }, run);
+  await assert.rejects(engine.models(), /Codex CLI/);
+});
+
+test('steer targets one active turn and never enters the queue', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('first', []);
+  const key = p.s.steerTarget!;
+  await p.open();
+  await p.start('a');
+  // Дождаться обработки ответа turn/start через следующее уведомление.
+  p.event('item/agentMessage/delta', { turnId: 'a', delta: 'ready' });
+  for (let i = 0; i < 100 && !p.deltas.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(p.deltas, ['ready']);
+  p.s.send('second', []);
+  const ack = p.s.steer(key, 'change', []);
+  const m = await p.next('turn/steer');
+  assert.deepEqual(m.params, {
+    threadId: 'new', expectedTurnId: 'a', input: [{ type: 'text', text: 'change' }],
+  });
+  p.send({ id: m.id, result: { turnId: 'a' } });
+  assert.equal(await ack, true);
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.deepEqual(second.input, [{ type: 'text', text: 'second' }]);
+  assert.notEqual(p.s.steerTarget, key);
+  assert.equal(await p.s.steer(key, 'late', []), false);
+  assert.equal(p.messages.length, 0);
+});
+
+test('режим «Авто» ограничен проектом, не выдаёт дополнительные права и допускает остановку', timeout, async t => {
+  const p = session(t, true, async () => assert.fail('unexpected prompt'), true);
+  p.s.send('test', []);
+  await p.open();
+  const turn = await p.start('a');
+  assert.equal(turn.approvalPolicy, 'never');
+  assert.deepEqual(turn.sandboxPolicy, {
+    type: 'workspaceWrite', networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true,
+  });
+  p.event('item/commandExecution/requestApproval', { turnId: 'a', command: 'test' }, 100);
+  assert.deepEqual(await p.next(), { id: 100, result: { decision: 'decline' } });
+  p.event('item/permissions/requestApproval', { turnId: 'a' }, 101);
+  assert.deepEqual(await p.next(), { id: 101, result: { permissions: {} } });
+  assert.equal(p.history.filter(e => e.kind === 'system').length, 2);
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  assert.equal(stop.params.turnId, 'a');
+  p.send({ id: stop.id, result: {} });
+  p.s.close(0);
+});
+
+test('full access is explicit for new and resumed sessions', timeout, async t => {
+  for (const resume of [false, true]) {
+    const p = session(t, resume, undefined, true, true);
+    p.s.send('fixture', []);
+    await p.open();
+    const turn = await p.start('a');
+    assert.deepEqual(turn.sandboxPolicy, { type: 'dangerFullAccess' });
+    assert.equal(turn.approvalPolicy, 'never');
+    p.s.close(0);
+  }
+});
+
+test('события хуков сессии и хода не содержат вывод и не переходят между чатами', timeout, async t => {
+  const p = session(t);
+  const run = { id: 'a', status: 'running', statusMessage: 'Demo', eventName: 'userPromptSubmit',
+    entries: ['private-output'], sourcePath: 'private-path' };
+  p.event('hook/started', { turnId: null, run });
+  p.s.send('test', []);
+  await p.open();
+  await p.start('a');
+  p.event('hook/completed', { threadId: 'other', run: { ...run, status: 'failed' } });
+  p.event('hook/completed', { turnId: null, run: { ...run, status: 'completed', durationMs: 42 } });
+  p.event('hook/started', { turnId: 'a', run });
+  p.event('hook/completed', { turnId: 'a', run: { ...run, status: 'blocked' } });
+  p.event('unknown/request', { turnId: 'a' }, 99);
+  await p.next();
+  const hooks = p.history.filter(e => e.kind === 'hook');
+  assert.deepEqual(hooks.map(h => h.status), ['running', 'completed', 'running', 'blocked']);
+  assert.equal(hooks[1].durationMs, 42);
+  assert.notEqual(hooks[0].runId, run.id);
+  assert.equal(hooks[0].runId, hooks[1].runId);
+  assert.notEqual(hooks[0].runId, hooks[2].runId);
+  assert.equal(hooks[2].runId, hooks[3].runId);
+  assert.ok(!JSON.stringify(hooks).includes('private-'));
+  p.s.close(0);
+});

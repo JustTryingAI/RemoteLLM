@@ -21,7 +21,7 @@ export type State = {
   demoModels?: ModelInfo[];
 };
 
-let modelsPromise: Promise<ModelInfo[]> | undefined;
+const modelsByAgent = new Map<string, Promise<ModelInfo[]>>();
 
 /** Сервер старее движков знал только Claude. */
 const FALLBACK_AGENT: Agent = { id: 'claude', name: 'Claude', product: 'Claude Code' };
@@ -203,6 +203,8 @@ export const actions = {
     if (state.chats[chatId]?.unread) await patchChat(chatId, { unread: false });
   },
   send: (chatId: string, text: string, images: ImageUpload[] = []) => api.send(chatId, text, images),
+  enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
+    putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),
   answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
     api.answer(chatId, requestId, decision, always, message),
@@ -210,13 +212,14 @@ export const actions = {
     projectId: string,
     mode: PermissionMode,
     firstMessage: string,
-    opts: { model?: string; effort?: EffortLevel; images?: ImageUpload[] } = {},
+    opts: { model?: string; effort?: EffortLevel; images?: ImageUpload[]; autoEngine?: string; fullAccess?: boolean } = {},
   ) => {
     let chat = putChat(await api.createChat(projectId, mode));
     set((s) => ({ entries: { ...s.entries, [chat.id]: [] } }));
     if (opts.model || opts.effort) {
       chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '' }));
     }
+    if (opts.autoEngine) chat = await actions.enableFullAuto(chat.id, projectId, opts.autoEngine, opts.fullAccess === true);
     if (firstMessage.trim() || opts.images?.length) await api.send(chat.id, firstMessage, opts.images);
     return chat;
   },
@@ -237,14 +240,18 @@ export const actions = {
       return { chats: next };
     });
   },
-  /** Список моделей один раз за запуск приложения (сервер и так кеширует). */
-  models: (): Promise<ModelInfo[]> => {
+  /** Список моделей отдельный у каждого движка. */
+  models: (chat?: Chat): Promise<ModelInfo[]> => {
     if (state.demo) return Promise.resolve(state.demoModels ?? []);
-    modelsPromise ??= api.models().catch((err) => {
-      modelsPromise = undefined;
+    const id = (chat?.agent ?? state.agent).id;
+    const cached = modelsByAgent.get(id);
+    if (cached) return cached;
+    const models = api.models(chat?.id).catch((err) => {
+      modelsByAgent.delete(id);
       throw err;
     });
-    return modelsPromise;
+    modelsByAgent.set(id, models);
+    return models;
   },
   sessions: (projectId: string): Promise<SessionInfo[]> =>
     state.demo ? Promise.resolve(state.demoSessions ?? []) : api.sessions(projectId),

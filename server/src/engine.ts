@@ -42,7 +42,10 @@ export type ModelView = {
 
 export type OutgoingImage = { type: ImageType; data: Buffer };
 
-export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+export type ContextSummary = {
+  percentage: number; totalTokens: number; maxTokens: number; at: string;
+  model?: string; effort?: string; modelWindow?: number; compactAt?: number;
+};
 
 /** Подробная заполненность контекста (как /context). Всё, кроме summary, необязательно. */
 export type ContextDetail = {
@@ -81,8 +84,8 @@ export type TurnResult = {
   ok: boolean;
   /** Подтип от движка, для отладки ('success', 'error_max_turns', …). */
   subtype: string;
-  /** Стоимость этого хода в USD (оценка; 0, если движок не знает). */
-  costUsd: number;
+  /** Стоимость хода в USD, если движок её сообщил. */
+  costUsd?: number;
   /** Нарастающий итог по чату, если движок его знает. */
   totalCostUsd?: number;
   durationMs: number;
@@ -117,15 +120,17 @@ export interface SessionEvents {
   /** Нужен ответ человека. signal — движок сам отменил запрос (ответ тогда не нужен). */
   ask(request: PermissionAsk, signal?: AbortSignal): Promise<PermissionReply>;
   /** Ход закончен. */
-  turnEnd(result: TurnResult): void;
+  turnEnd(result: TurnResult, queued?: boolean): void;
   /** Заполненность контекста после хода (необязательно). */
-  context(summary: ContextSummary): void;
+  context(summary: ContextSummary | undefined): void;
   /** Строка из stderr движка — для журнала сервера. */
   log(line: string): void;
 }
 
 /** Что нужно движку, чтобы открыть сессию чата. */
 export type SessionOptions = {
+  fullAuto?: boolean;
+  fullAccess?: boolean;
   /** Папка проекта — рабочая папка агента. */
   cwd: string;
   /** Сессия движка: новая (resume: false) или уже существующая на диске (resume: true). */
@@ -144,6 +149,8 @@ export type SessionOptions = {
  * после простоя (idleCloseMinutes) — следующее сообщение откроет её снова с resume: true.
  */
 export interface EngineSession {
+  /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
+  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
   /** Отправить сообщение. Ответ придёт через SessionEvents. */
   send(text: string, images: OutgoingImage[]): void;
   /** Остановить текущий ход. Движок всё равно должен прислать turnEnd. */
@@ -174,8 +181,20 @@ export interface Engine {
   readonly displayName: string;
   /** Короткое имя агента для фраз в приложении: «Claude работает…», «Комментарий для Codex». */
   readonly agentName: string;
+  /** Автономная работа в песочнице проекта без выдачи дополнительных прав. */
+  readonly canFullAuto?: boolean;
+  readonly canFullAccess?: boolean;
+  /**
+   * Режим, модель и усилие применяются только между ходами (Codex передаёт их в turn/start).
+   * Тогда смена во время хода откладывается до его конца. Claude меняет их сразу — флага нет.
+   */
+  readonly settingsBetweenTurns?: boolean;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
+  readonly canDenyWithMessage?: boolean;
+  readonly canShowContext?: boolean;
+  /** Собственные подписи, когда смысл режимов отличается от стандартного. */
+  readonly modeDescriptions?: readonly { id: PermissionMode; title: string; hint: string }[];
 
   /** Запустить или продолжить сессию чата. */
   start(options: SessionOptions): EngineSession;
@@ -199,4 +218,5 @@ export type EngineContext = {
   anyProjectDir: () => string | undefined;
   /** Сохранить картинку из ответа агента в медиатеку; вернёт id для записи в ленте. */
   saveImage: (data: Buffer) => string | undefined;
+  saveImageFile?: (cwd: string, file: string) => string | undefined;
 };
