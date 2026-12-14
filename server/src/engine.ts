@@ -129,6 +129,8 @@ export interface SessionEvents {
 
 /** Что нужно движку, чтобы открыть сессию чата. */
 export type SessionOptions = {
+  fullAuto?: boolean;
+  fullAccess?: boolean;
   /** Папка проекта — рабочая папка агента. */
   cwd: string;
   /** Сессия движка: новая (resume: false) или уже существующая на диске (resume: true). */
@@ -147,6 +149,8 @@ export type SessionOptions = {
  * после простоя (idleCloseMinutes) — следующее сообщение откроет её снова с resume: true.
  */
 export interface EngineSession {
+  /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
+  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
   /** Отправить сообщение. Ответ придёт через SessionEvents. */
   send(text: string, images: OutgoingImage[]): void;
   /** Остановить текущий ход. Движок всё равно должен прислать turnEnd. */
@@ -177,6 +181,14 @@ export interface Engine {
   readonly displayName: string;
   /** Короткое имя агента для фраз в приложении: «Claude работает…», «Комментарий для Codex». */
   readonly agentName: string;
+  /** Автономная работа в песочнице проекта без выдачи дополнительных прав. */
+  readonly canFullAuto?: boolean;
+  readonly canFullAccess?: boolean;
+  /**
+   * Режим, модель и усилие применяются только между ходами (Codex передаёт их в turn/start).
+   * Тогда смена во время хода откладывается до его конца. Claude меняет их сразу — флага нет.
+   */
+  readonly settingsBetweenTurns?: boolean;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
   readonly canDenyWithMessage?: boolean;

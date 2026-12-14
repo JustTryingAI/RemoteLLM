@@ -13,15 +13,26 @@ export type Agent = {
   canImport?: boolean;
   canDenyWithMessage?: boolean;
   canShowContext?: boolean;
+  canFullAuto?: boolean;
+  canFullAccess?: boolean;
+  /** Движок применяет режим, модель и усилие только между ходами (Codex). */
+  settingsBetweenTurns?: boolean;
 };
 
 export type Chat = {
+  nextSettings?: {
+    mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
+    model?: string | null;
+    effort?: EffortLevel | null;
+  };
   id: string;
   projectId: string;
   title: string;
   sessionId: string;
   started: boolean;
   permissionMode: PermissionMode;
+  fullAuto?: boolean;
+  fullAccess?: boolean;
   /** Модель, на которой агент отвечает сейчас. */
   model?: string;
   /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */

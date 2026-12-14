@@ -285,6 +285,7 @@ export class CodexEngine implements Engine {
   readonly canSteer = true;
   readonly canFullAuto = true;
   readonly canFullAccess = true;
+  readonly settingsBetweenTurns = true;
   readonly displayName = 'Codex CLI';
   readonly agentName = 'Codex';
   readonly permissionModes = modes.map((m) => m.id);

@@ -258,7 +258,13 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
   );
 }
 
+export const AUTO_MODES = {
+  project: { title: 'Авто в проекте', hint: 'Команды и правки в песочнице проекта без запросов. Без доступа к сети.' },
+  full: { title: 'Авто', hint: 'Полный доступ к компьютеру и сети без подтверждения команд.' },
+};
+
 export function ModeSheet(props: {
+  auto?: { project: string; enabled: boolean; full?: boolean; working?: boolean; enable: (full: boolean) => Promise<void> };
   agent?: Agent;
   value: PermissionMode;
   pending: boolean;
@@ -267,24 +273,48 @@ export function ModeSheet(props: {
   onClose: () => void;
 }) {
   const [picked, setPicked] = useState(props.value);
+  const initial = props.auto?.enabled ? (props.auto.full ? 'full' : 'project') : undefined;
+  const [automatic, setAutomatic] = useState<keyof typeof AUTO_MODES | undefined>(initial);
+  const switching = automatic !== initial;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function apply() {
-    if (picked === props.value) return props.onClose();
+    if (!switching && picked === props.value) return props.onClose();
     setBusy(true);
     setError('');
     try {
-      await props.onApply(picked);
+      if (automatic && props.auto) await props.auto.enable(automatic === 'full');
+      else await props.onApply(picked);
       props.onClose();
-    } catch {
-      setError('Не удалось сменить режим. Попробуйте ещё раз');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сменить режим. Попробуйте ещё раз');
       setBusy(false);
     }
   }
   return (
     <Sheet title="Режим разрешений" onClose={props.onClose}>
-      <ModePicker modes={props.agent?.modes} value={picked} onPick={setPicked} />
-      {props.agent?.modes && <p class="sheet__note">Изменения действуют со следующего сообщения.</p>}
+      <ModePicker modes={props.agent?.modes} value={automatic ? undefined : picked}
+        onPick={m => { setAutomatic(undefined); setPicked(m); }}>
+        {props.auto && (['project', 'full'] as const).map(scope => scope === 'full' && !props.agent?.canFullAccess ? null : (
+          <button key={scope} type="button" class={automatic === scope ? 'choice choice--on' : 'choice'}
+            role="radio" aria-checked={automatic === scope} onClick={() => setAutomatic(scope)}>
+            <span class="choice__radio" aria-hidden="true" />
+            <span class="choice__body">
+              <span class="choice__title">{AUTO_MODES[scope].title}</span>
+              <span class="choice__hint">{AUTO_MODES[scope].hint}</span>
+            </span>
+          </button>
+        ))}
+      </ModePicker>
+      {automatic && props.auto && (
+        <p class="sheet__note">
+          Проект «{props.auto.project}». {automatic === 'full'
+            ? 'Агент сможет читать, изменять и удалять файлы за пределами проекта и отправлять данные через интернет с правами пользователя сервера.'
+            : 'Агент может удалить файлы проекта или перезаписать изменения.'} Режим сохранится только в этом чате.
+        </p>
+      )}
+      {props.agent?.modes && !props.auto?.working && <p class="sheet__note">Изменения действуют со следующего сообщения.</p>}
+      {props.auto?.working && <p class="sheet__note">Режим изменится после текущего хода. Уже запущенные команды сохранят прежние права.</p>}
       {props.pending && <p class="sheet__note">Текущий запрос останется открытым.</p>}
       {error && (
         <p class="form-error" role="alert">
@@ -296,14 +326,15 @@ export function ModeSheet(props: {
           Отмена
         </button>
         <button type="button" class="btn btn--primary" onClick={apply} disabled={busy || props.offline}>
-          {busy ? 'Применяю…' : 'Применить'}
+          {busy ? 'Применяю…' : switching && automatic === 'full' ? 'Дать полный доступ' :
+            props.auto?.working ? 'В очередь' : automatic && switching ? 'Включить' : 'Применить'}
         </button>
       </div>
     </Sheet>
   );
 }
 
-export function ModePicker(props: { modes?: Agent['modes']; value: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
+export function ModePicker(props: { modes?: Agent['modes']; children?: ComponentChildren; value?: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
   return (
     <div class="choice-list" role="radiogroup" aria-label="Режим разрешений">
       {(props.modes ?? MODES).map((m) => (
@@ -322,6 +353,7 @@ export function ModePicker(props: { modes?: Agent['modes']; value: PermissionMod
           </span>
         </button>
       ))}
+      {props.children}
     </div>
   );
 }
