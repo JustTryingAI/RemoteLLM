@@ -201,3 +201,29 @@ test('отсутствие CLI завершает сессию с ошибкой
   const engine = new CodexEngine({ anyProjectDir: () => undefined, saveImage: () => undefined }, run);
   await assert.rejects(engine.models(), /Codex CLI/);
 });
+
+test('steer targets one active turn and never enters the queue', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('first', []);
+  const key = p.s.steerTarget!;
+  await p.open();
+  await p.start('a');
+  // Дождаться обработки ответа turn/start через следующее уведомление.
+  p.event('item/agentMessage/delta', { turnId: 'a', delta: 'ready' });
+  for (let i = 0; i < 100 && !p.deltas.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(p.deltas, ['ready']);
+  p.s.send('second', []);
+  const ack = p.s.steer(key, 'change', []);
+  const m = await p.next('turn/steer');
+  assert.deepEqual(m.params, {
+    threadId: 'new', expectedTurnId: 'a', input: [{ type: 'text', text: 'change' }],
+  });
+  p.send({ id: m.id, result: { turnId: 'a' } });
+  assert.equal(await ack, true);
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.deepEqual(second.input, [{ type: 'text', text: 'second' }]);
+  assert.notEqual(p.s.steerTarget, key);
+  assert.equal(await p.s.steer(key, 'late', []), false);
+  assert.equal(p.messages.length, 0);
+});

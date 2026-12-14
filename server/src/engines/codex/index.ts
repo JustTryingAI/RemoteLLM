@@ -1,12 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, OutgoingImage, PermissionMode, SessionOptions } from '../../engine.js';
 import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
 
-type Prompt = { text: string; images: OutgoingImage[] };
+type Prompt = { key: string; text: string; images: OutgoingImage[] };
 type Turn = { id: string; status: string; error?: { message?: string } };
-type Active = { id?: string; started: number; items: Items; stopping: boolean };
+type Active = { key: string; id?: string; started: number; items: Items; stopping: boolean };
 type Thread = { thread: { id: string }; model: string; reasoningEffort?: string };
+
+function turnInput(text: string, images: OutgoingImage[]) {
+  return [
+    ...(text ? [{ type: 'text', text }] : []),
+    ...images.map((image) => ({ type: 'image', url: `data:${image.type};base64,${image.data.toString('base64')}` })),
+  ];
+}
 
 class CodexSession implements EngineSession {
   private rpc: Rpc;
@@ -40,8 +48,22 @@ class CodexSession implements EngineSession {
   }
 
   send(text: string, images: OutgoingImage[]): void {
-    this.queue.push({ text, images });
+    this.queue.push({ key: randomUUID(), text, images });
     this.pump();
+  }
+
+  // Клиент видит ключ ещё до ответа turn/start. У каждого хода свой ключ.
+  get steerTarget(): string | undefined {
+    return this.active?.key ?? this.queue[0]?.key;
+  }
+
+  async steer(target: string, text: string, images: OutgoingImage[]): Promise<boolean> {
+    const active = this.active;
+    if (!this.thread || this.closing || !active?.id || active.stopping || active.key !== target) return false;
+    const result = await this.rpc.call<{ turnId: string }>('turn/steer', {
+      threadId: this.thread.thread.id, expectedTurnId: active.id, input: turnInput(text, images),
+    });
+    return result.turnId === active.id;
   }
 
   private pump(): void {
@@ -53,13 +75,10 @@ class CodexSession implements EngineSession {
       this.opts.events.started({ sessionId: this.thread.thread.id, model: this.thread.model });
       this.announced = true;
     }
-    const active: Active = { started: Date.now(), items: new Items(this.opts.events), stopping: false };
+    const active: Active = { key: next.key, started: Date.now(), items: new Items(this.opts.events), stopping: false };
     this.active = active;
     const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode);
-    const input = [
-      ...(next.text ? [{ type: 'text', text: next.text }] : []),
-      ...next.images.map((image) => ({ type: 'image', url: `data:${image.type};base64,${image.data.toString('base64')}` })),
-    ];
+    const input = turnInput(next.text, next.images);
     // Codex запоминает переопределения между ходами. Явно передаём выбранные настройки на каждый ход.
     const model = this.opts.model ?? this.thread.model;
     this.opts.events.model(model);
@@ -186,6 +205,7 @@ class CodexSession implements EngineSession {
 
 export class CodexEngine implements Engine {
   readonly id = 'codex';
+  readonly canSteer = true;
   readonly displayName = 'Codex CLI';
   readonly agentName = 'Codex';
   readonly permissionModes = modes.map((m) => m.id);
@@ -195,7 +215,7 @@ export class CodexEngine implements Engine {
 
   constructor(private ctx: EngineContext, private run: Launch = launch) {}
 
-  start(opts: SessionOptions): EngineSession {
+  start(opts: SessionOptions): CodexSession {
     return new CodexSession({ ...opts }, this.run);
   }
 
