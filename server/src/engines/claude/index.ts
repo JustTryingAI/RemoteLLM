@@ -21,6 +21,7 @@ import {
 import {
   EFFORT_LEVELS,
   PERMISSION_MODES,
+  type AskQuestion,
   type ContextDetail,
   type Engine,
   type EngineContext,
@@ -32,7 +33,7 @@ import {
 } from '../../engine.js';
 import { HttpError } from '../../errors.js';
 import { AsyncQueue } from '../../queue.js';
-import { assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
+import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
 
 const PROBE_TIMEOUT_MS = 60_000;
 
@@ -292,12 +293,15 @@ class ClaudeSession implements EngineSession {
   }
 
   private async ask(toolName: string, input: Record<string, unknown>, o: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
+    const questions = toolName === 'AskUserQuestion' ? askQuestions(input) : undefined;
+    if (questions) return this.askQuestions(input, questions, o);
     const always = o.suppressAlwaysAllowRule ? undefined : describeAlways(o.suggestions);
     const reply = await this.opts.events.ask(
       {
         toolName,
         title: o.title || `Claude хочет использовать ${o.displayName || toolName}`,
         detail: permissionDetail(toolName, input, o.description),
+        toolUseId: o.toolUseID,
         ...(always ? { always } : {}),
       },
       o.signal,
@@ -311,6 +315,37 @@ class ClaudeSession implements EngineSession {
             ...(reply.interrupt ? { interrupt: true } : {}),
           };
     return { ...result, toolUseID: o.toolUseID };
+  }
+
+  /**
+   * Claude спрашивает (AskUserQuestion). Ответы возвращаются через updatedInput.answers:
+   * текст вопроса → подпись варианта (несколько — через «, ») или свой ответ.
+   * Постоянного разрешения здесь нет, ответ никогда не подставляется сам.
+   */
+  private async askQuestions(
+    input: Record<string, unknown>,
+    questions: AskQuestion[],
+    o: Parameters<CanUseTool>[2],
+  ): Promise<PermissionResult> {
+    const reply = await this.opts.events.ask(
+      {
+        toolName: 'AskUserQuestion',
+        title: questions.length > 1 ? 'Claude задаёт вопросы' : 'Claude задаёт вопрос',
+        detail: questions.map((q) => q.question).join('\n'),
+        toolUseId: o.toolUseID,
+        questions,
+      },
+      o.signal,
+    );
+    if (reply.decision === 'allow' && reply.answers) {
+      return { behavior: 'allow', updatedInput: { ...input, answers: reply.answers }, toolUseID: o.toolUseID };
+    }
+    return {
+      behavior: 'deny',
+      message: reply.message?.trim() || 'Пользователь не стал отвечать на вопрос. Реши сам или спроси обычным сообщением.',
+      ...(reply.interrupt ? { interrupt: true } : {}),
+      toolUseID: o.toolUseID,
+    };
   }
 
   /** После хода запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */

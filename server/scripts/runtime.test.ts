@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { loadConfig } from '../src/config.js';
-import type { Engine, SessionOptions } from '../src/engine.js';
+import type { AskQuestion, Engine, SessionOptions } from '../src/engine.js';
+import { askQuestions, summarizeTool } from '../src/engines/claude/convert.js';
 import { ENGINES } from '../src/engines/index.js';
 import { Media } from '../src/media.js';
 import { Runtime } from '../src/runtime.js';
@@ -87,4 +88,86 @@ test('two simultaneous imports of one session create one chat (#6)', async t => 
   const again = await runtime.importSession(projectId, 'session-1');
   assert.equal(again.id, a.id);
   assert.equal(loads, 2, 'повторный импорт не грузит историю заново');
+});
+
+test('a permission request remembers which tool call it is about (#5)', async t => {
+  const { runtime, store, starts, projectId } = setup(t);
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'go');
+  const reply = starts[0].events.ask({ toolName: 'Bash', title: 'test', detail: 'ls', toolUseId: 'toolu_A' });
+  const perm = store.entries(id).find(e => e.kind === 'permission');
+  assert.equal(perm?.kind === 'permission' && perm.toolUseId, 'toolu_A');
+  runtime.answer(id, runtime.pendingFor(id)[0], 'deny', false);
+  assert.equal((await reply).decision, 'deny');
+});
+
+const QUESTIONS: AskQuestion[] = [
+  { question: 'Какой формат?', header: 'Формат', multiSelect: false, options: [
+    { label: 'Кратко', description: 'Пара строк' }, { label: 'Подробно', description: 'С примерами' }] },
+  { question: 'Какие разделы?', header: 'Разделы', multiSelect: true, options: [
+    { label: 'Введение', description: '' }, { label: 'Итоги', description: '' }] },
+];
+
+test('questions from the agent need an answer to each of them and keep it in history (#31)', async t => {
+  const { runtime, store, starts, projectId } = setup(t);
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'go');
+  const reply = starts[0].events.ask({
+    toolName: 'AskUserQuestion', title: 'Claude задаёт вопросы', detail: '', toolUseId: 'toolu_Q',
+    questions: QUESTIONS, always: { rule: 'AskUserQuestion', scope: 'проект' },
+  });
+  const perm = store.entries(id).find(e => e.kind === 'permission');
+  assert.ok(perm?.kind === 'permission');
+  assert.deepEqual(perm.questions, QUESTIONS);
+  assert.equal(perm.canAlways, false, 'у вопроса нет «Разрешать всегда»');
+  assert.equal(runtime.chat(id).status, 'waiting');
+
+  const [requestId] = runtime.pendingFor(id);
+  const fail = (answers: Record<string, string> | undefined) =>
+    assert.throws(() => runtime.answer(id, requestId, 'allow', true, undefined, answers), (e: { status?: number }) => e.status === 400);
+  fail(undefined);
+  fail({ 'Какой формат?': 'Кратко' });
+  fail({ 'Какой формат?': 'Кратко', 'Какие разделы?': '   ' });
+  fail({ 'Какой формат?': 'Кратко', 'Какие разделы?': 'Итоги', 'Чужой вопрос?': 'да' });
+  fail({ 'Какой формат?': 'x'.repeat(2001), 'Какие разделы?': 'Итоги' });
+  assert.deepEqual(runtime.pendingFor(id), [requestId], 'после неверных ответов вопрос ещё открыт');
+
+  runtime.answer(id, requestId, 'allow', true, undefined, { 'Какой формат?': ' Кратко ', 'Какие разделы?': 'Введение, Итоги' });
+  const r = await reply;
+  assert.equal(r.decision, 'allow');
+  assert.equal(r.always, false);
+  assert.deepEqual(r.answers, { 'Какой формат?': 'Кратко', 'Какие разделы?': 'Введение, Итоги' });
+  const saved = store.entries(id).find(e => e.kind === 'permission_answer');
+  assert.deepEqual(saved?.kind === 'permission_answer' && saved.answers, r.answers);
+  assert.equal(runtime.chat(id).status, 'working');
+});
+
+test('declining a question needs no answers and passes the comment on (#31)', async t => {
+  const { runtime, starts, projectId } = setup(t);
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'go');
+  const reply = starts[0].events.ask({ toolName: 'AskUserQuestion', title: 'q', detail: '', questions: QUESTIONS });
+  runtime.answer(id, runtime.pendingFor(id)[0], 'deny', false, 'Реши сам');
+  const r = await reply;
+  assert.equal(r.decision, 'deny');
+  assert.equal(r.message, 'Реши сам');
+  assert.equal(r.answers, undefined);
+});
+
+test('AskUserQuestion input becomes questions; unknown shapes fall back to a plain request (#31)', () => {
+  const input = {
+    questions: [
+      { question: 'Какой формат?', header: 'Формат', multiSelect: false, options: [
+        { label: 'Кратко', description: 'Пара строк', preview: '<div/>' }, { label: 'Подробно', description: 'С примерами' }] },
+    ],
+  };
+  assert.deepEqual(askQuestions(input), [{
+    question: 'Какой формат?', header: 'Формат', multiSelect: false,
+    options: [{ label: 'Кратко', description: 'Пара строк' }, { label: 'Подробно', description: 'С примерами' }],
+  }]);
+  assert.equal(summarizeTool('AskUserQuestion', input), 'Какой формат?');
+  assert.equal(askQuestions({}), undefined);
+  assert.equal(askQuestions({ questions: [] }), undefined);
+  assert.equal(askQuestions({ questions: [{ question: 'Без вариантов?', options: [] }] }), undefined);
+  assert.equal(askQuestions({ questions: [{ question: 'Пустая подпись?', options: [{ label: '' }] }] }), undefined);
 });

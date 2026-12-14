@@ -44,6 +44,16 @@ function parseImages(v: unknown): OutgoingImage[] {
   });
 }
 
+/** Ответы на вопросы агента: объект «текст вопроса → ответ». Подробные проверки — в runtime.answer. */
+function parseAnswers(v: unknown): Record<string, string> | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'answers должен быть объектом');
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (entries.length > 4) throw new HttpError(400, 'Вопросов не больше четырёх');
+  for (const [, a] of entries) if (typeof a !== 'string') throw new HttpError(400, 'Ответ должен быть строкой');
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
 export type ChatView = Chat & { live: boolean; pendingPermissions: string[]; agent: AgentInfo };
 
 export function chatView(chat: Chat, runtime: Runtime): ChatView {
@@ -253,7 +263,7 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
       handler: ({ params, body }) => {
         const b = obj(body);
         if (b.decision !== 'allow' && b.decision !== 'deny') throw new HttpError(400, 'decision: allow или deny');
-        runtime.answer(params[0], params[1], b.decision, b.always === true, optString(b.message, 'message', 2000));
+        runtime.answer(params[0], params[1], b.decision, b.always === true, optString(b.message, 'message', 2000), parseAnswers(b.answers));
         return { ok: true };
       },
     },

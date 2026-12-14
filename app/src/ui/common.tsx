@@ -70,7 +70,7 @@ export function toolIcon(name: string): string {
   if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit' || name === 'MultiEdit') return 'edit';
   if (name === 'Grep' || name === 'Glob' || name === 'ToolSearch') return 'search';
   if (name === 'WebFetch' || name === 'WebSearch') return 'globe';
-  if (name === 'Task' || name === 'Agent' || name === 'Skill') return 'agent';
+  if (name === 'Task' || name === 'Agent' || name === 'Skill' || name === 'AskUserQuestion') return 'agent';
   return 'tool';
 }
 

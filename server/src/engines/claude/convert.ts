@@ -1,3 +1,4 @@
+import type { AskQuestion } from '../../engine.js';
 import type { Entry } from '../../store.js';
 
 const PREVIEW_MAX = 1500;
@@ -13,8 +14,35 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
+/**
+ * Вопросы из входа AskUserQuestion. Если формат незнакомый (SDK поменялся), undefined —
+ * тогда это покажется обычным запросом разрешения, а не карточкой с вариантами.
+ */
+export function askQuestions(input: Record<string, unknown>): AskQuestion[] | undefined {
+  if (!Array.isArray(input.questions) || !input.questions.length) return undefined;
+  const out: AskQuestion[] = [];
+  for (const raw of input.questions) {
+    const q = (raw ?? {}) as Record<string, unknown>;
+    const question = str(q.question)?.trim();
+    if (!question || !Array.isArray(q.options) || !q.options.length) return undefined;
+    const options: AskQuestion['options'] = [];
+    for (const rawOption of q.options) {
+      const o = (rawOption ?? {}) as Record<string, unknown>;
+      const label = str(o.label)?.trim();
+      if (!label) return undefined;
+      options.push({ label, description: str(o.description) ?? '' });
+    }
+    out.push({ question, header: str(q.header) ?? '', options, multiSelect: q.multiSelect === true });
+  }
+  return out;
+}
+
 /** Короткое описание вызова инструмента для списка и запроса разрешения. */
 export function summarizeTool(name: string, input: Record<string, unknown>): string {
+  if (name === 'AskUserQuestion') {
+    const questions = askQuestions(input);
+    if (questions) return clip(questions.map((q) => q.question).join(' · '), SUMMARY_MAX);
+  }
   const pick =
     str(input.command) ??
     str(input.file_path) ??

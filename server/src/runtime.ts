@@ -67,7 +67,12 @@ type Live = {
 type Pending = {
   chatId: string;
   resolve: (r: PermissionReply) => void;
+  /** Тексты вопросов, если агент спрашивает, а не просит разрешения. */
+  questions?: string[];
 };
+
+/** Сколько символов можно написать в одном ответе на вопрос агента. */
+const ANSWER_MAX = 2000;
 
 export class Runtime {
   private live = new Map<string, Live>();
@@ -206,10 +211,32 @@ export class Runtime {
     return true;
   }
 
-  answer(chatId: string, requestId: string, decision: 'allow' | 'deny', always: boolean, message?: string): void {
+  answer(
+    chatId: string,
+    requestId: string,
+    decision: 'allow' | 'deny',
+    always: boolean,
+    message?: string,
+    answers?: Record<string, string>,
+  ): void {
     const p = this.pending.get(requestId);
     if (!p || p.chatId !== chatId) throw new HttpError(404, 'Запрос уже обработан или не найден');
-    this.finishPending(requestId, { decision, always: decision === 'allow' && always, message }, decision);
+    if (p.questions && decision === 'allow') {
+      // Ответить — значит ответить на каждый вопрос, и только на них.
+      const given = answers ?? {};
+      const extra = Object.keys(given).filter((q) => !p.questions!.includes(q));
+      if (extra.length) throw new HttpError(400, 'Ответ на вопрос, которого агент не задавал');
+      for (const q of p.questions) {
+        const a = given[q]?.trim();
+        if (!a) throw new HttpError(400, `Нет ответа на вопрос «${q}»`);
+        if (a.length > ANSWER_MAX) throw new HttpError(400, `Ответ длиннее ${ANSWER_MAX} символов`);
+      }
+      const clean = Object.fromEntries(p.questions.map((q) => [q, given[q].trim()]));
+      this.finishPending(requestId, { decision, always: false, answers: clean }, decision);
+      return;
+    }
+    // «Всегда» к вопросам не относится: следующий вопрос будет другим.
+    this.finishPending(requestId, { decision, always: decision === 'allow' && always && !p.questions, message }, decision);
   }
 
   private describeSettings(chat: Chat, next: NonNullable<Chat['nextSettings']>): string {
@@ -549,15 +576,18 @@ export class Runtime {
   private ask(chatId: string, request: PermissionAsk, signal?: AbortSignal): Promise<PermissionReply> {
     return new Promise((resolve) => {
       const requestId = randomUUID();
-      this.pending.set(requestId, { chatId, resolve });
+      const questions = request.questions?.length ? request.questions : undefined;
+      this.pending.set(requestId, { chatId, resolve, ...(questions ? { questions: questions.map((q) => q.question) } : {}) });
       this.store.append(chatId, {
         kind: 'permission',
         requestId,
         toolName: request.toolName,
         title: request.title,
         detail: request.detail,
-        canAlways: !!request.always,
-        ...(request.always ? { always: request.always } : {}),
+        canAlways: !!request.always && !questions,
+        ...(request.always && !questions ? { always: request.always } : {}),
+        ...(request.toolUseId ? { toolUseId: request.toolUseId } : {}),
+        ...(questions ? { questions } : {}),
       });
       this.store.update(chatId, { status: 'waiting', unread: true });
       signal?.addEventListener(
@@ -572,7 +602,7 @@ export class Runtime {
     const p = this.pending.get(requestId);
     if (!p) return;
     this.pending.delete(requestId);
-    this.store.append(p.chatId, { kind: 'permission_answer', requestId, outcome });
+    this.store.append(p.chatId, { kind: 'permission_answer', requestId, outcome, ...(reply.answers ? { answers: reply.answers } : {}) });
     const chat = this.store.get(p.chatId);
     if (chat?.status === 'waiting' && this.pendingFor(p.chatId).length === 0 && this.live.has(p.chatId)) {
       this.store.update(p.chatId, { status: 'working' });

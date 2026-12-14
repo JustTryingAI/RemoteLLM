@@ -24,6 +24,7 @@ const KIND: Record<string, string> = {
   Skill: 'Навык',
   WebFetch: 'Запрос в интернете',
   WebSearch: 'Запрос в интернете',
+  AskUserQuestion: 'Вопрос',
 };
 
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
@@ -85,10 +86,12 @@ export const CONTINUE_TEXT = 'Продолжай с того места, где 
 
 const mediaItems = (ids: string[] | undefined) => (ids ?? []).map((id) => ({ url: mediaUrl(id), alt: 'Картинка' }));
 
+const isQuestion = (a: Action) => !!a.permission?.questions?.length;
+
 function actionState(a: Action): { cls: string; text: string; icon?: string } {
-  if (a.outcome === 'deny') return { cls: 'deny', text: 'Запрещено', icon: 'x' };
+  if (a.outcome === 'deny') return isQuestion(a) ? { cls: 'deny', text: 'Без ответа', icon: 'x' } : { cls: 'deny', text: 'Запрещено', icon: 'x' };
   if (a.outcome === 'cancelled' && !a.result) return { cls: 'deny', text: 'Отменено', icon: 'x' };
-  if (a.permission && !a.outcome) return { cls: 'wait', text: 'Ждёт решения', icon: 'alert' };
+  if (a.permission && !a.outcome) return { cls: 'wait', text: isQuestion(a) ? 'Ждёт ответа' : 'Ждёт решения', icon: 'alert' };
   if (!a.result) return { cls: 'run', text: 'Выполняется' };
   if (a.result.isError) return { cls: 'error', text: 'Ошибка', icon: 'alert' };
   return { cls: 'ok', text: '', icon: 'check' };
@@ -100,7 +103,9 @@ function ActionItem({ action }: { action: Action }) {
   const st = actionState(action);
   const kind = KIND[action.use.name] ?? action.use.name;
   const result = action.result;
-  const showOutput = open || (result?.isError ?? false);
+  const question = isQuestion(action);
+  // У вопроса «ошибка» — это просто «не стал отвечать», строка под действием уже это говорит.
+  const showOutput = open || (!question && (result?.isError ?? false));
 
   return (
     <div class={`action${open ? ' action--open' : ''}`}>
@@ -130,21 +135,38 @@ function ActionItem({ action }: { action: Action }) {
         </div>
       ) : null}
 
-      {action.permission && (
+      {action.permission && isQuestion(action) && action.outcome === 'allow' && action.answers ? (
+        <dl class="action__answers">
+          {Object.entries(action.answers).map(([q, a]) => (
+            <div key={q}>
+              <dt>{q}</dt>
+              <dd>{a}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : action.permission && (
         <p class={`action__perm action__perm--${action.outcome ?? 'wait'}`}>
-          {action.outcome === 'allow'
-            ? 'Разрешено тобой'
-            : action.outcome === 'deny'
-              ? 'Запрещено тобой'
+          {isQuestion(action)
+            ? action.outcome === 'deny'
+              ? 'Ты не стал отвечать'
               : action.outcome === 'cancelled'
-                ? 'Запрос отменён'
-                : 'Запрошено разрешение'}
+                ? 'Вопрос отменён'
+                : 'Ждёт твоего ответа'
+            : action.outcome === 'allow'
+              ? 'Разрешено тобой'
+              : action.outcome === 'deny'
+                ? 'Запрещено тобой'
+                : action.outcome === 'cancelled'
+                  ? 'Запрос отменён'
+                  : 'Запрошено разрешение'}
         </p>
       )}
 
       {showOutput && result && (
         <div class={`output${full ? ' output--full' : ''}`}>
-          <div class={`output__label${result.isError ? ' output__label--error' : ''}`}>{result.isError ? 'Ошибка команды' : 'Вывод'}</div>
+          <div class={`output__label${result.isError && !question ? ' output__label--error' : ''}`}>
+            {question ? 'Что получил агент' : result.isError ? 'Ошибка команды' : 'Вывод'}
+          </div>
           <pre>{result.preview || '(пусто)'}</pre>
           <div class="output__tools">
             <button type="button" class="btn btn--ghost btn--small" onClick={() => setFull(!full)}>
@@ -165,6 +187,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
   const { actions, open, onToggle } = props;
   const running = actions.some((a) => !a.result && !a.outcome);
   const waiting = actions.some((a) => a.permission && !a.outcome);
+  const asking = actions.some((a) => a.permission && !a.outcome && isQuestion(a));
   // «Живая» группа — последняя в ленте, пока Claude работает. Строку текущего действия
   // держим и в паузах между вызовами: иначе она пропадает и появляется на каждом
   // инструменте, и лента дёргается. Сворачиваем один раз — когда пошёл текст или ход кончился.
@@ -179,14 +202,14 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
   const label =
     base +
     (waiting
-      ? ' · ждёт решения'
+      ? asking ? ' · ждёт ответа' : ' · ждёт решения'
       : busy
         ? ' · выполняется'
         : errors
           ? ` · ${countLabel(errors, 'ошибка', 'ошибки', 'ошибок')}`
           : denied
             ? single
-              ? ' · запрещено'
+              ? isQuestion(first) ? ' · без ответа' : ' · запрещено'
               : ` · ${countLabel(denied, 'запрет', 'запрета', 'запретов')}`
             : '');
   const last = actions[actions.length - 1];

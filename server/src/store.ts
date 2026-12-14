@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ContextSummary, EffortLevel, PermissionMode } from './engine.js';
+import type { AskQuestion, ContextSummary, EffortLevel, PermissionMode } from './engine.js';
 
 /** idle — ждёт тебя, working — агент работает, waiting — нужен ответ на запрос разрешения. */
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
@@ -63,8 +63,18 @@ export type Entry =
       canAlways: boolean;
       /** Что сохранит «Разрешать всегда»: точное правило и где оно будет действовать. */
       always?: { rule: string; scope: string };
+      /** Вызов инструмента, о котором запрос (toolUseId записи tool_use). В старых записях нет. */
+      toolUseId?: string;
+      /** Это не разрешение, а вопросы агента с вариантами ответа. */
+      questions?: AskQuestion[];
     }
-  | { kind: 'permission_answer'; requestId: string; outcome: 'allow' | 'deny' | 'cancelled' }
+  | {
+      kind: 'permission_answer';
+      requestId: string;
+      outcome: 'allow' | 'deny' | 'cancelled';
+      /** Что ты ответил на вопросы: текст вопроса → ответ. */
+      answers?: Record<string, string>;
+    }
   | {
       kind: 'result';
       ok: boolean;

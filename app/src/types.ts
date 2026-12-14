@@ -93,6 +93,15 @@ export type ConnectInfo = {
 /** Картинка к сообщению: base64 без префикса data:. */
 export type ImageUpload = { mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; data: string };
 
+/** Вопрос агента с вариантами (у Claude — AskUserQuestion). */
+export type AskQuestion = {
+  question: string;
+  /** Короткая метка, до 12 символов. */
+  header: string;
+  options: { label: string; description: string }[];
+  multiSelect: boolean;
+};
+
 export type Entry =
   | { kind: 'user'; text: string; images?: string[] }
   | { kind: 'assistant'; text: string }
@@ -106,8 +115,18 @@ export type Entry =
       detail: string;
       canAlways: boolean;
       always?: { rule: string; scope: string };
+      /** Вызов инструмента, о котором запрос. В старых записях нет. */
+      toolUseId?: string;
+      /** Не разрешение, а вопросы агента: ответить или не отвечать. */
+      questions?: AskQuestion[];
     }
-  | { kind: 'permission_answer'; requestId: string; outcome: 'allow' | 'deny' | 'cancelled' }
+  | {
+      kind: 'permission_answer';
+      requestId: string;
+      outcome: 'allow' | 'deny' | 'cancelled';
+      /** Твои ответы на вопросы: текст вопроса → ответ. */
+      answers?: Record<string, string>;
+    }
   | {
       kind: 'result';
       ok: boolean;

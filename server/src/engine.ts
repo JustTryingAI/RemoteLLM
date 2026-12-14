@@ -57,6 +57,16 @@ export type ContextDetail = {
   isAutoCompactEnabled?: boolean;
 };
 
+/** Вопрос агента с вариантами ответа (у Claude — инструмент AskUserQuestion). */
+export type AskQuestion = {
+  question: string;
+  /** Короткая метка вопроса, до 12 символов: «Библиотека». */
+  header: string;
+  options: { label: string; description: string }[];
+  /** Можно выбрать несколько вариантов. */
+  multiSelect: boolean;
+};
+
 /** Запрос разрешения, как его увидит человек. */
 export type PermissionAsk = {
   toolName: string;
@@ -69,6 +79,13 @@ export type PermissionAsk = {
    * Если человек выберет «всегда», в PermissionReply придёт always: true.
    */
   always?: { rule: string; scope: string };
+  /** Вызов инструмента, о котором запрос: тот же toolUseId, что в записи tool_use. */
+  toolUseId?: string;
+  /**
+   * Агент не просит разрешения, а спрашивает. Тогда «разрешить» значит ответить:
+   * ответы придут в PermissionReply.answers, «запретить» — не отвечать.
+   */
+  questions?: AskQuestion[];
 };
 
 export type PermissionReply = {
@@ -77,6 +94,8 @@ export type PermissionReply = {
   message?: string;
   /** Человек нажал «Стоп»: отказ, и ход останавливается целиком (следом придёт interrupt()). */
   interrupt?: boolean;
+  /** Ответы на questions: текст вопроса → выбранные варианты через «, » или свой ответ. */
+  answers?: Record<string, string>;
 };
 
 /** Итог хода. */

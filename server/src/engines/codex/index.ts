@@ -219,6 +219,8 @@ class CodexSession implements EngineSession {
       toolName: command ? 'Shell' : 'Edit',
       title: command ? 'Codex просит выполнить команду' : 'Codex просит изменить файлы',
       detail: [p.reason, action].filter(Boolean).join('\n'),
+      // itemId — тот же id, что у записи tool_use этого действия (convert.ts).
+      ...(typeof p.itemId === 'string' ? { toolUseId: p.itemId } : {}),
     }, controller.signal);
     this.requests.delete(id);
     if (!controller.signal.aborted) {

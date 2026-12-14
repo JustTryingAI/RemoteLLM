@@ -498,8 +498,8 @@ export function ChatScreen({ id }: { id: string }) {
             index={0}
             total={perms.length}
             offline={offline}
-            onDecide={(decision, always, message) =>
-              actions.answer(chat.id, perms[0].requestId, decision, always, message).then(() => undefined)
+            onDecide={(decision, always, message, answers) =>
+              actions.answer(chat.id, perms[0].requestId, decision, always, message, answers).then(() => undefined)
             }
           />
         )}

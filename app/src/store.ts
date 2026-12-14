@@ -206,8 +206,8 @@ export const actions = {
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),
-  answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
-    api.answer(chatId, requestId, decision, always, message),
+  answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) =>
+    api.answer(chatId, requestId, decision, always, message, answers),
   createChat: async (
     projectId: string,
     mode: PermissionMode,

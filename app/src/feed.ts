@@ -8,6 +8,8 @@ export type Action = {
   result?: E<'tool_result'>;
   permission?: E<'permission'>;
   outcome?: 'allow' | 'deny' | 'cancelled';
+  /** Твои ответы, если это был вопрос агента. */
+  answers?: Record<string, string>;
 };
 
 export type FeedItem =
@@ -25,8 +27,25 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
   const out: FeedItem[] = [];
   const byToolUse = new Map<string, Action>();
   const byRequest = new Map<string, Action>();
+  // Запрос или ответ, пришедшие раньше записи о вызове, ждут её здесь.
+  const earlyPermission = new Map<string, E<'permission'>>();
+  const earlyAnswer = new Map<string, E<'permission_answer'>>();
   let group: Extract<FeedItem, { type: 'actions' }> | null = null;
   let lastAction: Action | null = null;
+
+  const answer = (action: Action, a: E<'permission_answer'>) => {
+    action.outcome = a.outcome;
+    if (a.answers) action.answers = a.answers;
+  };
+  const attach = (action: Action, p: E<'permission'>) => {
+    action.permission = p;
+    byRequest.set(p.requestId, action);
+    const early = earlyAnswer.get(p.requestId);
+    if (early) {
+      earlyAnswer.delete(p.requestId);
+      answer(action, early);
+    }
+  };
 
   for (const e of entries) {
     switch (e.kind) {
@@ -39,6 +58,11 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
         group.actions.push(action);
         byToolUse.set(e.toolUseId, action);
         lastAction = action;
+        const early = earlyPermission.get(e.toolUseId);
+        if (early) {
+          earlyPermission.delete(e.toolUseId);
+          attach(action, early);
+        }
         break;
       }
       case 'tool_result': {
@@ -47,17 +71,22 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
         break;
       }
       case 'permission': {
-        // Запрос приходит после вызова инструмента и до результата.
-        const action = lastAction && !lastAction.permission && !lastAction.result ? lastAction : null;
-        if (action) {
-          action.permission = e;
-          byRequest.set(e.requestId, action);
+        if (e.toolUseId) {
+          // Движок назвал вызов: связываем по нему, даже если вызовов подряд несколько.
+          const action = byToolUse.get(e.toolUseId);
+          if (action) attach(action, e);
+          else earlyPermission.set(e.toolUseId, e);
+        } else {
+          // Старые записи без ID: запрос приходит после вызова инструмента и до результата.
+          const action = lastAction && !lastAction.permission && !lastAction.result ? lastAction : null;
+          if (action) attach(action, e);
         }
         break;
       }
       case 'permission_answer': {
         const action = byRequest.get(e.requestId);
-        if (action) action.outcome = e.outcome;
+        if (action) answer(action, e);
+        else earlyAnswer.set(e.requestId, e);
         break;
       }
       case 'user':

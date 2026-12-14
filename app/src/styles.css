@@ -379,6 +379,9 @@ a { color: inherit; }
   width: 22px; height: 22px; flex: none; margin-top: 1px; border-radius: 50%;
   border: 2px solid var(--border-strong); display: grid; place-items: center; background: var(--surface);
 }
+/* Несколько вариантов: квадратная отметка вместо круглой. */
+.choice__radio--check, .choice--on .choice__radio--check::after { border-radius: 4px; }
+.choice--compact { min-height: 0; }
 .choice--on .choice__radio, .choice__radio--on { border-color: var(--accent); }
 .choice--on .choice__radio::after, .choice__radio--on::after { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
 .choice__body { display: grid; gap: 2px; }
@@ -570,6 +573,10 @@ a { color: inherit; }
 .action__perm { margin: 0 var(--space-4) var(--space-2) 48px; font-size: var(--text-xs); color: var(--status-waiting); }
 .action__perm--allow { color: var(--text-secondary); }
 .action__perm--deny { color: var(--status-error); }
+/* Ответы на вопросы агента под действием «Вопрос». */
+.action__answers { margin: 0 var(--space-4) var(--space-2) 48px; display: grid; gap: var(--space-2); font-size: var(--text-sm); }
+.action__answers dt { color: var(--text-secondary); }
+.action__answers dd { margin: 0; font-weight: var(--weight-medium); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .output { margin: 0 var(--space-4) var(--space-3) 48px; display: grid; gap: var(--space-2); }
 .output__label { font-size: var(--text-xs); color: var(--text-muted); }
@@ -612,6 +619,14 @@ a { color: inherit; }
 .perm__row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .perm__rule { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .perm__note { margin: 0; font-size: var(--text-xs); color: var(--text-muted); }
+/* Вопрос агента: варианты ответа прокручиваются, кнопки остаются на месте. */
+.perm--ask { border-color: var(--accent); }
+.perm__label--ask { background: var(--accent-soft); color: var(--accent); }
+.ask { display: grid; gap: var(--space-4); max-height: 52dvh; overflow: auto; overscroll-behavior: contain; }
+.ask__q { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-2); }
+.ask__legend { padding: 0; display: grid; gap: 4px; margin-bottom: var(--space-1); }
+.ask__chip { justify-self: start; font-size: var(--text-xs); color: var(--text-secondary); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: 0.02em; }
+.ask__text { font-weight: var(--weight-bold); }
 
 .composer { padding: var(--space-2) var(--space-3) calc(var(--space-3) + var(--safe-bottom)); display: grid; gap: var(--space-1); background: var(--surface); border-top: 1px solid var(--border); }
 .composer__row { display: flex; align-items: flex-end; gap: var(--space-2); }

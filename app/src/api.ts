@@ -81,8 +81,8 @@ export const api = {
     return request<Chat>('POST', `/api/chats/${id}/${scope}`, { projectId, engineId, scope, confirmed: true });
   },
   interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
-  answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
-    request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message }),
+  answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) =>
+    request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message, answers }),
   sessions: (projectId: string) => request<SessionInfo[]>('GET', `/api/projects/${projectId}/sessions`),
   importSession: (projectId: string, sessionId: string) =>
     request<Chat>('POST', `/api/projects/${projectId}/import`, { sessionId }),
