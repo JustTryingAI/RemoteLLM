@@ -3,12 +3,13 @@ import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, Outg
 import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
+import { projectHooks, type HookChange } from './hooks.js';
 
-type CodexOptions = SessionOptions & { fullAuto?: boolean };
+type CodexOptions = SessionOptions & { fullAuto?: boolean; fullAccess?: boolean };
 
 type Prompt = { key: string; text: string; images: OutgoingImage[] };
 type Turn = { id: string; status: string; error?: { message?: string } };
-type Active = { key: string; id?: string; started: number; items: Items; stopping: boolean };
+type Active = { key: string; id?: string; model: string; effort?: string; started: number; items: Items; stopping: boolean };
 type Thread = { thread: { id: string }; model: string; reasoningEffort?: string };
 
 function turnInput(text: string, images: OutgoingImage[]) {
@@ -38,7 +39,7 @@ class CodexSession implements EngineSession {
   private async open(): Promise<void> {
     await this.rpc.initialize();
     if (this.closing) return;
-    const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto);
+    const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const { resume, sessionId, cwd } = this.opts;
     this.thread = await this.rpc.call<Thread>(resume ? 'thread/resume' : 'thread/start', {
       ...(resume ? { threadId: sessionId, excludeTurns: true } : {}), cwd, sandbox, approvalPolicy, approvalsReviewer,
@@ -77,15 +78,16 @@ class CodexSession implements EngineSession {
       this.opts.events.started({ sessionId: this.thread.thread.id, model: this.thread.model });
       this.announced = true;
     }
-    const active: Active = { key: next.key, started: Date.now(), items: new Items(this.opts.events), stopping: false };
+    const model = this.opts.model ?? this.thread.model;
+    const effort = this.opts.effort ?? this.thread.reasoningEffort;
+    const active: Active = { key: next.key, model, effort, started: Date.now(), items: new Items(this.opts.events), stopping: false };
     this.active = active;
-    const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto);
+    const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const input = turnInput(next.text, next.images);
     // Codex запоминает переопределения между ходами. Явно передаём выбранные настройки на каждый ход.
-    const model = this.opts.model ?? this.thread.model;
     this.opts.events.model(model);
     void this.rpc.call<{ turn: Turn }>('turn/start', {
-      threadId: this.thread.thread.id, input, model, effort: this.opts.effort ?? this.thread.reasoningEffort,
+      threadId: this.thread.thread.id, input, model, effort,
       sandboxPolicy, approvalPolicy, approvalsReviewer,
     }).then(({ turn }) => {
       if (this.active !== active || this.closing) return;
@@ -121,6 +123,20 @@ class CodexSession implements EngineSession {
     }
     if (id !== undefined) {
       void this.approve(id, method, p, a).catch((err) => this.rpc.fail(err));
+    } else if (method === 'thread/tokenUsage/updated') {
+      // total суммируется за весь диалог. Размер текущего контекста даёт last.
+      const usage = p.tokenUsage as { last?: { totalTokens: number }; modelContextWindow?: number | null } | undefined;
+      const totalTokens = usage?.last?.totalTokens;
+      const maxTokens = usage?.modelContextWindow;
+      if (maxTokens == null || !Number.isSafeInteger(maxTokens) || maxTokens <= 0 ||
+          totalTokens == null || !Number.isSafeInteger(totalTokens) || totalTokens < 0) {
+        this.opts.events.context(undefined);
+        return;
+      }
+      this.opts.events.context({
+        totalTokens, maxTokens, model: a.model, effort: a.effort, at: new Date().toISOString(),
+        percentage: Math.min(100, Math.round(totalTokens * 100 / maxTokens)),
+      });
     } else if (method === 'turn/completed' && turn) {
       this.finish(turn.status, turn.error?.message);
     } else if (method === 'item/agentMessage/delta' && typeof p.delta === 'string') {
@@ -135,7 +151,7 @@ class CodexSession implements EngineSession {
     // Если инструмент всё же запрашивает дополнительные права, оставляем ограничения в силе.
     if (this.opts.fullAuto && (method === 'item/permissions/requestApproval' ||
         method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval')) {
-      this.opts.events.entry({ kind: 'system', text: 'Полный автомат: действие требует дополнительных прав и отклонено.' });
+      this.opts.events.entry({ kind: 'system', text: 'В режиме «Авто» действие отклонено, поскольку требует дополнительных прав.' });
       return this.rpc.reply(id, method === 'item/permissions/requestApproval' ? { permissions: {} } : { decision: 'decline' });
     }
     if (method === 'item/permissions/requestApproval') return this.rpc.reply(id, { permissions: {} });
@@ -199,6 +215,10 @@ class CodexSession implements EngineSession {
     this.pump();
   }
 
+  configureNextTurn(settings: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void {
+    Object.assign(this.opts, settings);
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<void> { this.opts.permissionMode = mode; }
   async setModel(model: string | undefined): Promise<void> { this.opts.model = model; }
   async setEffort(effort: EffortLevel | undefined): Promise<void> { this.opts.effort = effort; }
@@ -215,14 +235,19 @@ export class CodexEngine implements Engine {
   readonly id = 'codex';
   readonly canSteer = true;
   readonly canFullAuto = true;
+  readonly canFullAccess = true;
   readonly displayName = 'Codex CLI';
   readonly agentName = 'Codex';
   readonly permissionModes = modes.map((m) => m.id);
   readonly modeDescriptions = modes;
   readonly canDenyWithMessage = false;
-  readonly canShowContext = false;
+  readonly canShowContext = true;
 
   constructor(private ctx: EngineContext, private run: Launch = launch) {}
+
+  projectHooks(cwd: string, change?: HookChange) {
+    return projectHooks(this.run, cwd, change);
+  }
 
   start(opts: CodexOptions): CodexSession {
     return new CodexSession({ ...opts }, this.run);

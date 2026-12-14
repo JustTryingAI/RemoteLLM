@@ -34,21 +34,22 @@ function peer(t: TestContext) {
   return { engine, next, send, init, messages, child };
 }
 
-function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], fullAuto = false) {
+function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], fullAuto = false, fullAccess = false) {
   const p = peer(t);
   const history: Entry[] = [];
   const deltas: string[] = [];
   const ends: (TurnResult & { queued?: boolean })[] = [];
   const ids: string[] = [];
+  const contexts: Parameters<SessionEvents['context']>[0][] = [];
   const s = p.engine.start({
-    cwd: process.cwd(), sessionId: 'old', resume, fullAuto, permissionMode: 'default', effort: 'medium',
+    cwd: process.cwd(), sessionId: 'old', resume, fullAuto, fullAccess, permissionMode: 'default', effort: 'medium',
     events: {
       started: (info) => ids.push(info.sessionId),
       entry: (e) => history.push(e),
       delta: (text) => deltas.push(text),
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
       ask: ask ?? (async () => ({ decision: 'deny', always: false })),
-      activity() {}, model() {}, log() {}, context() {},
+      activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
     },
   });
   t.after(() => s.close(0));
@@ -57,7 +58,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
     await p.init();
     const m = await p.next(resume ? 'thread/resume' : 'thread/start');
     assert.equal(m.params.cwd, process.cwd());
-    assert.equal(m.params.sandbox, fullAuto ? 'workspace-write' : 'read-only');
+    assert.equal(m.params.sandbox, fullAuto && fullAccess ? 'danger-full-access' : fullAuto ? 'workspace-write' : 'read-only');
     assert.equal(m.params.approvalPolicy, fullAuto ? 'never' : 'on-request');
     assert.equal(m.params.approvalsReviewer, 'user');
     assert.equal(m.params.threadId, resume ? threadId : undefined);
@@ -72,10 +73,52 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   function event(method: string, params: object, id?: number) {
     p.send({ method, id, params: { threadId, ...params } });
   }
-  return { ...p, s, history, deltas, ends, ids, open, start, event };
+  return { ...p, s, history, deltas, ends, ids, contexts, open, start, event };
 }
 
 const timeout = { timeout: 5000 };
+
+test('смена настроек между ходами затрагивает уже поставленное в очередь сообщение', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  p.s.send('next', []);
+  await p.open();
+  const first = await p.start('a');
+  assert.equal(first.approvalPolicy, 'on-request');
+  p.s.configureNextTurn({ permissionMode: 'default', effort: 'high', fullAuto: true, fullAccess: true });
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.equal(second.effort, 'high');
+  assert.equal(second.approvalPolicy, 'never');
+  assert.deepEqual(second.sandboxPolicy, { type: 'dangerFullAccess' });
+  p.s.close(0);
+});
+
+test('контекст Codex учитывает только последний замер своего хода, включая уменьшение после сжатия', timeout, async t => {
+  const p = session(t);
+  p.s.send('test', []);
+  await p.open();
+  await p.start('a');
+  const usage = (totalTokens: number, modelContextWindow: number | null, turnId = 'a', threadId = 'new') =>
+    p.event('thread/tokenUsage/updated', { turnId, threadId,
+      tokenUsage: { total: { totalTokens: 9000000 }, last: { totalTokens }, modelContextWindow },
+    });
+  usage(1, 100, 'other');
+  usage(2, 100, 'a', 'other');
+  usage(250973, 828400);
+  usage(100, 1000);
+  usage(90, null);
+  usage(0, 0);
+  usage(0, 100);
+  usage(101, 100);
+  p.event('unknown/request', { turnId: 'a' }, 99);
+  await p.next();
+  assert.deepEqual(p.contexts.map(c => c?.percentage), [30, 10, undefined, undefined, 0, 100]);
+  assert.equal(p.contexts[0]?.model, 'test-model');
+  assert.equal(p.contexts[0]?.effort, 'medium');
+  assert.equal(p.contexts[0]?.totalTokens, 250973);
+  assert.equal(p.contexts[0]?.maxTokens, 828400);
+});
 
 test('model/list: страницы, модель по умолчанию и неизвестные уровни', timeout, async (t) => {
   const p = peer(t);
@@ -229,7 +272,7 @@ test('steer targets one active turn and never enters the queue', timeout, async 
   assert.equal(p.messages.length, 0);
 });
 
-test('полный автомат ограничен проектом, не выдаёт дополнительные права и допускает остановку', timeout, async t => {
+test('режим «Авто» ограничен проектом, не выдаёт дополнительные права и допускает остановку', timeout, async t => {
   const p = session(t, true, async () => assert.fail('unexpected prompt'), true);
   p.s.send('test', []);
   await p.open();
@@ -248,4 +291,16 @@ test('полный автомат ограничен проектом, не вы
   assert.equal(stop.params.turnId, 'a');
   p.send({ id: stop.id, result: {} });
   p.s.close(0);
+});
+
+test('full access is explicit for new and resumed sessions', timeout, async t => {
+  for (const resume of [false, true]) {
+    const p = session(t, resume, undefined, true, true);
+    p.s.send('fixture', []);
+    await p.open();
+    const turn = await p.start('a');
+    assert.deepEqual(turn.sandboxPolicy, { type: 'dangerFullAccess' });
+    assert.equal(turn.approvalPolicy, 'never');
+    p.s.close(0);
+  }
 });

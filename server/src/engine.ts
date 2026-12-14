@@ -42,7 +42,7 @@ export type ModelView = {
 
 export type OutgoingImage = { type: ImageType; data: Buffer };
 
-export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string; model?: string; effort?: string };
 
 /** Подробная заполненность контекста (как /context). Всё, кроме summary, необязательно. */
 export type ContextDetail = {
@@ -119,7 +119,7 @@ export interface SessionEvents {
   /** Ход закончен. */
   turnEnd(result: TurnResult, queued?: boolean): void;
   /** Заполненность контекста после хода (необязательно). */
-  context(summary: ContextSummary): void;
+  context(summary: ContextSummary | undefined): void;
   /** Строка из stderr движка — для журнала сервера. */
   log(line: string): void;
 }
