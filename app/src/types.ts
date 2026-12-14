@@ -15,6 +15,8 @@ export type Agent = {
   canShowContext?: boolean;
   canFullAuto?: boolean;
   canFullAccess?: boolean;
+  /** Движок применяет режим, модель и усилие только между ходами (Codex). */
+  settingsBetweenTurns?: boolean;
 };
 
 export type Chat = {

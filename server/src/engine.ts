@@ -184,6 +184,11 @@ export interface Engine {
   /** Автономная работа в песочнице проекта без выдачи дополнительных прав. */
   readonly canFullAuto?: boolean;
   readonly canFullAccess?: boolean;
+  /**
+   * Режим, модель и усилие применяются только между ходами (Codex передаёт их в turn/start).
+   * Тогда смена во время хода откладывается до его конца. Claude меняет их сразу — флага нет.
+   */
+  readonly settingsBetweenTurns?: boolean;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
   readonly canDenyWithMessage?: boolean;

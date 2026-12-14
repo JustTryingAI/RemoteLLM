@@ -21,7 +21,7 @@ test('full auto requires confirmation, stays in one chat and stops at the sandbo
   const starts: SessionOptions[] = [];
   let stopped = 0;
   ENGINES.fixture = () => ({
-    id: 'fixture', displayName: 'Fixture', agentName: 'Fixture', canFullAuto: true,
+    id: 'fixture', displayName: 'Fixture', agentName: 'Fixture', canFullAuto: true, settingsBetweenTurns: true,
     models: async () => [], permissionModes: ['default'],
     start(opts) {
       starts.push(opts);

@@ -42,6 +42,7 @@ export type AgentInfo = {
   canShowContext?: boolean;
   canFullAuto?: boolean;
   canFullAccess?: boolean;
+  settingsBetweenTurns?: boolean;
 };
 
 export type ServerEvent =
@@ -51,6 +52,10 @@ export type ServerEvent =
 /** Открытая сессия движка для одного чата. */
 type Live = {
   session: EngineSession;
+  /**
+   * Сообщения, присланные во время хода движку, который применяет настройки между ходами,
+   * но не умеет configureNextTurn: его сессию перезапускаем, поэтому сообщения ждут здесь.
+   */
   backlog?: { text: string; images: OutgoingImage[] }[];
   resumeBacklog?: boolean;
   idleTimer?: NodeJS.Timeout;
@@ -116,6 +121,7 @@ export class Runtime {
       canImport: !!engine.listSessions && !!engine.loadSession,
       canFullAuto: engine.canFullAuto,
       canFullAccess: engine.canFullAccess,
+      settingsBetweenTurns: engine.settingsBetweenTurns,
     };
   }
 
@@ -176,8 +182,7 @@ export class Runtime {
       const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? 'Картинка' : '');
       this.store.update(chatId, { title: title || DEFAULT_TITLE });
     }
-    // У движка без настройки на границе хода следующий запрос ещё нельзя отдавать SDK.
-    if ((chat.status === 'working' || chat.status === 'waiting') && !live.session.configureNextTurn) {
+    if ((chat.status === 'working' || chat.status === 'waiting') && this.restartsForSettings(chat, live)) {
       (live.backlog ??= []).push({ text, images });
     } else {
       live.session.send(text, images);
@@ -221,8 +226,19 @@ export class Runtime {
     return parts.join(' · ');
   }
 
+  /** Отложенные настройки применяются перезапуском сессии (нет configureNextTurn). */
+  private restartsForSettings(chat: Chat, live: Live): boolean {
+    return !!this.engineOf(chat).settingsBetweenTurns && !live.session.configureNextTurn;
+  }
+
+  /**
+   * Во время хода откладываем смену режима, модели и усилия — но только у движков,
+   * которые применяют настройки между ходами (settingsBetweenTurns, Codex).
+   * Claude меняет их прямо в работающей сессии, у него всё применяется сразу.
+   */
   private defer(chat: Chat, change: NonNullable<Chat['nextSettings']>): boolean {
     if (chat.status !== 'working' && chat.status !== 'waiting') return false;
+    if (!this.engineOf(chat).settingsBetweenTurns) return false;
     const next = { ...chat.nextSettings, ...change };
     if (next.mode && next.mode.permissionMode === chat.permissionMode &&
         next.mode.fullAuto === !!chat.fullAuto && next.mode.fullAccess === !!chat.fullAccess) delete next.mode;
@@ -436,7 +452,7 @@ export class Runtime {
         return Promise.resolve({ decision: 'deny', always: false });
       },
       turnEnd: (r, queued) => {
-        if (live.closing || this.live.get(chatId) !== live) return;
+        if (this.live.get(chatId) !== live) return;
         const stopped = !!live.interrupted;
         live.interrupted = false;
         const ok = r.ok || stopped;

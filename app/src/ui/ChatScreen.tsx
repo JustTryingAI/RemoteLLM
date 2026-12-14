@@ -530,7 +530,7 @@ export function ChatScreen({ id }: { id: string }) {
           value={next?.model !== undefined ? next.model ?? '' : chat.modelChoice ?? ''}
           effort={next?.effort !== undefined ? next.effort ?? '' : chat.effort ?? ''}
           offline={offline}
-          note={working ? 'Модель и усилие изменятся после текущего хода.' : undefined}
+          note={working && agent.settingsBetweenTurns ? 'Модель и усилие изменятся после текущего хода.' : undefined}
           onApply={async (m, e) => {
             await actions.setModel(chat.id, m, e);
             rememberModel(agent.id, m, e);
@@ -543,7 +543,8 @@ export function ChatScreen({ id }: { id: string }) {
         <ModeSheet
           agent={agent}
           auto={agent.canFullAuto ? {
-            project: projectName, enabled: !!nextMode.fullAuto, full: nextMode.fullAccess, working,
+            project: projectName, enabled: !!nextMode.fullAuto, full: nextMode.fullAccess,
+            working: working && !!agent.settingsBetweenTurns,
             enable: async full => { await actions.enableFullAuto(chat.id, chat.projectId, agent.id, full); },
           } : undefined}
           value={nextMode.permissionMode}
