@@ -201,9 +201,9 @@ export class Runtime {
     this.store.update(chatId, { effort });
   }
 
-  /** Модели движка новых чатов. */
-  models(): Promise<ModelView[]> {
-    return this.modelsOf(this.engine(this.cfg.engine));
+  /** В истории могут быть чаты разных движков. */
+  models(chatId?: string): Promise<ModelView[]> {
+    return this.modelsOf(chatId ? this.engineOf(this.chat(chatId)) : this.engine(this.cfg.engine));
   }
 
   /** Кешируем на час: список моделей спрашивать дорого (может понадобиться запуск процесса). */

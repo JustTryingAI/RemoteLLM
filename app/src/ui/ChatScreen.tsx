@@ -30,7 +30,7 @@ function ChatMenu({
 }) {
   const [view, setView] = useState<'menu' | 'rename' | 'about'>('menu');
   const [models, setModels] = useState<ModelInfo[]>();
-  useEffect(() => void actions.models().then(setModels, () => undefined), []);
+  useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
   const [title, setTitle] = useState(chat.title);
   const [error, setError] = useState('');
   const busy = chat.status === 'working' || chat.status === 'waiting';
@@ -519,13 +519,14 @@ export function ChatScreen({ id }: { id: string }) {
       )}
       {sheet === 'model' && (
         <ModelSheet
+          chat={chat}
           value={chat.modelChoice ?? ''}
           effort={chat.effort ?? ''}
           offline={offline}
           note={working ? 'Текущий ход доработает на прежней модели, новая — со следующего сообщения.' : undefined}
           onApply={async (m, e) => {
             await actions.setModel(chat.id, m, e);
-            rememberModel(m, e);
+            rememberModel(agent.id, m, e);
           }}
           onClose={() => setSheet('none')}
         />

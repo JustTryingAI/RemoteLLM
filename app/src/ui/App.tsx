@@ -11,6 +11,7 @@ import { NewChatScreen } from './NewChatScreen';
 export function App() {
   const conn = useApp((s) => s.conn);
   const demo = useApp((s) => s.demo);
+  const agent = useApp((s) => s.agent);
   const route = useRoute();
 
   if (!demo && (!token.get() || conn === 'unauthorized')) return <ConnectScreen rejected={conn === 'unauthorized'} />;
@@ -19,7 +20,7 @@ export function App() {
     case 'chat':
       return <ChatScreen key={route.id} id={route.id} />;
     case 'new':
-      return <NewChatScreen key={route.projectId ?? ''} projectId={route.projectId} />;
+      return <NewChatScreen key={`${agent.id}:${route.projectId ?? ''}`} projectId={route.projectId} />;
     case 'import':
       return <ImportScreen projectId={route.projectId} />;
     case 'archive':

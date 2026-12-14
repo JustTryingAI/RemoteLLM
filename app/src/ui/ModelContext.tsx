@@ -52,6 +52,7 @@ function modelHint(m: ModelInfo): string {
  * Используется и в меню чата, и при создании нового чата.
  */
 export function ModelSheet(props: {
+  chat?: Chat;
   value: string;
   effort: EffortLevel | '';
   offline: boolean;
@@ -59,7 +60,7 @@ export function ModelSheet(props: {
   onApply: (model: string, effort: EffortLevel | '') => Promise<void> | void;
   onClose: () => void;
 }) {
-  const agent = useAgent(); // список моделей — у движка новых чатов
+  const agent = useAgent(props.chat);
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [model, setModel] = useState(props.value || 'default');
@@ -69,7 +70,7 @@ export function ModelSheet(props: {
 
   function load() {
     setLoadError('');
-    actions.models().then(setModels, (err) => setLoadError(err instanceof Error ? err.message : String(err)));
+    actions.models(props.chat).then(setModels, (err) => setLoadError(err instanceof Error ? err.message : String(err)));
   }
   useEffect(load, []);
 
