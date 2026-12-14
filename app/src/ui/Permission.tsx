@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { StoredEntry } from '../types';
 import { Icon } from './common';
 
@@ -28,13 +28,21 @@ export function PermissionCard(props: {
   const detailRef = useRef<HTMLPreElement>(null);
 
   // Длинную команду на шаге подтверждения нужно дочитать до конца.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (step !== 'confirm') return;
     const el = detailRef.current;
     if (!el) return;
     const check = () => setReadToEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 4);
     check();
     el.addEventListener('scroll', check, { passive: true });
-    return () => el.removeEventListener('scroll', check);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(check) : null;
+    if (observer) observer.observe(el);
+    else window.addEventListener('resize', check);
+    return () => {
+      el.removeEventListener('scroll', check);
+      if (observer) observer.disconnect();
+      else window.removeEventListener('resize', check);
+    };
   }, [step, perm.requestId]);
 
   async function decide(decision: 'allow' | 'deny', always = false) {
