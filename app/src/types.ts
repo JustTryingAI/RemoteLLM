@@ -6,7 +6,14 @@ export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 export type Project = { id: string; name: string; path: string };
 
 /** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
-export type Agent = { id: string; name: string; product: string };
+export type Agent = {
+  id: string; name: string; product: string;
+  modes?: { id: PermissionMode; title: string; hint: string }[];
+  defaultMode?: PermissionMode;
+  canImport?: boolean;
+  canDenyWithMessage?: boolean;
+  canShowContext?: boolean;
+};
 
 export type Chat = {
   id: string;

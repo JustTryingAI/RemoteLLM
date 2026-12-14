@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ConnState } from '../api';
 import { go, type Route } from '../router';
-import type { ChatStatus, PermissionMode } from '../types';
+import type { Agent, ChatStatus, PermissionMode } from '../types';
 
 // --- Иконки (inline SVG, без внешних ресурсов) ---------------------------------
 
@@ -193,7 +193,7 @@ export const MODES: { id: PermissionMode; title: string; hint: string; chip: str
   { id: 'dontAsk', title: 'Только разрешённое заранее', hint: 'Не спрашивать. Всё, что не разрешено заранее, запрещается.', chip: 'Без запросов' },
 ];
 
-export const modeInfo = (mode: PermissionMode) => MODES.find((m) => m.id === mode) ?? MODES[1];
+export const modeInfo = (mode: PermissionMode, agent?: Agent) => (agent?.modes ?? MODES).find((m) => m.id === mode) ?? MODES[1];
 
 // --- Нижний лист ----------------------------------------------------------------
 
@@ -259,6 +259,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
 }
 
 export function ModeSheet(props: {
+  agent?: Agent;
   value: PermissionMode;
   pending: boolean;
   offline: boolean;
@@ -282,7 +283,8 @@ export function ModeSheet(props: {
   }
   return (
     <Sheet title="Режим разрешений" onClose={props.onClose}>
-      <ModePicker value={picked} onPick={setPicked} />
+      <ModePicker modes={props.agent?.modes} value={picked} onPick={setPicked} />
+      {props.agent?.modes && <p class="sheet__note">Изменения действуют со следующего сообщения.</p>}
       {props.pending && <p class="sheet__note">Текущий запрос останется открытым.</p>}
       {error && (
         <p class="form-error" role="alert">
@@ -301,10 +303,10 @@ export function ModeSheet(props: {
   );
 }
 
-export function ModePicker(props: { value: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
+export function ModePicker(props: { modes?: Agent['modes']; value: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
   return (
     <div class="choice-list" role="radiogroup" aria-label="Режим разрешений">
-      {MODES.map((m) => (
+      {(props.modes ?? MODES).map((m) => (
         <button
           type="button"
           role="radio"
