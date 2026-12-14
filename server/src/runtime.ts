@@ -33,6 +33,8 @@ const DEFAULT_TITLE = 'Новый чат';
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
+export type AgentInfo = { id: string; name: string; product: string };
+
 export type ServerEvent =
   | { type: 'delta'; chatId: string; text: string }
   | { type: 'activity'; chatId: string; status: string | null };
@@ -85,6 +87,12 @@ export class Runtime {
     this.engines.set(id, engine);
     if (engine.recentDirs) registerDirSource(() => engine.recentDirs!());
     return engine;
+  }
+
+  /** Имя агента для приложения: у чата — его движок, без чата — движок новых чатов. */
+  agentOf(chat?: Chat): AgentInfo {
+    const engine = chat ? this.engineOf(chat) : this.engine(this.cfg.engine);
+    return { id: engine.id, name: engine.agentName, product: engine.displayName };
   }
 
   private engineOf(chat: Chat): Engine {
@@ -300,6 +308,7 @@ export class Runtime {
           started: true,
           ...(info.model ? { model: info.model } : {}),
           ...(info.apiKeySource ? { apiKeySource: info.apiKeySource } : {}),
+          ...(info.auth ? { auth: info.auth } : {}),
         }),
       entry: (entry) => this.store.append(chatId, entry),
       delta: (text) => this.emit({ type: 'delta', chatId, text }),

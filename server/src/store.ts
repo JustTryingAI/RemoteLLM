@@ -25,7 +25,9 @@ export type Chat = {
   effort?: EffortLevel;
   /** Заполненность контекста после последнего хода. */
   context?: ContextSummary;
-  /** Как движок вошёл (у Claude: 'none' — вход claude.ai, 'ANTHROPIC_API_KEY' — ключ API). */
+  /** Как движок вошёл — для людей: «аккаунт Claude (подписка)». */
+  auth?: string;
+  /** Сырое значение входа от движка (у Claude: 'none' — вход claude.ai, 'ANTHROPIC_API_KEY' — ключ API). */
   apiKeySource?: string;
   archived: boolean;
   status: ChatStatus;

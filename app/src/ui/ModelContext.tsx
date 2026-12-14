@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
-import { actions } from '../store';
+import { actions, useAgent } from '../store';
 import type { Chat, ContextUsage, EffortLevel, ModelInfo } from '../types';
 import { Sheet } from './common';
 
@@ -59,6 +59,7 @@ export function ModelSheet(props: {
   onApply: (model: string, effort: EffortLevel | '') => Promise<void> | void;
   onClose: () => void;
 }) {
+  const agent = useAgent(); // список моделей — у движка новых чатов
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [model, setModel] = useState(props.value || 'default');
@@ -106,7 +107,7 @@ export function ModelSheet(props: {
         </div>
       ) : !models ? (
         <div class="rows" aria-label="Загружаем модели…">
-          <p class="hint">Спрашиваю у Claude Code список моделей…</p>
+          <p class="hint">Спрашиваю у {agent.product} список моделей…</p>
           <div class="skeleton" />
           <div class="skeleton" />
         </div>
@@ -133,7 +134,7 @@ export function ModelSheet(props: {
           {levels.length > 0 && (
             <div class="group">
               <span class="group__title">Усилие</span>
-              <p class="hint">Чем выше, тем глубже Claude думает, но отвечает дольше и тратит больше лимита.</p>
+              <p class="hint">Чем выше, тем глубже {agent.name} думает, но отвечает дольше и тратит больше лимита.</p>
               <div class="chips chips--wrap" role="radiogroup" aria-label="Усилие">
                 {(['', ...levels] as (EffortLevel | '')[]).map((lv) => (
                   <button
@@ -207,9 +208,10 @@ export function ContextMeter({ percentage }: { percentage: number }) {
   );
 }
 
-/** Сколько занято в контексте и чем — как /context в Claude Code. */
+/** Сколько занято в контексте и чем (как /context в Claude Code). */
 export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () => void }) {
   const { chat } = props;
+  const ctxAgent = useAgent(chat);
   const [usage, setUsage] = useState<ContextUsage | null>(null);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);
@@ -248,7 +250,7 @@ export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () 
           <ContextMeter percentage={summary.percentage} />
         </div>
       ) : (
-        !error && usage && <p class="sheet__note">Данных пока нет — они появятся после первого ответа Claude в этом чате.</p>
+        !error && usage && <p class="sheet__note">Данных пока нет — они появятся после первого ответа {ctxAgent.name} в этом чате.</p>
       )}
       {!usage && !error && <div class="skeleton" />}
 
@@ -278,7 +280,7 @@ export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () 
             </div>
           )}
           {usage.isAutoCompactEnabled && (
-            <p class="sheet__note">Автосжатие включено: когда контекст заполнится, Claude сам перескажет старую историю коротко.</p>
+            <p class="sheet__note">Автосжатие включено: когда контекст заполнится, {ctxAgent.name} сам перескажет старую историю коротко.</p>
           )}
         </>
       ) : (
@@ -298,7 +300,7 @@ export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () 
       {confirm ? (
         <div class="ctx__confirm">
           <p class="sheet__note">
-            Claude перескажет историю чата коротко и продолжит с этим пересказом. Мелкие детали старых сообщений забудутся. Сжатие —
+            {ctxAgent.name} перескажет историю чата коротко и продолжит с этим пересказом. Мелкие детали старых сообщений забудутся. Сжатие —
             это один ход.
           </p>
           <div class="sheet__actions">

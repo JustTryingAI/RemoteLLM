@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, Socket, token, type ConnState } from './api';
-import type { Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
+import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
   conn: ConnState;
@@ -8,11 +8,13 @@ export type State = {
   chats: Record<string, Chat>;
   /** Лента чата — загружается, когда чат открыли. */
   entries: Record<string, StoredEntry[] | undefined>;
-  /** Текст ответа, который Claude набирает прямо сейчас. */
+  /** Текст ответа, который агент набирает прямо сейчас. */
   streaming: Record<string, string>;
   /** Служебная активность, например «compacting». */
   activity: Record<string, string | null>;
   loaded: boolean;
+  /** Агент новых чатов — как называть его там, где чата ещё нет. */
+  agent: Agent;
   /** Демо-режим (только dev, ?demo): примерные данные без сервера. */
   demo: boolean;
   demoSessions?: SessionInfo[];
@@ -20,6 +22,9 @@ export type State = {
 };
 
 let modelsPromise: Promise<ModelInfo[]> | undefined;
+
+/** Сервер старее движков знал только Claude. */
+const FALLBACK_AGENT: Agent = { id: 'claude', name: 'Claude', product: 'Claude Code' };
 
 let state: State = {
   conn: 'offline',
@@ -29,6 +34,7 @@ let state: State = {
   streaming: {},
   activity: {},
   loaded: false,
+  agent: FALLBACK_AGENT,
   demo: false,
 };
 
@@ -91,13 +97,17 @@ export function logout(): void {
 }
 
 async function loadAll(): Promise<void> {
-  const [projects, chats] = await Promise.all([api.projects(), api.chats()]);
+  const [projects, chats, agent] = await Promise.all([
+    api.projects(),
+    api.chats(),
+    api.agent().catch(() => FALLBACK_AGENT),
+  ]);
   set((s) => {
     // Архивные чаты, которые уже были в памяти (открыт архив), не теряем.
     const next: Record<string, Chat> = {};
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
     for (const c of chats) next[c.id] = c;
-    return { projects, chats: next, loaded: true };
+    return { projects, chats: next, agent, loaded: true };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
 }
@@ -240,3 +250,9 @@ export const actions = {
     state.demo ? Promise.resolve(state.demoSessions ?? []) : api.sessions(projectId),
   importSession: async (projectId: string, sessionId: string) => putChat(await api.importSession(projectId, sessionId)),
 };
+
+/** Агент чата; без чата (или у старого сервера) — агент новых чатов. */
+export function useAgent(chat?: Pick<Chat, 'agent'>): Agent {
+  const fallback = useApp((s) => s.agent);
+  return chat?.agent ?? fallback;
+}

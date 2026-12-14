@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
-import { actions, useApp } from '../store';
+import { actions, useAgent, useApp } from '../store';
 import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
 import { Icon, IconButton, modeInfo, ModeSheet, TopBar } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
@@ -26,6 +26,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const chats = useApp((s) => s.chats);
   const projects = byRecentUse(allProjects, chats);
   const conn = useApp((s) => s.conn);
+  const agent = useAgent();
   const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
   const [mode, setMode] = useState<PermissionMode>('acceptEdits');
   const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
@@ -168,7 +169,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
             <Icon name="link" />
             <span class="link-row__body">
               <span class="link-row__title">Продолжить сессию с ноутбука</span>
-              <span class="link-row__hint">Чат с историей Claude Code из {project.name}</span>
+              <span class="link-row__hint">Чат с историей {agent.product} из {project.name}</span>
             </span>
             <Icon name="chevron" />
           </a>

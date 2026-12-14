@@ -45,7 +45,7 @@ export function ConnectScreen({ rejected }: { rejected: boolean }) {
           <span>›_</span>
         </div>
         <h1 class="connect__title">Ваш ноутбук. Под рукой.</h1>
-        <p class="connect__lead">Продолжайте работу Claude Code с телефона.</p>
+        <p class="connect__lead">Продолжайте работу ИИ-агента на ноутбуке — с телефона.</p>
       </div>
       <form class="connect__card" onSubmit={connect} noValidate>
         <label class="field">

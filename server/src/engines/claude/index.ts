@@ -232,7 +232,12 @@ class ClaudeSession implements EngineSession {
     switch (msg.type) {
       case 'system':
         if (msg.subtype === 'init') {
-          ev.started({ sessionId: msg.session_id, model: msg.model, apiKeySource: msg.apiKeySource });
+          ev.started({
+            sessionId: msg.session_id,
+            model: msg.model,
+            apiKeySource: msg.apiKeySource,
+            auth: msg.apiKeySource === 'none' ? 'аккаунт Claude (подписка)' : `ключ API (${msg.apiKeySource})`,
+          });
         } else if (msg.subtype === 'status') {
           ev.activity(msg.status);
         } else if (msg.subtype === 'compact_boundary') {
@@ -324,6 +329,7 @@ class ClaudeSession implements EngineSession {
 export class ClaudeEngine implements Engine {
   readonly id = 'claude';
   readonly displayName = 'Claude Code';
+  readonly agentName = 'Claude';
   readonly permissionModes = PERMISSION_MODES;
   private readonly open = new Set<ClaudeSession>();
 

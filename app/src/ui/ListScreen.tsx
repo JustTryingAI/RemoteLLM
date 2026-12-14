@@ -19,25 +19,29 @@ export function useMinuteTick(): number {
   return now;
 }
 
-function preview(chat: Chat): string {
+function preview(chat: Chat, agentName: string): string {
   if (chat.status === 'waiting') return 'Нужно разрешение';
-  if (chat.status === 'working') return 'Claude работает…';
+  if (chat.status === 'working') return `${chatAgent(chat, agentName)} работает…`;
   if (chat.status === 'error') return `Ошибка${chat.lastPreview ? ': ' + chat.lastPreview : ''}`;
   return chat.lastPreview || 'Пока пусто';
 }
 
+/** Имя агента чата: старый сервер его не присылает — тогда агент новых чатов. */
+const chatAgent = (chat: Chat, fallback: string) => chat.agent?.name ?? fallback;
+
 export function ChatRow({ chat, project, now }: { chat: Chat; project?: Project; now: number }) {
+  const agentName = useApp((s) => s.agent.name);
   const waiting = chat.status === 'waiting';
   return (
     <a
       class={`chat-row chat-row--${chat.status}${chat.unread ? ' chat-row--unread' : ''}`}
       href={href({ name: 'chat', id: chat.id })}
-      aria-label={`${chat.title}. ${preview(chat)}${chat.unread ? '. Непрочитанный ответ' : ''}`}
+      aria-label={`${chat.title}. ${preview(chat, agentName)}${chat.unread ? '. Непрочитанный ответ' : ''}`}
     >
       <Avatar name={project?.name ?? chat.projectId} status={chat.status} />
       <div class="chat-row__body">
         <span class="chat-row__title">{chat.title}</span>
-        <p class="chat-row__preview">{preview(chat)}</p>
+        <p class="chat-row__preview">{preview(chat, agentName)}</p>
       </div>
       <div class="chat-row__side">
         <span class="chat-row__time">{relTime(chat.updatedAt, now)}</span>

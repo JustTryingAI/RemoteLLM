@@ -11,6 +11,8 @@ type Step = 'start' | 'confirm' | 'deny' | 'always';
  * в другом ряду (DESIGN.md → «Карточка разрешения»).
  */
 export function PermissionCard(props: {
+  /** Как называть агента: «Комментарий для Claude». */
+  agentName?: string;
   perm: PermEntry;
   index: number;
   total: number;
@@ -127,7 +129,7 @@ export function PermissionCard(props: {
         <>
           {detail}
           <label class="field">
-            <span class="field__label">Комментарий для Claude (необязательно)</span>
+            <span class="field__label">Комментарий для {props.agentName ?? 'агента'} (необязательно)</span>
             <textarea
               class="input"
               rows={2}

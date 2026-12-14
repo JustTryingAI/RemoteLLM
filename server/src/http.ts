@@ -5,7 +5,7 @@ import path from 'node:path';
 import { CONFIG_FILE, type Config } from './config.js';
 import { errorText, HttpError } from './errors.js';
 import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } from './media.js';
-import type { OutgoingImage, Runtime } from './runtime.js';
+import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
 import type { Chat, Store } from './store.js';
 import { refreshProjects } from './projects.js';
@@ -44,10 +44,10 @@ function parseImages(v: unknown): OutgoingImage[] {
   });
 }
 
-export type ChatView = Chat & { live: boolean; pendingPermissions: string[] };
+export type ChatView = Chat & { live: boolean; pendingPermissions: string[]; agent: AgentInfo };
 
 export function chatView(chat: Chat, runtime: Runtime): ChatView {
-  return { ...chat, live: runtime.isLive(chat.id), pendingPermissions: runtime.pendingFor(chat.id) };
+  return { ...chat, live: runtime.isLive(chat.id), pendingPermissions: runtime.pendingFor(chat.id), agent: runtime.agentOf(chat) };
 }
 
 /** Сравнение токена без утечки по времени. */
@@ -115,6 +115,12 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         refreshProjects(cfg);
         return cfg.projects.map((p) => ({ id: p.id, name: p.name, path: p.path }));
       },
+    },
+    {
+      // Движок новых чатов: как называть агента там, где чата ещё нет.
+      method: 'GET',
+      pattern: /^\/api\/agent$/,
+      handler: () => runtime.agentOf(),
     },
     {
       // Какие папки доступны и откуда они взялись. Меняются только в config.json на ноутбуке.

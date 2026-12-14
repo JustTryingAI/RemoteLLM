@@ -94,6 +94,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
 
 1. Создать `src/engines/<id>/index.ts` с классом, который реализует `Engine`:
    - `start(options)` — запустить или продолжить сессию (`options.resume`) в папке `options.cwd` и вернуть `EngineSession`;
+   - `agentName` и `displayName` — как называть агента в приложении («Codex» в «Codex работает…») и сам продукт («Codex CLI»);
    - `models()` — список моделей (и какие уровни усилия у каждой);
    - `permissionModes` — какие из общих режимов разрешений движок поддерживает;
    - по желанию: `listSessions` и `loadSession` (кнопка «Продолжить сессию с ноутбука»), `recentDirs` (автопоиск проектов).
@@ -119,6 +120,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
 |---|---|---|---|
 | GET | `/api/health` | | `{ok}` |
 | GET | `/api/projects` | | проекты |
+| GET | `/api/agent` | | `{id, name, product}` — движок новых чатов: «Claude», «Claude Code» |
 | GET | `/api/folders` | | `{configFile, roots, projects[{name, path, auto}]}` — откуда взялись разрешённые папки |
 | GET | `/api/chats?archived=1` | | чаты, свежие сверху |
 | POST | `/api/chats` | `{projectId, title?, permissionMode?}` | чат |

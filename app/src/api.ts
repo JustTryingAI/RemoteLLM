@@ -1,5 +1,6 @@
 import type {
   Chat,
+  Agent,
   ConnectInfo,
   FoldersInfo,
   ContextUsage,
@@ -74,6 +75,7 @@ export const api = {
   models: () => request<ModelInfo[]>('GET', '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
   folders: () => request<FoldersInfo>('GET', '/api/folders'),
+  agent: () => request<Agent>('GET', '/api/agent'),
   interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
   answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message }),

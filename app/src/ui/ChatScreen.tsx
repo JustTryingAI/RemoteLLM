@@ -3,7 +3,7 @@ import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
 import { cost } from '../format';
 import { back } from '../router';
-import { actions, reconnect, useApp } from '../store';
+import { actions, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
 import { Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
@@ -85,7 +85,8 @@ function ChatMenu({
         <p class="sheet__note">Расчёт по ценам API. При подписке это не сумма к оплате.</p>
         <p class="sheet__note">
           Вход:{' '}
-          {chat.apiKeySource === 'none' ? 'аккаунт Claude (подписка)' : chat.apiKeySource ? `ключ API (${chat.apiKeySource})` : 'ещё неизвестен'}
+          {chat.auth ??
+            (chat.apiKeySource === 'none' ? 'аккаунт Claude (подписка)' : chat.apiKeySource ? `ключ API (${chat.apiKeySource})` : 'ещё неизвестен')}
         </p>
       </Sheet>
     );
@@ -174,6 +175,7 @@ function ChatMenu({
 }
 
 function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onSent?: () => void }) {
+  const agent = useAgent(chat);
   const [text, setText] = useState(() => localStorage.getItem(draftKey(chat.id)) ?? '');
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -270,7 +272,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
                 void send();
               }
             }}
-            aria-label="Сообщение для Claude"
+            aria-label={`Сообщение для ${agent.name}`}
           />
         </div>
         {/* Один и тот же элемент в обоих состояниях — цвет меняется плавно. */}
@@ -309,6 +311,7 @@ export function ChatScreen({ id }: { id: string }) {
   const [loadError, setLoadError] = useState('');
   const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'title'>('none');
   const [newCount, setNewCount] = useState(0);
+  const agent = useAgent(chat);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const autoScrolling = useRef(false);
@@ -458,7 +461,7 @@ export function ChatScreen({ id }: { id: string }) {
             <Empty title="Загружаем историю…" />
           ) : entries.length === 0 && !streaming && !working ? (
             <div class="feed__empty">
-              <Empty title="Задайте первую задачу" text="Claude выполнит её на вашем ноутбуке" />
+              <Empty title="Задайте первую задачу" text={`${agent.name} выполнит её на вашем ноутбуке`} />
             </div>
           ) : (
             <Feed
@@ -484,6 +487,7 @@ export function ChatScreen({ id }: { id: string }) {
           <PermissionCard
             key={perms[0].requestId}
             perm={perms[0]}
+            agentName={agent.name}
             index={0}
             total={perms.length}
             offline={offline}

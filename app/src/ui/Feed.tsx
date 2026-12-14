@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
 import { buildFeed, type Action, type FeedItem } from '../feed';
 import { cost, countLabel, duration, renderMarkdown } from '../format';
+import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
 import { Icon, toolIcon } from './common';
 import { imagePaths, ImageStrip } from './Images';
@@ -293,6 +294,7 @@ export function Feed(props: {
   /** Дослать «продолжай» после оборванного хода. Нет — кнопку не показываем (чат в архиве). */
   onContinue?: () => Promise<unknown>;
 }) {
+  const agent = useAgent(useApp((s) => s.chats[props.chatId]));
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
   const items: FeedItem[] = buildFeed(props.entries);
   const lastUser = [...props.entries].reverse().find((e) => e.kind === 'user') as Extract<StoredEntry, { kind: 'user' }> | undefined;
@@ -397,7 +399,7 @@ export function Feed(props: {
               <i />
               <i />
             </span>
-            Claude пишет…
+            {agent.name} пишет…
           </span>
         </div>
       )}

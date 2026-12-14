@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';
+import { useAgent } from '../store';
 import type { FoldersInfo } from '../types';
 import { Sheet } from './common';
 
@@ -8,6 +9,7 @@ import { Sheet } from './common';
  * намеренно: список правится в config.json на ноутбуке (см. server/README.md).
  */
 export function FoldersSheet({ onClose }: { onClose: () => void }) {
+  const agent = useAgent();
   const [info, setInfo] = useState<FoldersInfo | null>(null);
   const [error, setError] = useState('');
   useEffect(
@@ -42,7 +44,7 @@ export function FoldersSheet({ onClose }: { onClose: () => void }) {
 
           <div class="menu__label">Ищем проекты внутри</div>
           {info.roots.length ? info.roots.map((r) => <div class="folders__row project-card__path">{r}</div>) : <p class="hint">Автопоиск выключен</p>}
-          <p class="hint">Папка внутри появляется здесь сама, когда вы хоть раз запустите в ней Claude Code на ноутбуке.</p>
+          <p class="hint">Папка внутри появляется здесь сама, когда вы хоть раз запустите в ней {agent.product} на ноутбуке.</p>
 
           {own.length > 0 && <div class="menu__label">Добавлены вручную</div>}
           {own.map(row)}

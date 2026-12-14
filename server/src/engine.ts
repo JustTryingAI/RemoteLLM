@@ -98,7 +98,14 @@ export type TurnResult = {
  */
 export interface SessionEvents {
   /** Сессия запущена: её id (для продолжения после перезапуска) и что известно сразу. */
-  started(info: { sessionId: string; model?: string; apiKeySource?: string }): void;
+  started(info: {
+    sessionId: string;
+    model?: string;
+    /** Как движок вошёл — для людей: «аккаунт Claude (подписка)», «ключ API». */
+    auth?: string;
+    /** Сырое значение входа от движка (для отладки). */
+    apiKeySource?: string;
+  }): void;
   /** Запись в ленту: ответ, вызов инструмента, его результат, системное сообщение. */
   entry(entry: Entry): void;
   /** Кусок ответа, пока он пишется (в ленту не сохраняется, итог придёт как entry assistant). */
@@ -163,8 +170,10 @@ export type SessionSummary = { sessionId: string; title: string; lastModified: n
 export interface Engine {
   /** Как движок записан в config.json и в чате: 'claude', 'codex'. */
   readonly id: string;
-  /** Имя для людей: 'Claude Code'. */
+  /** Имя продукта для людей: 'Claude Code'. */
   readonly displayName: string;
+  /** Короткое имя агента для фраз в приложении: «Claude работает…», «Комментарий для Codex». */
+  readonly agentName: string;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
 

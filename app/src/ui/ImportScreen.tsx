@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { byRecentUse } from '../projects';
 import { back, go } from '../router';
-import { actions, useApp } from '../store';
+import { actions, useAgent, useApp } from '../store';
 import type { SessionInfo } from '../types';
 import { Empty, Icon, IconButton, TopBar } from './common';
 
@@ -10,6 +10,7 @@ function fullDate(ms: number): string {
 }
 
 export function ImportScreen({ projectId: initialProject }: { projectId: string }) {
+  const agent = useAgent();
   const chats = useApp((s) => s.chats);
   const projects = byRecentUse(useApp((s) => s.projects), chats);
   const conn = useApp((s) => s.conn);
@@ -62,7 +63,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
             ))}
           </div>
         </div>
-        <p class="hint">Продолжите чат с историей Claude Code. Не пишите в одну сессию одновременно отсюда и на ноутбуке.</p>
+        <p class="hint">Продолжите чат с историей {agent.product}. Не пишите в одну сессию одновременно отсюда и на ноутбуке.</p>
 
         {error && (
           <p class="form-error" role="alert">
@@ -78,7 +79,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
           </div>
         )}
         {sessions?.length === 0 && (
-          <Empty title="Сессий пока нет" text="Запустите Claude Code в этом проекте на ноутбуке">
+          <Empty title="Сессий пока нет" text={`Запустите ${agent.product} в этом проекте на ноутбуке`}>
             <button class="btn" onClick={load}>
               Обновить
             </button>

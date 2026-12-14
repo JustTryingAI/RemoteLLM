@@ -5,6 +5,9 @@ export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
 export type Project = { id: string; name: string; path: string };
 
+/** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
+export type Agent = { id: string; name: string; product: string };
+
 export type Chat = {
   id: string;
   projectId: string;
@@ -12,13 +15,17 @@ export type Chat = {
   sessionId: string;
   started: boolean;
   permissionMode: PermissionMode;
-  /** Модель, на которой Claude отвечает сейчас. */
+  /** Модель, на которой агент отвечает сейчас. */
   model?: string;
   /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */
   modelChoice?: string;
   effort?: EffortLevel;
   context?: ContextSummary;
   apiKeySource?: string;
+  /** Как движок вошёл — для людей: «аккаунт Claude (подписка)». */
+  auth?: string;
+  /** Движок чата; старый сервер его не присылает. */
+  agent?: Agent;
   archived: boolean;
   status: ChatStatus;
   unread: boolean;
