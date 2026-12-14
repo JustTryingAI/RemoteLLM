@@ -25,7 +25,7 @@ export type Config = {
    * агента на ноутбуке (кроме служебных worktree). Пустой список — только projects.
    */
   autoProjectRoots: string[];
-  /** Движок новых чатов: 'claude' (см. engines/index.ts). Старые чаты остаются на своём. */
+  /** Движок новых чатов: 'claude' или 'codex' (см. engines/index.ts). Старые чаты остаются на своём. */
   engine: string;
   defaultPermissionMode: PermissionMode;
   /** Через сколько минут простоя закрывать процесс агента у чата (история остаётся). */
@@ -76,6 +76,7 @@ export function loadConfig(file = CONFIG_FILE): Config {
   const raw: Partial<Config> = exists ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const cfg: Config = { ...DEFAULTS, token: '', configuredProjects: [], ...raw };
 
+  if (cfg.engine === 'codex' && raw.defaultPermissionMode === undefined) cfg.defaultPermissionMode = 'default';
   let changed = !exists;
   if (typeof cfg.token !== 'string' || cfg.token.length < 32) {
     cfg.token = randomBytes(32).toString('base64url');
