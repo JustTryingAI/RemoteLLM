@@ -4,7 +4,7 @@ import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
 import { actions, useAgent, useApp } from '../store';
 import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
-import { FULL_AUTO, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
+import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
 
@@ -71,6 +71,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         effort: effort || undefined,
         images: files.uploads,
         autoEngine: automatic ? agent.id : undefined,
+        fullAccess: automatic && autoFor?.full,
       });
       localStorage.removeItem(DRAFT);
       files.clear();
@@ -81,9 +82,9 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
     }
   }
 
-  const [autoFor, setAutoFor] = useState<{ project: string; engine: string }>();
+  const [autoFor, setAutoFor] = useState<{ project: string; engine: string; full: boolean }>();
   const automatic = !!agent.canFullAuto && !!autoFor && autoFor.project === project?.id && autoFor.engine === agent.id;
-  const m = automatic ? FULL_AUTO : modeInfo(mode);
+  const m = automatic ? AUTO_MODES[autoFor?.full ? 'full' : 'project'] : modeInfo(mode);
 
   return (
     <main class="screen">
@@ -206,9 +207,10 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
       {sheet === 'mode' && (
         <ModeSheet
+          agent={agent}
           auto={project && agent.canFullAuto ? {
-            project: project.name, enabled: automatic,
-            enable: async () => setAutoFor({ project: project.id, engine: agent.id }),
+            project: project.name, enabled: automatic, full: autoFor?.full,
+            enable: async full => setAutoFor({ project: project.id, engine: agent.id, full }),
           } : undefined}
           value={mode}
           pending={false}

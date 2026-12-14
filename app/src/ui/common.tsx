@@ -258,13 +258,14 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
   );
 }
 
-export const FULL_AUTO = {
-  title: 'Полный автомат',
-  hint: 'Агент может менять файлы и запускать команды в проекте без подтверждений.',
+export const AUTO_MODES = {
+  project: { title: 'Авто в проекте', hint: 'Команды и правки в песочнице проекта без запросов. Без доступа к сети.' },
+  full: { title: 'Авто', hint: 'Полный доступ к компьютеру и сети без подтверждения команд.' },
 };
 
 export function ModeSheet(props: {
-  auto?: { project: string; enabled: boolean; working?: boolean; enable: () => Promise<void> };
+  auto?: { project: string; enabled: boolean; full?: boolean; working?: boolean; enable: (full: boolean) => Promise<void> };
+  agent?: { canFullAccess?: boolean };
   value: PermissionMode;
   pending: boolean;
   offline: boolean;
@@ -272,9 +273,9 @@ export function ModeSheet(props: {
   onClose: () => void;
 }) {
   const [picked, setPicked] = useState(props.value);
-  const [automatic, setAutomatic] = useState(!!props.auto?.enabled);
-  const switching = automatic !== !!props.auto?.enabled;
-  const blocked = switching && props.auto?.working;
+  const initial = props.auto?.enabled ? (props.auto.full ? 'full' : 'project') : undefined;
+  const [automatic, setAutomatic] = useState<keyof typeof AUTO_MODES | undefined>(initial);
+  const switching = automatic !== initial;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function apply() {
@@ -282,7 +283,7 @@ export function ModeSheet(props: {
     setBusy(true);
     setError('');
     try {
-      if (automatic && props.auto) await props.auto.enable();
+      if (automatic && props.auto) await props.auto.enable(automatic === 'full');
       else await props.onApply(picked);
       props.onClose();
     } catch (err) {
@@ -293,25 +294,26 @@ export function ModeSheet(props: {
   return (
     <Sheet title="Режим разрешений" onClose={props.onClose}>
       <ModePicker value={automatic ? undefined : picked}
-        onPick={m => { setAutomatic(false); setPicked(m); }}>
-        {props.auto && (
-          <button type="button" class={automatic ? 'choice choice--on' : 'choice'}
-            role="radio" aria-checked={automatic} onClick={() => setAutomatic(true)}>
+        onPick={m => { setAutomatic(undefined); setPicked(m); }}>
+        {props.auto && (['project', 'full'] as const).map(scope => scope === 'full' && !props.agent?.canFullAccess ? null : (
+          <button key={scope} type="button" class={automatic === scope ? 'choice choice--on' : 'choice'}
+            role="radio" aria-checked={automatic === scope} onClick={() => setAutomatic(scope)}>
             <span class="choice__radio" aria-hidden="true" />
             <span class="choice__body">
-              <span class="choice__title">{FULL_AUTO.title}</span>
-              <span class="choice__hint">{FULL_AUTO.hint}</span>
+              <span class="choice__title">{AUTO_MODES[scope].title}</span>
+              <span class="choice__hint">{AUTO_MODES[scope].hint}</span>
             </span>
           </button>
-        )}
+        ))}
       </ModePicker>
       {automatic && props.auto && (
         <p class="sheet__note">
-          Проект «{props.auto.project}». Агент может удалить файлы или перезаписать изменения.
-          Сеть и дополнительные права не выдаются. Режим сохранится только в этом чате.
+          Проект «{props.auto.project}». {automatic === 'full'
+            ? 'Агент сможет читать, изменять и удалять файлы за пределами проекта и отправлять данные через интернет с правами пользователя сервера.'
+            : 'Агент может удалить файлы проекта или перезаписать изменения.'} Режим сохранится только в этом чате.
         </p>
       )}
-      {blocked && <p class="sheet__note">Дождитесь завершения задачи или нажмите «Стоп».</p>}
+      {props.auto?.working && <p class="sheet__note">Режим изменится после текущего хода. Уже запущенные команды сохранят прежние права.</p>}
       {props.pending && <p class="sheet__note">Текущий запрос останется открытым.</p>}
       {error && (
         <p class="form-error" role="alert">
@@ -322,8 +324,9 @@ export function ModeSheet(props: {
         <button type="button" class="btn" onClick={props.onClose}>
           Отмена
         </button>
-        <button type="button" class="btn btn--primary" onClick={apply} disabled={busy || props.offline || blocked}>
-          {busy ? 'Применяю…' : automatic && switching ? 'Включить' : 'Применить'}
+        <button type="button" class="btn btn--primary" onClick={apply} disabled={busy || props.offline}>
+          {busy ? 'Применяю…' : switching && automatic === 'full' ? 'Дать полный доступ' :
+            props.auto?.working ? 'В очередь' : automatic && switching ? 'Включить' : 'Применить'}
         </button>
       </div>
     </Sheet>

@@ -6,9 +6,14 @@ export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 export type Project = { id: string; name: string; path: string };
 
 /** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
-export type Agent = { id: string; name: string; product: string; canFullAuto?: boolean };
+export type Agent = { id: string; name: string; product: string; canFullAuto?: boolean; canFullAccess?: boolean };
 
 export type Chat = {
+  nextSettings?: {
+    mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
+    model?: string | null;
+    effort?: EffortLevel | null;
+  };
   id: string;
   projectId: string;
   title: string;
@@ -16,6 +21,7 @@ export type Chat = {
   started: boolean;
   permissionMode: PermissionMode;
   fullAuto?: boolean;
+  fullAccess?: boolean;
   /** Модель, на которой агент отвечает сейчас. */
   model?: string;
   /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */

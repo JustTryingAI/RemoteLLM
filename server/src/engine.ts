@@ -117,7 +117,7 @@ export interface SessionEvents {
   /** Нужен ответ человека. signal — движок сам отменил запрос (ответ тогда не нужен). */
   ask(request: PermissionAsk, signal?: AbortSignal): Promise<PermissionReply>;
   /** Ход закончен. */
-  turnEnd(result: TurnResult): void;
+  turnEnd(result: TurnResult, queued?: boolean): void;
   /** Заполненность контекста после хода (необязательно). */
   context(summary: ContextSummary): void;
   /** Строка из stderr движка — для журнала сервера. */
@@ -127,6 +127,7 @@ export interface SessionEvents {
 /** Что нужно движку, чтобы открыть сессию чата. */
 export type SessionOptions = {
   fullAuto?: boolean;
+  fullAccess?: boolean;
   /** Папка проекта — рабочая папка агента. */
   cwd: string;
   /** Сессия движка: новая (resume: false) или уже существующая на диске (resume: true). */
@@ -145,6 +146,8 @@ export type SessionOptions = {
  * после простоя (idleCloseMinutes) — следующее сообщение откроет её снова с resume: true.
  */
 export interface EngineSession {
+  /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
+  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
   /** Отправить сообщение. Ответ придёт через SessionEvents. */
   send(text: string, images: OutgoingImage[]): void;
   /** Остановить текущий ход. Движок всё равно должен прислать turnEnd. */
@@ -177,6 +180,7 @@ export interface Engine {
   readonly agentName: string;
   /** Автономная работа в песочнице проекта без выдачи дополнительных прав. */
   readonly canFullAuto?: boolean;
+  readonly canFullAccess?: boolean;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
 

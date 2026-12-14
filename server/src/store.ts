@@ -7,6 +7,11 @@ import type { ContextSummary, EffortLevel, PermissionMode } from './engine.js';
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
 export type Chat = {
+  nextSettings?: {
+    mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
+    model?: string | null;
+    effort?: EffortLevel | null;
+  };
   id: string;
   projectId: string;
   /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */
@@ -18,6 +23,7 @@ export type Chat = {
   started: boolean;
   permissionMode: PermissionMode;
   fullAuto?: boolean;
+  fullAccess?: boolean;
   /** Модель, на которой агент отвечает сейчас (по данным движка). */
   model?: string;
   /** Модель, которую ты выбрал (значение из списка моделей); нет — модель по умолчанию. */
@@ -112,7 +118,8 @@ export class Store {
     for (const chat of this.chats.values()) {
       if (chat.status === 'working' || chat.status === 'waiting') {
         this.append(chat.id, { kind: 'system', text: 'Сервер перезапустился, ход прерван. Можно написать снова.' });
-        this.update(chat.id, { status: 'idle' });
+        if (chat.nextSettings) this.append(chat.id, { kind: 'system', text: 'Изменения в очереди отменены при перезапуске.' });
+        this.update(chat.id, { status: 'idle', nextSettings: undefined });
       }
     }
   }
