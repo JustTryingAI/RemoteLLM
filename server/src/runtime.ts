@@ -33,7 +33,16 @@ const DEFAULT_TITLE = 'Новый чат';
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
-export type AgentInfo = { id: string; name: string; product: string; canFullAuto?: boolean; canFullAccess?: boolean };
+export type AgentInfo = {
+  id: string; name: string; product: string;
+  modes?: Engine['modeDescriptions'];
+  defaultMode?: PermissionMode;
+  canImport: boolean;
+  canDenyWithMessage?: boolean;
+  canShowContext?: boolean;
+  canFullAuto?: boolean;
+  canFullAccess?: boolean;
+};
 
 export type ServerEvent =
   | { type: 'delta'; chatId: string; text: string }
@@ -85,6 +94,10 @@ export class Runtime {
         const type = sniffImage(data);
         return type ? this.media.save(data, type) : undefined;
       },
+      saveImageFile: (cwd, file) => {
+        const image = readImageFile(file, cwd, [cwd, ...this.cfg.imageRoots]);
+        return this.media.save(image.data, image.type);
+      },
     });
     this.engines.set(id, engine);
     if (engine.recentDirs) registerDirSource(() => engine.recentDirs!());
@@ -94,7 +107,16 @@ export class Runtime {
   /** Имя агента для приложения: у чата — его движок, без чата — движок новых чатов. */
   agentOf(chat?: Chat): AgentInfo {
     const engine = chat ? this.engineOf(chat) : this.engine(this.cfg.engine);
-    return { id: engine.id, name: engine.agentName, product: engine.displayName, canFullAuto: engine.canFullAuto, canFullAccess: engine.canFullAccess };
+    return {
+      id: engine.id, name: engine.agentName, product: engine.displayName,
+      modes: engine.modeDescriptions,
+      canDenyWithMessage: engine.canDenyWithMessage,
+      canShowContext: engine.canShowContext,
+      defaultMode: chat ? undefined : this.cfg.defaultPermissionMode,
+      canImport: !!engine.listSessions && !!engine.loadSession,
+      canFullAuto: engine.canFullAuto,
+      canFullAccess: engine.canFullAccess,
+    };
   }
 
   private engineOf(chat: Chat): Engine {
@@ -291,10 +313,12 @@ export class Runtime {
     this.store.update(chatId, { effort });
   }
 
-  models(): Promise<ModelView[]> {
-    return this.modelsOf(this.engine(this.cfg.engine));
+  /** В истории могут быть чаты разных движков. */
+  models(chatId?: string): Promise<ModelView[]> {
+    return this.modelsOf(chatId ? this.engineOf(this.chat(chatId)) : this.engine(this.cfg.engine));
   }
 
+  /** Кешируем на час: список моделей спрашивать дорого (может понадобиться запуск процесса). */
   private modelsOf(engine: Engine): Promise<ModelView[]> {
     const cached = this.modelsCache.get(engine.id);
     if (cached && Date.now() - cached.at < MODELS_TTL_MS) return cached.list;
@@ -416,7 +440,8 @@ export class Runtime {
         const stopped = !!live.interrupted;
         live.interrupted = false;
         const ok = r.ok || stopped;
-        const total = r.totalCostUsd ?? (this.store.get(chatId)?.costUsd ?? 0) + r.costUsd;
+        const prior = this.store.get(chatId)?.costUsd;
+        const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
         this.applyDeferred(chat, live);
         this.store.append(chatId, {
           kind: 'result',

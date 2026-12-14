@@ -3,7 +3,7 @@ import { useAttachments } from '../attachments';
 import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
 import { actions, useAgent, useApp } from '../store';
-import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
+import type { Agent, EffortLevel, ModelInfo, PermissionMode } from '../types';
 import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
@@ -14,22 +14,27 @@ const LAST_MODEL = 'remotellm.lastModel';
 const LAST_EFFORT = 'remotellm.lastEffort';
 const LAST_MODE = 'remotellm.lastMode';
 
+// Сохраняем ключи старого клиента для Claude.
+const modelKey = (key: string, agentId: string) => agentId === 'claude' ? key : key + '.' + agentId;
+
 /** Запомнить модель и усилие: новые чаты откроются с ними же. '' — по умолчанию. */
-export function rememberModel(model: string, effort: EffortLevel | ''): void {
-  if (model) localStorage.setItem(LAST_MODEL, model);
-  else localStorage.removeItem(LAST_MODEL);
-  if (effort) localStorage.setItem(LAST_EFFORT, effort);
-  else localStorage.removeItem(LAST_EFFORT);
+export function rememberModel(agentId: string, model: string, effort: EffortLevel | ''): void {
+  if (model) localStorage.setItem(modelKey(LAST_MODEL, agentId), model);
+  else localStorage.removeItem(modelKey(LAST_MODEL, agentId));
+  if (effort) localStorage.setItem(modelKey(LAST_EFFORT, agentId), effort);
+  else localStorage.removeItem(modelKey(LAST_EFFORT, agentId));
 }
 
 /** Запомнить режим разрешений: новые чаты откроются с ним же. */
-export function rememberMode(mode: PermissionMode): void {
-  localStorage.setItem(LAST_MODE, mode);
+const modeKey = (agent: Agent) => agent.id === 'claude' ? LAST_MODE : LAST_MODE + '.' + agent.id;
+
+export function rememberMode(agent: Agent, mode: PermissionMode): void {
+  localStorage.setItem(modeKey(agent), mode);
 }
 
-function lastMode(): PermissionMode {
-  const saved = localStorage.getItem(LAST_MODE);
-  return MODES.some((m) => m.id === saved) ? (saved as PermissionMode) : 'acceptEdits';
+function lastMode(agent: Agent): PermissionMode {
+  const saved = localStorage.getItem(modeKey(agent));
+  return (agent.modes ?? MODES).find((m) => m.id === saved)?.id ?? agent.defaultMode ?? 'acceptEdits';
 }
 
 export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
@@ -39,11 +44,12 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const conn = useApp((s) => s.conn);
   const agent = useAgent();
   const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
-  const [mode, setMode] = useState<PermissionMode>(lastMode);
+  const [mode, setMode] = useState<PermissionMode>(() => lastMode(agent));
+  useEffect(() => setMode(lastMode(agent)), [agent.id, agent.defaultMode]);
   const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
-  const [model, setModel] = useState(() => localStorage.getItem(LAST_MODEL) ?? '');
-  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(LAST_EFFORT) as EffortLevel | null) ?? '');
+  const [model, setModel] = useState(() => localStorage.getItem(modelKey(LAST_MODEL, agent.id)) ?? '');
+  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(modelKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
   const [models, setModels] = useState<ModelInfo[]>();
   const files = useAttachments();
   useEffect(() => void actions.models().then(setModels, () => undefined), []);
@@ -84,7 +90,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
   const [autoFor, setAutoFor] = useState<{ project: string; engine: string; full: boolean }>();
   const automatic = !!agent.canFullAuto && !!autoFor && autoFor.project === project?.id && autoFor.engine === agent.id;
-  const m = automatic ? AUTO_MODES[autoFor?.full ? 'full' : 'project'] : modeInfo(mode);
+  const m = automatic ? AUTO_MODES[autoFor?.full ? 'full' : 'project'] : modeInfo(mode, agent);
 
   return (
     <main class="screen">
@@ -179,7 +185,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           </p>
         )}
 
-        {project && (
+        {project && agent.canImport !== false && (
           <a class="link-row" href={href({ name: 'import', projectId: project.id })}>
             <Icon name="link" />
             <span class="link-row__body">
@@ -218,7 +224,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           onApply={async (picked) => {
             setAutoFor(undefined);
             setMode(picked);
-            rememberMode(picked);
+            rememberMode(agent, picked);
           }}
           onClose={() => setSheet('none')}
         />
@@ -231,7 +237,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           onApply={(m, e) => {
             setModel(m);
             setEffort(e);
-            rememberModel(m, e);
+            rememberModel(agent.id, m, e);
           }}
           onClose={() => setSheet('none')}
         />

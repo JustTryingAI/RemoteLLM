@@ -224,7 +224,7 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     {
       method: 'GET',
       pattern: /^\/api\/models$/,
-      handler: () => runtime.models(),
+      handler: ({ url }) => runtime.models(url.searchParams.get('chatId') ?? undefined),
     },
     {
       method: 'GET',

@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ConnState } from '../api';
 import { go, type Route } from '../router';
-import type { ChatStatus, PermissionMode } from '../types';
+import type { Agent, ChatStatus, PermissionMode } from '../types';
 
 // --- Иконки (inline SVG, без внешних ресурсов) ---------------------------------
 
@@ -193,7 +193,7 @@ export const MODES: { id: PermissionMode; title: string; hint: string; chip: str
   { id: 'dontAsk', title: 'Только разрешённое заранее', hint: 'Не спрашивать. Всё, что не разрешено заранее, запрещается.', chip: 'Без запросов' },
 ];
 
-export const modeInfo = (mode: PermissionMode) => MODES.find((m) => m.id === mode) ?? MODES[1];
+export const modeInfo = (mode: PermissionMode, agent?: Agent) => (agent?.modes ?? MODES).find((m) => m.id === mode) ?? MODES[1];
 
 // --- Нижний лист ----------------------------------------------------------------
 
@@ -265,7 +265,7 @@ export const AUTO_MODES = {
 
 export function ModeSheet(props: {
   auto?: { project: string; enabled: boolean; full?: boolean; working?: boolean; enable: (full: boolean) => Promise<void> };
-  agent?: { canFullAccess?: boolean };
+  agent?: Agent;
   value: PermissionMode;
   pending: boolean;
   offline: boolean;
@@ -293,7 +293,7 @@ export function ModeSheet(props: {
   }
   return (
     <Sheet title="Режим разрешений" onClose={props.onClose}>
-      <ModePicker value={automatic ? undefined : picked}
+      <ModePicker modes={props.agent?.modes} value={automatic ? undefined : picked}
         onPick={m => { setAutomatic(undefined); setPicked(m); }}>
         {props.auto && (['project', 'full'] as const).map(scope => scope === 'full' && !props.agent?.canFullAccess ? null : (
           <button key={scope} type="button" class={automatic === scope ? 'choice choice--on' : 'choice'}
@@ -313,6 +313,7 @@ export function ModeSheet(props: {
             : 'Агент может удалить файлы проекта или перезаписать изменения.'} Режим сохранится только в этом чате.
         </p>
       )}
+      {props.agent?.modes && !props.auto?.working && <p class="sheet__note">Изменения действуют со следующего сообщения.</p>}
       {props.auto?.working && <p class="sheet__note">Режим изменится после текущего хода. Уже запущенные команды сохранят прежние права.</p>}
       {props.pending && <p class="sheet__note">Текущий запрос останется открытым.</p>}
       {error && (
@@ -333,10 +334,10 @@ export function ModeSheet(props: {
   );
 }
 
-export function ModePicker(props: { children?: ComponentChildren; value?: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
+export function ModePicker(props: { modes?: Agent['modes']; children?: ComponentChildren; value?: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
   return (
     <div class="choice-list" role="radiogroup" aria-label="Режим разрешений">
-      {MODES.map((m) => (
+      {(props.modes ?? MODES).map((m) => (
         <button
           type="button"
           role="radio"

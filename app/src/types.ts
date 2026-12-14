@@ -6,7 +6,16 @@ export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 export type Project = { id: string; name: string; path: string };
 
 /** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
-export type Agent = { id: string; name: string; product: string; canFullAuto?: boolean; canFullAccess?: boolean };
+export type Agent = {
+  id: string; name: string; product: string;
+  modes?: { id: PermissionMode; title: string; hint: string }[];
+  defaultMode?: PermissionMode;
+  canImport?: boolean;
+  canDenyWithMessage?: boolean;
+  canShowContext?: boolean;
+  canFullAuto?: boolean;
+  canFullAccess?: boolean;
+};
 
 export type Chat = {
   nextSettings?: {
@@ -103,7 +112,7 @@ export type Entry =
       /** Ход остановлен тобой («Стоп»), а не упал. */
       stopped?: boolean;
       subtype: string;
-      costUsd: number;
+      costUsd?: number;
       durationMs: number;
       numTurns: number;
       errors?: string[];

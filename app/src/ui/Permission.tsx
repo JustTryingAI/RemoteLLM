@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { StoredEntry } from '../types';
+import type { Agent, StoredEntry } from '../types';
 import { Icon } from './common';
 
 type PermEntry = Extract<StoredEntry, { kind: 'permission' }>;
@@ -12,7 +12,7 @@ type Step = 'start' | 'confirm' | 'deny' | 'always';
  */
 export function PermissionCard(props: {
   /** Как называть агента: «Комментарий для Claude». */
-  agentName?: string;
+  agent?: Agent;
   perm: PermEntry;
   index: number;
   total: number;
@@ -128,16 +128,18 @@ export function PermissionCard(props: {
       {step === 'deny' && (
         <>
           {detail}
-          <label class="field">
-            <span class="field__label">Комментарий для {props.agentName ?? 'агента'} (необязательно)</span>
-            <textarea
-              class="input"
-              rows={2}
-              placeholder="Нет, сделай иначе: …"
-              value={comment}
-              onInput={(e) => setComment((e.target as HTMLTextAreaElement).value)}
-            />
-          </label>
+          {props.agent?.canDenyWithMessage !== false && (
+            <label class="field">
+              <span class="field__label">Комментарий для {props.agent?.name ?? 'агента'} (необязательно)</span>
+              <textarea
+                class="input"
+                rows={2}
+                placeholder="Нет, сделай иначе: …"
+                value={comment}
+                onInput={(e) => setComment((e.target as HTMLTextAreaElement).value)}
+              />
+            </label>
+          )}
           <div class="perm__row">
             <button type="button" class="btn" disabled={sending} onClick={() => setStep('start')}>
               Назад
