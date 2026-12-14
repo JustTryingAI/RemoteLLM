@@ -3,7 +3,7 @@ import { useAttachments } from '../attachments';
 import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
 import { actions, useAgent, useApp } from '../store';
-import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
+import type { Agent, EffortLevel, ModelInfo, PermissionMode } from '../types';
 import { Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
@@ -26,13 +26,15 @@ export function rememberModel(agentId: string, model: string, effort: EffortLeve
 }
 
 /** Запомнить режим разрешений: новые чаты откроются с ним же. */
-export function rememberMode(mode: PermissionMode): void {
-  localStorage.setItem(LAST_MODE, mode);
+const modeKey = (agent: Agent) => agent.id === 'claude' ? LAST_MODE : LAST_MODE + '.' + agent.id;
+
+export function rememberMode(agent: Agent, mode: PermissionMode): void {
+  localStorage.setItem(modeKey(agent), mode);
 }
 
-function lastMode(): PermissionMode {
-  const saved = localStorage.getItem(LAST_MODE);
-  return MODES.some((m) => m.id === saved) ? (saved as PermissionMode) : 'acceptEdits';
+function lastMode(agent: Agent): PermissionMode {
+  const saved = localStorage.getItem(modeKey(agent));
+  return (agent.modes ?? MODES).find((m) => m.id === saved)?.id ?? agent.defaultMode ?? 'acceptEdits';
 }
 
 export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
@@ -42,7 +44,8 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const conn = useApp((s) => s.conn);
   const agent = useAgent();
   const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
-  const [mode, setMode] = useState<PermissionMode>(lastMode);
+  const [mode, setMode] = useState<PermissionMode>(() => lastMode(agent));
+  useEffect(() => setMode(lastMode(agent)), [agent.id, agent.defaultMode]);
   const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
   const [model, setModel] = useState(() => localStorage.getItem(modelKey(LAST_MODEL, agent.id)) ?? '');
@@ -83,7 +86,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
     }
   }
 
-  const m = modeInfo(mode);
+  const m = modeInfo(mode, agent);
 
   return (
     <main class="screen">
@@ -178,7 +181,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           </p>
         )}
 
-        {project && (
+        {project && agent.canImport !== false && (
           <a class="link-row" href={href({ name: 'import', projectId: project.id })}>
             <Icon name="link" />
             <span class="link-row__body">
@@ -206,12 +209,13 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
       {sheet === 'mode' && (
         <ModeSheet
+          agent={agent}
           value={mode}
           pending={false}
           offline={false}
           onApply={async (picked) => {
             setMode(picked);
-            rememberMode(picked);
+            rememberMode(agent, picked);
           }}
           onClose={() => setSheet('none')}
         />

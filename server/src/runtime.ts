@@ -33,7 +33,14 @@ const DEFAULT_TITLE = 'Новый чат';
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
-export type AgentInfo = { id: string; name: string; product: string };
+export type AgentInfo = {
+  id: string; name: string; product: string;
+  modes?: Engine['modeDescriptions'];
+  defaultMode?: PermissionMode;
+  canImport: boolean;
+  canDenyWithMessage?: boolean;
+  canShowContext?: boolean;
+};
 
 export type ServerEvent =
   | { type: 'delta'; chatId: string; text: string }
@@ -92,7 +99,14 @@ export class Runtime {
   /** Имя агента для приложения: у чата — его движок, без чата — движок новых чатов. */
   agentOf(chat?: Chat): AgentInfo {
     const engine = chat ? this.engineOf(chat) : this.engine(this.cfg.engine);
-    return { id: engine.id, name: engine.agentName, product: engine.displayName };
+    return {
+      id: engine.id, name: engine.agentName, product: engine.displayName,
+      modes: engine.modeDescriptions,
+      canDenyWithMessage: engine.canDenyWithMessage,
+      canShowContext: engine.canShowContext,
+      defaultMode: chat ? undefined : this.cfg.defaultPermissionMode,
+      canImport: !!engine.listSessions && !!engine.loadSession,
+    };
   }
 
   private engineOf(chat: Chat): Engine {

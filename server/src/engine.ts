@@ -176,6 +176,10 @@ export interface Engine {
   readonly agentName: string;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
+  readonly canDenyWithMessage?: boolean;
+  readonly canShowContext?: boolean;
+  /** Собственные подписи, когда смысл режимов отличается от стандартного. */
+  readonly modeDescriptions?: readonly { id: PermissionMode; title: string; hint: string }[];
 
   /** Запустить или продолжить сессию чата. */
   start(options: SessionOptions): EngineSession;

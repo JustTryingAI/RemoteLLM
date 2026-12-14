@@ -98,7 +98,7 @@ function ChatMenu({
           <Icon name="shield" />
           <span class="menu__text">
             Режим разрешений
-            <span class="menu__value">{modeInfo(chat.permissionMode).title}</span>
+            <span class="menu__value">{modeInfo(chat.permissionMode, chat.agent).title}</span>
           </span>
           <Icon name="chevron" />
         </button>
@@ -110,14 +110,16 @@ function ChatMenu({
           </span>
           <Icon name="chevron" />
         </button>
-        <button type="button" class="menu__item" onClick={onContext}>
-          <Icon name="layers" />
-          <span class="menu__text">
-            Контекст
-            <span class="menu__value">{chat.context ? `Занято ${chat.context.percentage}%` : 'Пока нет данных'}</span>
-          </span>
-          <Icon name="chevron" />
-        </button>
+        {chat.agent?.canShowContext !== false && (
+          <button type="button" class="menu__item" onClick={onContext}>
+            <Icon name="layers" />
+            <span class="menu__text">
+              Контекст
+              <span class="menu__value">{chat.context ? `Занято ${chat.context.percentage}%` : 'Пока нет данных'}</span>
+            </span>
+            <Icon name="chevron" />
+          </button>
+        )}
         <button type="button" class="menu__item" onClick={() => setView('rename')}>
           <Icon name="edit" /> Переименовать
         </button>
@@ -487,7 +489,7 @@ export function ChatScreen({ id }: { id: string }) {
           <PermissionCard
             key={perms[0].requestId}
             perm={perms[0]}
-            agentName={agent.name}
+            agent={agent}
             index={0}
             total={perms.length}
             offline={offline}
@@ -534,12 +536,13 @@ export function ChatScreen({ id }: { id: string }) {
       {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
       {sheet === 'mode' && (
         <ModeSheet
+          agent={agent}
           value={chat.permissionMode}
           pending={perms.length > 0}
           offline={offline}
           onApply={async (m) => {
             await actions.setMode(chat.id, m);
-            rememberMode(m);
+            rememberMode(agent, m);
           }}
           onClose={() => setSheet('none')}
         />
@@ -548,7 +551,7 @@ export function ChatScreen({ id }: { id: string }) {
         <Sheet title="Название чата" onClose={() => setSheet('none')}>
           <p style={{ margin: 0 }}>{chat.title}</p>
           <p class="sheet__note">
-            {projectName} · режим: {modeInfo(chat.permissionMode).title}
+            {projectName} · режим: {modeInfo(chat.permissionMode, chat.agent).title}
           </p>
         </Sheet>
       )}
