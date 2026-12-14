@@ -244,20 +244,31 @@ a { color: inherit; }
 .home__title { margin: 0 0 2px; font-size: var(--text-2xl); line-height: 34px; font-weight: var(--weight-bold); }
 .home__menu { color: var(--header-ink); background: var(--header-soft); }
 .home__menu:hover { background: rgb(255 255 255 / 30%); }
-.projects { display: flex; gap: var(--space-4); margin-top: var(--space-5); overflow-x: auto; scrollbar-width: none; padding: 2px; }
+/* Ряд выходит под отступы шапки, чтобы кружки уезжали за край экрана, а не обрезались в 20 px от него. */
+.projects {
+  display: flex; gap: var(--space-4); margin: var(--space-5) calc(-1 * var(--space-5)) 0;
+  padding: 6px var(--space-5); scroll-padding-inline: var(--space-5);
+  overflow-x: auto; scrollbar-width: none;
+}
 .projects::-webkit-scrollbar { display: none; }
+.projects::after { content: ""; flex: none; width: 1px; } /* хвостовой отступ: padding-right в скролле не везде работает */
 .project-dot {
   flex: none; display: grid; justify-items: center; gap: 6px; width: 72px;
   background: none; border: 0; padding: 0; color: var(--header-ink); text-decoration: none;
 }
 .project-dot__circle {
   width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--avatar-bg); color: var(--avatar-ink); font-weight: var(--weight-bold); font-size: 22px;
-  border: 3px solid transparent;
+  background: var(--header-soft); color: var(--header-ink); font-weight: var(--weight-bold); font-size: 22px;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
 }
-.project-dot--new .project-dot__circle { background: transparent; border: 2px solid var(--header-ink); color: var(--header-ink); }
-.project-dot--on .project-dot__circle { border-color: var(--header-ink); box-shadow: 0 0 0 2px var(--header); }
-.project-dot__name { font-size: var(--text-xs); line-height: 16px; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-dot--new .project-dot__circle { background: transparent; border: 2px solid var(--header-ink); }
+/* Выбранный: сплошной светлый кружок с кольцом через зазор — остальные полупрозрачные, контраст в обеих темах. */
+.project-dot--on .project-dot__circle {
+  background: var(--header-ink); color: var(--header);
+  box-shadow: 0 0 0 3px var(--header), 0 0 0 5px var(--header-ink);
+}
+.project-dot__name { font-size: var(--text-xs); line-height: 16px; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+.project-dot--on .project-dot__name { font-weight: var(--weight-bold); opacity: 1; }
 
 .home__sheet {
   flex: 1; min-height: 0; display: flex; flex-direction: column;
