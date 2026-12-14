@@ -187,7 +187,9 @@ export class Runtime {
     } else {
       live.session.send(text, images);
     }
-    this.store.update(chatId, { status: 'working', unread: false }, true);
+    // Новое сообщение не отвечает на открытый запрос разрешения: агент всё ещё ждёт тебя.
+    const status = this.pendingFor(chatId).length ? 'waiting' : 'working';
+    this.store.update(chatId, { status, unread: false }, true);
   }
 
   async interrupt(chatId: string): Promise<boolean> {
@@ -393,6 +395,10 @@ export class Runtime {
     if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с ноутбука`);
     const session = await engine.loadSession(project.path, sessionId, IMPORT_HISTORY_LIMIT);
     if (!session) throw new HttpError(404, 'Сессия не найдена в этом проекте');
+    // Пока грузилась история, эту же сессию мог импортировать другой запрос (двойное нажатие,
+    // второе устройство). Хранилище синхронное, так что после этой проверки чат создаст только один.
+    const imported = this.store.findBySession(sessionId);
+    if (imported) return imported;
 
     const chat = this.store.create({
       projectId,
