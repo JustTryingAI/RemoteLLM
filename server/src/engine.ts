@@ -81,8 +81,8 @@ export type TurnResult = {
   ok: boolean;
   /** Подтип от движка, для отладки ('success', 'error_max_turns', …). */
   subtype: string;
-  /** Стоимость этого хода в USD (оценка; 0, если движок не знает). */
-  costUsd: number;
+  /** Стоимость хода в USD, если движок её сообщил. */
+  costUsd?: number;
   /** Нарастающий итог по чату, если движок его знает. */
   totalCostUsd?: number;
   durationMs: number;
@@ -117,7 +117,7 @@ export interface SessionEvents {
   /** Нужен ответ человека. signal — движок сам отменил запрос (ответ тогда не нужен). */
   ask(request: PermissionAsk, signal?: AbortSignal): Promise<PermissionReply>;
   /** Ход закончен. */
-  turnEnd(result: TurnResult): void;
+  turnEnd(result: TurnResult, queued?: boolean): void;
   /** Заполненность контекста после хода (необязательно). */
   context(summary: ContextSummary): void;
   /** Строка из stderr движка — для журнала сервера. */

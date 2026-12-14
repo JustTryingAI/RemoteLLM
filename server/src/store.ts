@@ -63,7 +63,7 @@ export type Entry =
       /** Ход остановлен тобой («Стоп»), а не упал. */
       stopped?: boolean;
       subtype: string;
-      costUsd: number;
+      costUsd?: number;
       durationMs: number;
       numTurns: number;
       errors?: string[];

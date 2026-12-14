@@ -259,7 +259,7 @@ function ResultNote({ entry }: { entry: Extract<StoredEntry, { kind: 'result' }>
     entry.stopped ? 'Остановлено тобой' : entry.ok ? 'Готово' : 'Ход завершён с ошибкой',
     duration(entry.durationMs),
     entry.numTurns > 0 && countLabel(entry.numTurns, 'шаг', 'шага', 'шагов'),
-    cost(entry.costUsd),
+    entry.costUsd !== undefined && cost(entry.costUsd),
   ].filter(Boolean);
   return (
     <div class={`pill-note${entry.ok ? '' : ' pill-note--error'}`}>
