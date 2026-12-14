@@ -21,7 +21,7 @@ export type State = {
   demoModels?: ModelInfo[];
 };
 
-let modelsPromise: Promise<ModelInfo[]> | undefined;
+const modelsByAgent = new Map<string, Promise<ModelInfo[]>>();
 
 /** Сервер старее движков знал только Claude. */
 const FALLBACK_AGENT: Agent = { id: 'claude', name: 'Claude', product: 'Claude Code' };
@@ -237,14 +237,18 @@ export const actions = {
       return { chats: next };
     });
   },
-  /** Список моделей один раз за запуск приложения (сервер и так кеширует). */
-  models: (): Promise<ModelInfo[]> => {
+  /** Список моделей отдельный у каждого движка. */
+  models: (chat?: Chat): Promise<ModelInfo[]> => {
     if (state.demo) return Promise.resolve(state.demoModels ?? []);
-    modelsPromise ??= api.models().catch((err) => {
-      modelsPromise = undefined;
+    const id = (chat?.agent ?? state.agent).id;
+    const cached = modelsByAgent.get(id);
+    if (cached) return cached;
+    const models = api.models(chat?.id).catch((err) => {
+      modelsByAgent.delete(id);
       throw err;
     });
-    return modelsPromise;
+    modelsByAgent.set(id, models);
+    return models;
   },
   sessions: (projectId: string): Promise<SessionInfo[]> =>
     state.demo ? Promise.resolve(state.demoSessions ?? []) : api.sessions(projectId),

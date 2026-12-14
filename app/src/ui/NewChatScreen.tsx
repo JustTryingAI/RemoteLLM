@@ -14,12 +14,15 @@ const LAST_MODEL = 'remotellm.lastModel';
 const LAST_EFFORT = 'remotellm.lastEffort';
 const LAST_MODE = 'remotellm.lastMode';
 
+// Сохраняем ключи старого клиента для Claude.
+const modelKey = (key: string, agentId: string) => agentId === 'claude' ? key : key + '.' + agentId;
+
 /** Запомнить модель и усилие: новые чаты откроются с ними же. '' — по умолчанию. */
-export function rememberModel(model: string, effort: EffortLevel | ''): void {
-  if (model) localStorage.setItem(LAST_MODEL, model);
-  else localStorage.removeItem(LAST_MODEL);
-  if (effort) localStorage.setItem(LAST_EFFORT, effort);
-  else localStorage.removeItem(LAST_EFFORT);
+export function rememberModel(agentId: string, model: string, effort: EffortLevel | ''): void {
+  if (model) localStorage.setItem(modelKey(LAST_MODEL, agentId), model);
+  else localStorage.removeItem(modelKey(LAST_MODEL, agentId));
+  if (effort) localStorage.setItem(modelKey(LAST_EFFORT, agentId), effort);
+  else localStorage.removeItem(modelKey(LAST_EFFORT, agentId));
 }
 
 /** Запомнить режим разрешений: новые чаты откроются с ним же. */
@@ -42,8 +45,8 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const [mode, setMode] = useState<PermissionMode>(lastMode);
   const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
-  const [model, setModel] = useState(() => localStorage.getItem(LAST_MODEL) ?? '');
-  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(LAST_EFFORT) as EffortLevel | null) ?? '');
+  const [model, setModel] = useState(() => localStorage.getItem(modelKey(LAST_MODEL, agent.id)) ?? '');
+  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(modelKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
   const [models, setModels] = useState<ModelInfo[]>();
   const files = useAttachments();
   useEffect(() => void actions.models().then(setModels, () => undefined), []);
@@ -221,7 +224,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           onApply={(m, e) => {
             setModel(m);
             setEffort(e);
-            rememberModel(m, e);
+            rememberModel(agent.id, m, e);
           }}
           onClose={() => setSheet('none')}
         />

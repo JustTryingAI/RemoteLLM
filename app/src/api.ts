@@ -72,7 +72,7 @@ export const api = {
   send: (id: string, text: string, images: ImageUpload[] = []) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/messages`, images.length ? { text, images } : { text }),
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
-  models: () => request<ModelInfo[]>('GET', '/api/models'),
+  models: (chatId?: string) => request<ModelInfo[]>('GET', chatId ? `/api/models?chatId=${encodeURIComponent(chatId)}` : '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
   folders: () => request<FoldersInfo>('GET', '/api/folders'),
   agent: () => request<Agent>('GET', '/api/agent'),
