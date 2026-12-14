@@ -6,7 +6,7 @@ export type HookChange = { key: string; hash: string; enabled: boolean };
 type Hook = {
   source: string; sourcePath: string; handlerType: string; key: string; currentHash: string;
   isManaged: boolean; enabled: boolean; trustStatus: string; matcher?: string; command: string;
-  statusMessage?: string; eventName: string;
+  statusMessage?: string; eventName: string; timeoutSec: number; async: boolean; additionalContextLimit?: number | null;
 };
 
 async function list(rpc: Rpc, cwd: string) {
@@ -18,6 +18,12 @@ async function list(rpc: Rpc, cwd: string) {
   return entry.hooks.filter(h => h.source === 'project' && !h.isManaged && h.trustStatus !== 'managed'
     && h.handlerType === 'command' && files.includes(path.resolve(h.sourcePath))
     && h.key.startsWith(h.sourcePath + ':') && !!h.currentHash).map(h => ({
+    source: '.codex/' + path.basename(h.sourcePath),
+    manifest: {
+      eventName: h.eventName, matcher: h.matcher || undefined, type: h.handlerType,
+      command: h.command, timeoutSec: h.timeoutSec, async: h.async, statusMessage: h.statusMessage,
+      additionalContextLimit: h.additionalContextLimit ?? undefined,
+    },
     key: h.key, hash: h.currentHash, title: h.statusMessage || h.eventName, event: h.eventName,
     command: h.command, matcher: h.matcher || undefined, enabled: h.enabled, trusted: h.trustStatus === 'trusted',
   }));

@@ -25,6 +25,8 @@ class CodexSession implements EngineSession {
   private windowConfig?: WindowConfig;
   private rpc: Rpc;
   private thread?: Thread;
+  private earlyHooks: Message[] = [];
+  private hookRuns = new Map<string, string[]>();
   private queue: Prompt[] = [];
   private active?: Active;
   private announced = false;
@@ -60,6 +62,7 @@ class CodexSession implements EngineSession {
     if (this.closing) return;
     const id = this.thread.thread.id;
     if (!id || (resume && id !== sessionId)) throw new Error('Codex вернул неожиданный идентификатор диалога');
+    for (const msg of this.earlyHooks.splice(0)) this.receive(msg);
     this.pump();
   }
 
@@ -120,6 +123,33 @@ class CodexSession implements EngineSession {
   private receive({ method, params: p, id }: Message): void {
     if (method === 'serverRequest/resolved') {
       this.requests.get(p.requestId as Id)?.abort();
+      return;
+    }
+    if (id === undefined && (method === 'hook/started' || method === 'hook/completed')) {
+      if (this.closing) return;
+      if (!this.thread) {
+        if (this.earlyHooks.length < 128) this.earlyHooks.push({ method, params: p });
+        return;
+      }
+      if (p.threadId !== this.thread.thread.id) return;
+      const run = p.run as { id?: string; eventName?: string; statusMessage?: string; status?: string; durationMs?: number } | undefined;
+      if (!run?.id || typeof run.id !== 'string' || typeof run.eventName !== 'string') return;
+      const status = run.status;
+      if (status !== 'running' && status !== 'completed' && status !== 'failed' &&
+          status !== 'blocked' && status !== 'stopped') return;
+      // Только сводка из протокола. Команды, пути и вывод хука в историю не передаём.
+      // Идентификатор CLI содержит путь и повторяется. Наружу отдаём только ID запуска.
+      const key = JSON.stringify([p.turnId ?? null, run.id]);
+      const ids = this.hookRuns.get(key) ?? [];
+      const runId = status === 'running' ? randomUUID() : ids.shift() ?? randomUUID();
+      if (status === 'running') ids.push(runId);
+      if (ids.length) this.hookRuns.set(key, ids);
+      else this.hookRuns.delete(key);
+      this.opts.events.entry({
+        kind: 'hook', runId, event: run.eventName, status,
+        title: typeof run.statusMessage === 'string' ? run.statusMessage.slice(0, 200) : '',
+        ...(typeof run.durationMs === 'number' && run.durationMs >= 0 ? { durationMs: run.durationMs } : {}),
+      });
       return;
     }
     const a = this.active;

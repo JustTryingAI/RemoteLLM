@@ -318,3 +318,28 @@ test('full access is explicit for new and resumed sessions', timeout, async t =>
     p.s.close(0);
   }
 });
+
+test('события хуков сессии и хода не содержат вывод и не переходят между чатами', timeout, async t => {
+  const p = session(t);
+  const run = { id: 'a', status: 'running', statusMessage: 'Demo', eventName: 'userPromptSubmit',
+    entries: ['private-output'], sourcePath: 'private-path' };
+  p.event('hook/started', { turnId: null, run });
+  p.s.send('test', []);
+  await p.open();
+  await p.start('a');
+  p.event('hook/completed', { threadId: 'other', run: { ...run, status: 'failed' } });
+  p.event('hook/completed', { turnId: null, run: { ...run, status: 'completed', durationMs: 42 } });
+  p.event('hook/started', { turnId: 'a', run });
+  p.event('hook/completed', { turnId: 'a', run: { ...run, status: 'blocked' } });
+  p.event('unknown/request', { turnId: 'a' }, 99);
+  await p.next();
+  const hooks = p.history.filter(e => e.kind === 'hook');
+  assert.deepEqual(hooks.map(h => h.status), ['running', 'completed', 'running', 'blocked']);
+  assert.equal(hooks[1].durationMs, 42);
+  assert.notEqual(hooks[0].runId, run.id);
+  assert.equal(hooks[0].runId, hooks[1].runId);
+  assert.notEqual(hooks[0].runId, hooks[2].runId);
+  assert.equal(hooks[2].runId, hooks[3].runId);
+  assert.ok(!JSON.stringify(hooks).includes('private-'));
+  p.s.close(0);
+});

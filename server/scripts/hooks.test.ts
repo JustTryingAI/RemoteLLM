@@ -31,6 +31,12 @@ test('хуки проекта: выбор версии, отключение, и
   const [a, b] = projects;
   const [first] = await projectHooks(run, a);
   assert.equal(first.trusted, false);
+  assert.equal(first.source, '.codex/hooks.json');
+  assert.equal(first.manifest.command, 'echo demo');
+  assert.equal(first.manifest.type, 'command');
+  const original = readFileSync(config, 'utf8');
+  assert.equal((await projectHooks(run, a))[0].manifest.eventName, first.event);
+  assert.equal(readFileSync(config, 'utf8'), original);
   const approve = { key: first.key, hash: first.hash, enabled: true };
   await assert.rejects(projectHooks(run, b, approve));
   assert.equal((await projectHooks(run, a, approve))[0].trusted, true);
@@ -40,6 +46,7 @@ test('хуки проекта: выбор версии, отключение, и
   const [changed] = await projectHooks(run, a);
   assert.equal(changed.trusted, false);
   const [off] = await projectHooks(run, a, { ...approve, hash: changed.hash, enabled: false });
+  assert.equal(off.manifest.command, 'echo changed');
   assert.equal(off.enabled, false);
   assert.equal(off.trusted, false);
   assert.match(readFileSync(config, 'utf8'), /hooks.state.other/);
