@@ -1,0 +1,331 @@
+import { useEffect, useState } from 'preact/hooks';
+import { api } from '../api';
+import { actions } from '../store';
+import type { Chat, ContextUsage, EffortLevel, ModelInfo } from '../types';
+import { Sheet } from './common';
+
+export const EFFORT_TEXT: Record<EffortLevel, string> = {
+  low: 'Низкое',
+  medium: 'Среднее',
+  high: 'Высокое',
+  xhigh: 'Очень высокое',
+  max: 'Максимум',
+};
+
+/** Короткое имя модели для меню: «Opus 5.5», «Sonnet 5.5 · Высокое». */
+export function modelLabel(chat: Pick<Chat, 'model' | 'modelChoice' | 'effort'>, models?: ModelInfo[]): string {
+  const choice = chat.modelChoice;
+  const pick = models?.find((m) => m.value === (choice ?? 'default'));
+  const actual = chat.model ? prettyId(chat.model) : pick ? shortName(pick) : '';
+  const name = choice ? (pick ? shortName(pick) : actual || choice) : `По умолчанию${actual ? ` · ${actual}` : ''}`;
+  return chat.effort ? `${name} · ${EFFORT_TEXT[chat.effort]}` : name;
+}
+
+/** «Opus 5.5 · For complex work…» → «Opus 5.5». */
+function shortName(m: ModelInfo): string {
+  const head = m.description.split('·')[0]?.trim();
+  return head && /\d/.test(head) ? head : m.displayName;
+}
+
+/** claude-opus-5-5 → Opus 5.5 */
+function prettyId(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : id;
+}
+
+const HINT_RU: Record<string, string> = {
+  'for complex work and everyday tasks': 'Для сложной и повседневной работы',
+  'for your toughest challenges': 'Для самых трудных задач',
+  'most efficient for simpler tasks': 'Экономнее всего для простых задач',
+  'fastest for quick answers': 'Самая быстрая — для коротких ответов',
+};
+
+/** Описание модели без её имени, по-русски, если знаем перевод. */
+function modelHint(m: ModelInfo): string {
+  const parts = m.description.split('·');
+  const hint = (parts.length > 1 ? parts.slice(1).join('·') : m.description).trim();
+  return HINT_RU[hint.toLowerCase()] ?? hint;
+}
+
+/**
+ * Выбор модели и усилия. value/effort: '' — по умолчанию.
+ * Используется и в меню чата, и при создании нового чата.
+ */
+export function ModelSheet(props: {
+  value: string;
+  effort: EffortLevel | '';
+  offline: boolean;
+  note?: string;
+  onApply: (model: string, effort: EffortLevel | '') => Promise<void> | void;
+  onClose: () => void;
+}) {
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [model, setModel] = useState(props.value || 'default');
+  const [effort, setEffort] = useState<EffortLevel | ''>(props.effort);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  function load() {
+    setLoadError('');
+    actions.models().then(setModels, (err) => setLoadError(err instanceof Error ? err.message : String(err)));
+  }
+  useEffect(load, []);
+
+  const current = models?.find((m) => m.value === model);
+  const levels = current?.effortLevels ?? [];
+  // Усилие, которого нет у новой модели, сбрасываем на «по умолчанию».
+  useEffect(() => {
+    if (effort && models && !levels.includes(effort)) setEffort('');
+  }, [model, models]);
+
+  async function apply() {
+    const m = model === 'default' ? '' : model;
+    if (m === props.value && effort === props.effort) return props.onClose();
+    setBusy(true);
+    setError('');
+    try {
+      await props.onApply(m, effort);
+      props.onClose();
+    } catch (err) {
+      setError(`Не удалось сменить модель: ${err instanceof Error ? err.message : err}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title="Модель" onClose={props.onClose}>
+      {loadError ? (
+        <div class="rows">
+          <p class="form-error" role="alert">
+            Не удалось получить список моделей: {loadError}
+          </p>
+          <button type="button" class="btn" onClick={load}>
+            Попробовать ещё раз
+          </button>
+        </div>
+      ) : !models ? (
+        <div class="rows" aria-label="Загружаем модели…">
+          <p class="hint">Спрашиваю у Claude Code список моделей…</p>
+          <div class="skeleton" />
+          <div class="skeleton" />
+        </div>
+      ) : (
+        <>
+          <div class="choice-list" role="radiogroup" aria-label="Модель">
+            {models.map((m) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={model === m.value}
+                class={`choice${model === m.value ? ' choice--on' : ''}`}
+                onClick={() => setModel(m.value)}
+              >
+                <span class="choice__radio" aria-hidden="true" />
+                <span class="choice__body">
+                  <span class="choice__title">{m.value === 'default' ? `По умолчанию · ${shortName(m)}` : shortName(m)}</span>
+                  <span class="choice__hint">{modelHint(m)}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {levels.length > 0 && (
+            <div class="group">
+              <span class="group__title">Усилие</span>
+              <p class="hint">Чем выше, тем глубже Claude думает, но отвечает дольше и тратит больше лимита.</p>
+              <div class="chips chips--wrap" role="radiogroup" aria-label="Усилие">
+                {(['', ...levels] as (EffortLevel | '')[]).map((lv) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={effort === lv}
+                    class={`chip${effort === lv ? ' chip--on' : ''}`}
+                    onClick={() => setEffort(lv)}
+                  >
+                    {lv ? EFFORT_TEXT[lv] : 'По умолчанию'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {props.note && <p class="sheet__note">{props.note}</p>}
+      {error && (
+        <p class="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div class="sheet__actions">
+        <button type="button" class="btn" onClick={props.onClose}>
+          Отмена
+        </button>
+        <button type="button" class="btn btn--primary" onClick={apply} disabled={busy || props.offline || !models}>
+          {busy ? 'Применяю…' : 'Применить'}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+const CATEGORY_TEXT: Record<string, string> = {
+  system_prompt: 'Системный промпт',
+  system_tools: 'Инструменты',
+  system_tools_deferred: 'Инструменты (по запросу)',
+  mcp_tools: 'Инструменты MCP',
+  mcp_tools_deferred: 'Инструменты MCP (по запросу)',
+  mcp_instructions: 'Инструкции MCP',
+  custom_agents: 'Агенты',
+  memory_files: 'Файлы памяти (CLAUDE.md)',
+  skills: 'Навыки',
+  messages: 'Переписка',
+  autocompact_buffer: 'Запас для автосжатия',
+  compact_buffer: 'Запас для сжатия',
+  free_space: 'Свободно',
+};
+
+function tokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.', ',')} млн`;
+  if (n >= 1000) return `${Math.round(n / 1000)} тыс.`;
+  return String(n);
+}
+
+function shortPath(p: string): string {
+  const parts = p.split(/[\\/]/);
+  return parts.length > 3 ? `…\\${parts.slice(-3).join('\\')}` : p;
+}
+
+export function ContextMeter({ percentage }: { percentage: number }) {
+  const pct = Math.max(0, Math.min(100, percentage));
+  const level = pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low';
+  return (
+    <div class={`meter meter--${level}`} role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Заполненность контекста">
+      <div class="meter__fill" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/** Сколько занято в контексте и чем — как /context в Claude Code. */
+export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () => void }) {
+  const { chat } = props;
+  const [usage, setUsage] = useState<ContextUsage | null>(null);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const working = chat.status === 'working' || chat.status === 'waiting';
+
+  function load() {
+    setError('');
+    api.context(chat.id).then(setUsage, (err) => setError(err instanceof Error ? err.message : String(err)));
+  }
+  useEffect(load, [chat.id]);
+
+  const summary = usage?.summary ?? chat.context ?? null;
+
+  async function compact() {
+    setBusy(true);
+    try {
+      await actions.send(chat.id, '/compact');
+      props.onClose();
+    } catch (err) {
+      setError(`Не удалось сжать: ${err instanceof Error ? err.message : err}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title="Контекст" onClose={props.onClose}>
+      {summary ? (
+        <div class="ctx">
+          <div class="ctx__head">
+            <span class="ctx__pct">{summary.percentage}%</span>
+            <span class="hint">
+              {tokens(summary.totalTokens)} из {tokens(summary.maxTokens)} токенов
+            </span>
+          </div>
+          <ContextMeter percentage={summary.percentage} />
+        </div>
+      ) : (
+        !error && usage && <p class="sheet__note">Данных пока нет — они появятся после первого ответа Claude в этом чате.</p>
+      )}
+      {!usage && !error && <div class="skeleton" />}
+
+      {usage?.live ? (
+        <>
+          <ul class="ctx__list" aria-label="Чем занят контекст">
+            {usage.categories
+              .filter((c) => c.kind !== 'deferred')
+              .map((c) => (
+                <li class={`ctx__row ctx__row--${c.kind}`}>
+                  <span>{(c.id && CATEGORY_TEXT[c.id]) || c.name}</span>
+                  <span class="ctx__tokens">{tokens(c.tokens)}</span>
+                </li>
+              ))}
+          </ul>
+          {usage.memoryFiles.length > 0 && (
+            <div class="group">
+              <span class="group__title">Файлы памяти</span>
+              <ul class="ctx__list">
+                {usage.memoryFiles.map((f) => (
+                  <li class="ctx__row" title={f.path}>
+                    <span class="ctx__path">{shortPath(f.path)}</span>
+                    <span class="ctx__tokens">{tokens(f.tokens)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {usage.isAutoCompactEnabled && (
+            <p class="sheet__note">Автосжатие включено: когда контекст заполнится, Claude сам перескажет старую историю коротко.</p>
+          )}
+        </>
+      ) : (
+        usage && (
+          <p class="sheet__note">
+            Подробности по категориям видны, пока чат активен — после сообщения{summary ? '. Выше — итог после последнего хода' : ''}.
+          </p>
+        )
+      )}
+
+      {error && (
+        <p class="form-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {confirm ? (
+        <div class="ctx__confirm">
+          <p class="sheet__note">
+            Claude перескажет историю чата коротко и продолжит с этим пересказом. Мелкие детали старых сообщений забудутся. Сжатие —
+            это один ход.
+          </p>
+          <div class="sheet__actions">
+            <button type="button" class="btn" onClick={() => setConfirm(false)}>
+              Назад
+            </button>
+            <button type="button" class="btn btn--primary" onClick={compact} disabled={busy || props.offline || working}>
+              {busy ? 'Отправляю…' : 'Сжать контекст'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div class="sheet__actions">
+          <button type="button" class="btn" onClick={load}>
+            Обновить
+          </button>
+          <button
+            type="button"
+            class="btn btn--primary"
+            onClick={() => setConfirm(true)}
+            disabled={props.offline || working || !chat.started}
+            title={working ? 'Сначала дождитесь конца хода' : undefined}
+          >
+            Сжать…
+          </button>
+        </div>
+      )}
+    </Sheet>
+  );
+}

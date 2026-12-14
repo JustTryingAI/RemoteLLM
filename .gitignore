@@ -1,0 +1,9 @@
+node_modules/
+dist/
+# токен доступа, личные пути, чаты и картинки — только на этом ПК
+server/config.json
+server/data/
+*.log
+.env*
+.claude/
+design/

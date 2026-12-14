@@ -1,0 +1,216 @@
+import { useEffect, useState } from 'preact/hooks';
+import { useAttachments } from '../attachments';
+import { byRecentUse } from '../projects';
+import { back, go, href } from '../router';
+import { actions, useApp } from '../store';
+import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
+import { Icon, IconButton, modeInfo, ModeSheet, TopBar } from './common';
+import { AttachButton, AttachmentStrip } from './Images';
+import { ModelSheet, modelLabel } from './ModelContext';
+
+const DRAFT = 'remotellm.draft.new';
+const LAST_PROJECT = 'remotellm.lastProject';
+const LAST_MODEL = 'remotellm.lastModel';
+const LAST_EFFORT = 'remotellm.lastEffort';
+
+/** Запомнить модель и усилие: новые чаты откроются с ними же. '' — по умолчанию. */
+export function rememberModel(model: string, effort: EffortLevel | ''): void {
+  if (model) localStorage.setItem(LAST_MODEL, model);
+  else localStorage.removeItem(LAST_MODEL);
+  if (effort) localStorage.setItem(LAST_EFFORT, effort);
+  else localStorage.removeItem(LAST_EFFORT);
+}
+
+export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
+  const allProjects = useApp((s) => s.projects);
+  const chats = useApp((s) => s.chats);
+  const projects = byRecentUse(allProjects, chats);
+  const conn = useApp((s) => s.conn);
+  const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
+  const [mode, setMode] = useState<PermissionMode>('acceptEdits');
+  const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
+  const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
+  const [model, setModel] = useState(() => localStorage.getItem(LAST_MODEL) ?? '');
+  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(LAST_EFFORT) as EffortLevel | null) ?? '');
+  const [models, setModels] = useState<ModelInfo[]>();
+  const files = useAttachments();
+  useEffect(() => void actions.models().then(setModels, () => undefined), []);
+  const [pickProject, setPickProject] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const project = projects.find((p) => p.id === projectId) ?? projects[0];
+  const offline = conn !== 'online';
+
+  useEffect(() => {
+    if (text) localStorage.setItem(DRAFT, text);
+    else localStorage.removeItem(DRAFT);
+  }, [text]);
+
+  async function start(e: Event) {
+    e.preventDefault();
+    if (!project || (!text.trim() && !files.items.length) || offline || files.busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      localStorage.setItem(LAST_PROJECT, project.id);
+      const chat = await actions.createChat(project.id, mode, text, {
+        model: model || undefined,
+        effort: effort || undefined,
+        images: files.uploads,
+      });
+      localStorage.removeItem(DRAFT);
+      files.clear();
+      go({ name: 'chat', id: chat.id }, true);
+    } catch {
+      setError('Не удалось создать чат. Задача сохранена, попробуйте ещё раз');
+      setBusy(false);
+    }
+  }
+
+  const m = modeInfo(mode);
+
+  return (
+    <main class="screen">
+      <TopBar left={<IconButton icon="back" label="Назад" onClick={back} />} title="Новый чат" />
+      <form class="scroll form-screen__body" onSubmit={start}>
+        <fieldset class="group">
+          <legend class="group__title">Проект</legend>
+          <div class="rows" role="radiogroup" aria-label="Проект">
+            {(pickProject ? projects : project ? [project] : []).map((p) => {
+              const on = project?.id === p.id;
+              return (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={`${p.name}, ${p.path}`}
+                  class={`project-card${on ? ' project-card--on' : ''}`}
+                  onClick={() => (setProjectId(p.id), setPickProject(false))}
+                >
+                  <span class={`choice__radio${on ? ' choice__radio--on' : ''}`} aria-hidden="true" />
+                  <span class="select-row__body">
+                    <span class="project-card__name">{p.name}</span>
+                    <span class="project-card__path">{p.path}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {projects.length > 1 && (
+            <button
+              type="button"
+              class="btn btn--small project-toggle"
+              aria-expanded={pickProject}
+              onClick={() => setPickProject(!pickProject)}
+            >
+              {pickProject ? 'Свернуть' : `Сменить проект · ${projects.length}`}
+            </button>
+          )}
+        </fieldset>
+
+        <div class="group">
+          <span class="group__title">Режим разрешений</span>
+          <button type="button" class="select-row" aria-label={`Режим разрешений: ${m.title}. Изменить`} onClick={() => setSheet('mode')}>
+            <span class="select-row__body">
+              <span class="select-row__title">{m.title}</span>
+              <span class="select-row__hint">{m.hint}</span>
+            </span>
+            <Icon name="chevron" />
+          </button>
+        </div>
+
+        <div class="group">
+          <span class="group__title">Модель</span>
+          <button
+            type="button"
+            class="select-row"
+            aria-label={`Модель: ${modelLabel({ modelChoice: model || undefined, effort: effort || undefined }, models)}. Изменить`}
+            onClick={() => setSheet('model')}
+          >
+            <span class="select-row__body">
+              <span class="select-row__title">{modelLabel({ modelChoice: model || undefined, effort: effort || undefined }, models)}</span>
+            </span>
+            <Icon name="chevron" />
+          </button>
+        </div>
+
+        <label class="group">
+          <span class="group__title">Первая задача</span>
+          <textarea
+            class="input textarea"
+            rows={5}
+            placeholder="Что нужно сделать в проекте?"
+            value={text}
+            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+            onPaste={(e) => {
+              const pasted = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+              if (pasted.length) {
+                e.preventDefault();
+                void files.add(pasted);
+              }
+            }}
+          />
+        </label>
+        <div class="attach-row">
+          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline} count={files.items.length} />
+          <span class="hint">{files.items.length ? `Картинок: ${files.items.length}` : 'Прикрепить картинку'}</span>
+        </div>
+        <AttachmentStrip items={files.items} busy={files.busy} onRemove={files.remove} />
+        {files.error && (
+          <p class="form-error" role="alert">
+            {files.error}
+          </p>
+        )}
+
+        {project && (
+          <a class="link-row" href={href({ name: 'import', projectId: project.id })}>
+            <Icon name="link" />
+            <span class="link-row__body">
+              <span class="link-row__title">Продолжить сессию с ноутбука</span>
+              <span class="link-row__hint">Чат с историей Claude Code из {project.name}</span>
+            </span>
+            <Icon name="chevron" />
+          </a>
+        )}
+
+        {error && (
+          <p class="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button
+          class="btn btn--primary btn--block"
+          type="submit"
+          disabled={busy || !project || (!text.trim() && !files.items.length) || offline || files.busy}
+        >
+          {busy ? 'Создаём…' : 'Создать чат и отправить'}
+        </button>
+        {offline && <p class="hint">Нужна связь с ноутбуком.</p>}
+      </form>
+
+      {sheet === 'mode' && (
+        <ModeSheet
+          value={mode}
+          pending={false}
+          offline={false}
+          onApply={async (picked) => setMode(picked)}
+          onClose={() => setSheet('none')}
+        />
+      )}
+      {sheet === 'model' && (
+        <ModelSheet
+          value={model}
+          effort={effort}
+          offline={false}
+          onApply={(m, e) => {
+            setModel(m);
+            setEffort(e);
+            rememberModel(m, e);
+          }}
+          onClose={() => setSheet('none')}
+        />
+      )}
+    </main>
+  );
+}

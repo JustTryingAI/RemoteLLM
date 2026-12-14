@@ -1,0 +1,125 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+
+export type Project = { id: string; name: string; path: string };
+
+export type Config = {
+  /** Адрес, на котором слушает сервер. По умолчанию только этот компьютер. */
+  host: string;
+  port: number;
+  /** Секрет для всех запросов. Генерируется при первом запуске. */
+  token: string;
+  /**
+   * Папки, где можно запускать чаты: из config.json плюс найденные автоматически
+   * (см. autoProjectRoots). Обновляется на ходу — см. projects.ts.
+   */
+  projects: Project[];
+  /** Проекты, явно перечисленные в config.json (вычисляется при загрузке). */
+  configuredProjects: Project[];
+  /**
+   * Корни, внутри которых проекты находятся сами: любая папка, где ты уже запускал
+   * Claude Code на ноутбуке (кроме служебных worktree). Пустой список — только projects.
+   */
+  autoProjectRoots: string[];
+  defaultPermissionMode: PermissionMode;
+  /** Через сколько минут простоя закрывать процесс Claude у чата (история остаётся). */
+  idleCloseMinutes: number;
+  /** Папка со сборкой приложения (PWA), которую сервер раздаёт как сайт. */
+  publicDir: string;
+  /** Папка для списка чатов и истории сообщений. */
+  dataDir: string;
+  /**
+   * Папки вне проектов, картинки из которых можно смотреть с телефона
+   * (например, куда Codex сохраняет сгенерированное). Папки проектов открыты всегда.
+   */
+  imageRoots: string[];
+};
+
+/** Режимы, которые можно выбрать с телефона. bypassPermissions нельзя намеренно. */
+export const CLIENT_PERMISSION_MODES: readonly PermissionMode[] = [
+  'default',
+  'acceptEdits',
+  'plan',
+  'auto',
+  'dontAsk',
+];
+
+/** Папка сервера (где package.json) — и из src/, и из собранного dist/src/. */
+export const SERVER_ROOT = (() => {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  while (!existsSync(path.join(dir, 'package.json'))) {
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error('Не нашёл package.json сервера');
+    dir = parent;
+  }
+  return dir;
+})();
+
+const DEFAULTS: Omit<Config, 'token' | 'configuredProjects'> = {
+  host: '127.0.0.1',
+  port: 8787,
+  // Сам RemoteLLM; свои проекты — в config.json или через autoProjectRoots.
+  projects: [{ id: 'remotellm', name: 'RemoteLLM', path: path.resolve(SERVER_ROOT, '..') }],
+  defaultPermissionMode: 'acceptEdits',
+  idleCloseMinutes: 15,
+  publicDir: '../app/dist',
+  dataDir: 'data',
+  imageRoots: [path.join(os.homedir(), '.codex', 'generated_images')],
+  // Папка, рядом с которой лежит RemoteLLM: обычно там и остальные проекты.
+  autoProjectRoots: [path.resolve(SERVER_ROOT, '..', '..')],
+};
+
+export function loadConfig(file = path.join(SERVER_ROOT, 'config.json')): Config {
+  const exists = existsSync(file);
+  const raw: Partial<Config> = exists ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const cfg: Config = { ...DEFAULTS, token: '', configuredProjects: [], ...raw };
+
+  let changed = !exists;
+  if (typeof cfg.token !== 'string' || cfg.token.length < 32) {
+    cfg.token = randomBytes(32).toString('base64url');
+    changed = true;
+  }
+  if (changed) {
+    const { configuredProjects: _derived, ...persisted } = cfg;
+    writeFileSync(file, JSON.stringify(persisted, null, 2) + '\n', 'utf8');
+  }
+
+  if (!CLIENT_PERMISSION_MODES.includes(cfg.defaultPermissionMode)) {
+    throw new Error(`defaultPermissionMode "${cfg.defaultPermissionMode}" не поддерживается`);
+  }
+
+  const ids = new Set<string>();
+  cfg.projects = cfg.projects.filter((p) => {
+    if (!/^[\w.-]+$/.test(p.id) || ids.has(p.id)) {
+      console.warn(`[config] пропускаю проект с неверным или повторным id: ${p.id}`);
+      return false;
+    }
+    if (!existsSync(p.path)) {
+      console.warn(`[config] папка проекта не найдена, пропускаю: ${p.path}`);
+      return false;
+    }
+    ids.add(p.id);
+    p.path = path.resolve(p.path);
+    return true;
+  });
+
+  if (!['127.0.0.1', '::1', 'localhost'].includes(cfg.host)) {
+    console.warn(
+      `[config] ВНИМАНИЕ: сервер слушает ${cfg.host}, а не только этот компьютер. ` +
+        'Для доступа с телефона безопаснее оставить 127.0.0.1 и использовать tailscale serve.',
+    );
+  }
+
+  cfg.dataDir = path.resolve(SERVER_ROOT, cfg.dataDir);
+  cfg.publicDir = path.resolve(SERVER_ROOT, cfg.publicDir);
+  cfg.imageRoots = (Array.isArray(cfg.imageRoots) ? cfg.imageRoots : []).filter((p) => typeof p === 'string').map((p) => path.resolve(p));
+  cfg.autoProjectRoots = (Array.isArray(cfg.autoProjectRoots) ? cfg.autoProjectRoots : [])
+    .filter((p) => typeof p === 'string' && existsSync(p))
+    .map((p) => path.resolve(p));
+  cfg.configuredProjects = cfg.projects;
+  return cfg;
+}

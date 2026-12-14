@@ -1,0 +1,55 @@
+import MarkdownIt from 'markdown-it';
+
+// html: false — HTML из ответа показывается как текст, а не вставляется в страницу.
+const md = new MarkdownIt({ html: false, linkify: true, breaks: false, typographer: false });
+const defaultLink = md.renderer.rules.link_open ?? ((t, i, o, _e, self) => self.renderToken(t, i, o));
+md.renderer.rules.link_open = (tokens, idx, opts, env, self) => {
+  tokens[idx].attrSet('target', '_blank');
+  tokens[idx].attrSet('rel', 'noopener noreferrer');
+  return defaultLink(tokens, idx, opts, env, self);
+};
+
+export function renderMarkdown(text: string): string {
+  return md.render(text);
+}
+
+function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+export function countLabel(n: number, one: string, few: string, many: string): string {
+  return `${n} ${plural(n, one, few, many)}`;
+}
+
+const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+/** «сейчас», «5 мин», «3 ч», «вчера», «12 дек». */
+export function relTime(iso: string | number, now = Date.now()): string {
+  const t = typeof iso === 'number' ? iso : Date.parse(iso);
+  const diff = Math.max(0, now - t) / 1000;
+  if (diff < 45) return 'сейчас';
+  if (diff < 3600) return `${Math.round(diff / 60)} мин`;
+  const d = new Date(t);
+  const today = new Date(now);
+  if (diff < 86_400 && d.getDate() === today.getDate()) return `${Math.round(diff / 3600)} ч`;
+  const yesterday = new Date(now - 86_400_000);
+  if (d.toDateString() === yesterday.toDateString()) return 'вчера';
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+export function duration(ms: number): string {
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0).replace('.', ',')} с`;
+  const m = Math.floor(s / 60);
+  const rest = Math.round(s % 60);
+  return rest ? `${m} мин ${rest} с` : `${m} мин`;
+}
+
+export function cost(usd: number | undefined): string {
+  if (usd === undefined) return '';
+  return `≈ $${usd.toFixed(usd < 1 ? 3 : 2).replace('.', ',')}`;
+}

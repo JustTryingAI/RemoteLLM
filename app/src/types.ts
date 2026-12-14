@@ -1,0 +1,103 @@
+// Те же формы, что отдаёт server/ (см. server/README.md).
+
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk';
+export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
+
+export type Project = { id: string; name: string; path: string };
+
+export type Chat = {
+  id: string;
+  projectId: string;
+  title: string;
+  sessionId: string;
+  started: boolean;
+  permissionMode: PermissionMode;
+  /** Модель, на которой Claude отвечает сейчас. */
+  model?: string;
+  /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */
+  modelChoice?: string;
+  effort?: EffortLevel;
+  context?: ContextSummary;
+  apiKeySource?: string;
+  archived: boolean;
+  status: ChatStatus;
+  unread: boolean;
+  createdAt: string;
+  updatedAt: string;
+  costUsd?: number;
+  lastPreview?: string;
+  lastSeq: number;
+  live: boolean;
+  pendingPermissions: string[];
+};
+
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+
+export type ModelInfo = {
+  value: string;
+  displayName: string;
+  description: string;
+  resolvedModel?: string;
+  effortLevels: EffortLevel[];
+};
+
+export type ContextUsage =
+  | { live: false; summary: ContextSummary | null }
+  | {
+      live: true;
+      summary: ContextSummary;
+      model: string;
+      categories: { id?: string; name: string; tokens: number; kind: 'used' | 'free' | 'buffer' | 'deferred' }[];
+      memoryFiles: { path: string; type: string; tokens: number }[];
+      autoCompactThreshold?: number;
+      isAutoCompactEnabled: boolean;
+    };
+
+export type ConnectInfo = {
+  tailscale: { state: 'missing' | 'stopped' | 'running'; dnsName?: string; serveUrl?: string };
+};
+
+/** Картинка к сообщению: base64 без префикса data:. */
+export type ImageUpload = { mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; data: string };
+
+export type Entry =
+  | { kind: 'user'; text: string; images?: string[] }
+  | { kind: 'assistant'; text: string }
+  | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
+  | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
+  | {
+      kind: 'permission';
+      requestId: string;
+      toolName: string;
+      title: string;
+      detail: string;
+      canAlways: boolean;
+      always?: { rule: string; scope: string };
+    }
+  | { kind: 'permission_answer'; requestId: string; outcome: 'allow' | 'deny' | 'cancelled' }
+  | {
+      kind: 'result';
+      ok: boolean;
+      /** Ход остановлен тобой («Стоп»), а не упал. */
+      stopped?: boolean;
+      subtype: string;
+      costUsd: number;
+      durationMs: number;
+      numTurns: number;
+      errors?: string[];
+    }
+  | { kind: 'error'; text: string }
+  | { kind: 'system'; text: string };
+
+export type StoredEntry = Entry & { seq: number; at: string };
+
+export type SessionInfo = { sessionId: string; title: string; lastModified: number; chatId: string | null };
+
+export type ServerEvent =
+  | { type: 'hello'; serverTime: string }
+  | { type: 'chat'; chat: Chat }
+  | { type: 'entry'; chatId: string; entry: StoredEntry }
+  | { type: 'delta'; chatId: string; text: string }
+  | { type: 'activity'; chatId: string; status: string | null };

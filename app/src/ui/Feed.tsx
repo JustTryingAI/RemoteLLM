@@ -1,0 +1,406 @@
+import { Fragment } from 'preact';
+import { memo } from 'preact/compat';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { fileImageUrl, mediaUrl } from '../api';
+import { buildFeed, type Action, type FeedItem } from '../feed';
+import { cost, countLabel, duration, renderMarkdown } from '../format';
+import type { StoredEntry } from '../types';
+import { Icon, toolIcon } from './common';
+import { imagePaths, ImageStrip } from './Images';
+
+const KIND: Record<string, string> = {
+  Bash: 'Команда',
+  PowerShell: 'Команда',
+  Read: 'Чтение',
+  Edit: 'Правка',
+  MultiEdit: 'Правка',
+  Write: 'Правка',
+  NotebookEdit: 'Правка',
+  Grep: 'Поиск',
+  Glob: 'Поиск',
+  Task: 'Подзадача',
+  Agent: 'Подзадача',
+  Skill: 'Навык',
+  WebFetch: 'Запрос в интернете',
+  WebSearch: 'Запрос в интернете',
+};
+
+const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+function dayLabel(iso: string): string {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86_400_000);
+  if (d.toDateString() === today.toDateString()) return `Сегодня ${t}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Вчера ${t}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${t}`;
+}
+
+function itemAt(item: FeedItem): string {
+  return item.type === 'actions' ? item.actions[0].use.at : item.entry.at;
+}
+
+/** Markdown → HTML (HTML из исходника не исполняется) + горизонтальный скролл для таблиц. */
+function markdownHtml(text: string): string {
+  return renderMarkdown(text).replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
+}
+
+const isWide = (text: string) => /```|\n\|.*\|/.test(text);
+
+async function copy(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    /* без https буфер недоступен */
+  }
+}
+
+const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string; cursor?: boolean }) {
+  return (
+    <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
+      <div class="prose" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
+      {cursor && <span class="stream__cursor" aria-hidden="true" />}
+    </div>
+  );
+});
+
+/** Ответ Claude и картинки, пути к которым он упомянул. */
+function AssistantItem({ chatId, text }: { chatId: string; text: string }) {
+  const images = useMemo(() => imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text]);
+  return (
+    <>
+      <ClaudeBubble text={text} />
+      <ImageStrip items={images} hideMissing />
+    </>
+  );
+}
+
+/** Заметки сервера о ходе, оборванном не тобой: перезапуск сервера, падение процесса Claude. */
+const INTERRUPTED_RE = /ход прерван|посреди хода/i;
+
+/** Текст, с которым «Продолжить» досылает Claude: сессия та же, он помнит, что успел сделать. */
+export const CONTINUE_TEXT = 'Продолжай с того места, где остановился.';
+
+const mediaItems = (ids: string[] | undefined) => (ids ?? []).map((id) => ({ url: mediaUrl(id), alt: 'Картинка' }));
+
+function actionState(a: Action): { cls: string; text: string; icon?: string } {
+  if (a.outcome === 'deny') return { cls: 'deny', text: 'Запрещено', icon: 'x' };
+  if (a.outcome === 'cancelled' && !a.result) return { cls: 'deny', text: 'Отменено', icon: 'x' };
+  if (a.permission && !a.outcome) return { cls: 'wait', text: 'Ждёт решения', icon: 'alert' };
+  if (!a.result) return { cls: 'run', text: 'Выполняется' };
+  if (a.result.isError) return { cls: 'error', text: 'Ошибка', icon: 'alert' };
+  return { cls: 'ok', text: '', icon: 'check' };
+}
+
+function ActionItem({ action }: { action: Action }) {
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
+  const st = actionState(action);
+  const kind = KIND[action.use.name] ?? action.use.name;
+  const result = action.result;
+  const showOutput = open || (result?.isError ?? false);
+
+  return (
+    <div class={`action${open ? ' action--open' : ''}`}>
+      <button
+        type="button"
+        class="action__row"
+        aria-expanded={open}
+        aria-label={`${kind}: ${action.use.summary}. ${st.text || 'Готово'}. ${open ? 'Свернуть' : 'Показать подробности'}`}
+        onClick={() => setOpen(!open)}
+      >
+        <span class="action__icon">
+          <Icon name={toolIcon(action.use.name)} size={18} />
+        </span>
+        <span class="action__body">
+          <span class="action__kind">{kind}</span>
+          <span class="action__summary">{action.use.summary}</span>
+        </span>
+        <span class={`action__state action__state--${st.cls}`}>
+          {st.cls === 'run' ? <span class="spinner" style={{ width: 14, height: 14 }} /> : st.icon && <Icon name={st.icon} size={16} />}
+          {st.text}
+        </span>
+      </button>
+
+      {result?.images?.length ? (
+        <div class="action__images">
+          <ImageStrip items={mediaItems(result.images)} />
+        </div>
+      ) : null}
+
+      {action.permission && (
+        <p class={`action__perm action__perm--${action.outcome ?? 'wait'}`}>
+          {action.outcome === 'allow'
+            ? 'Разрешено тобой'
+            : action.outcome === 'deny'
+              ? 'Запрещено тобой'
+              : action.outcome === 'cancelled'
+                ? 'Запрос отменён'
+                : 'Запрошено разрешение'}
+        </p>
+      )}
+
+      {showOutput && result && (
+        <div class={`output${full ? ' output--full' : ''}`}>
+          <div class={`output__label${result.isError ? ' output__label--error' : ''}`}>{result.isError ? 'Ошибка команды' : 'Вывод'}</div>
+          <pre>{result.preview || '(пусто)'}</pre>
+          <div class="output__tools">
+            <button type="button" class="btn btn--ghost btn--small" onClick={() => setFull(!full)}>
+              {full ? 'Свернуть' : 'Показать вывод'}
+            </button>
+            <button type="button" class="btn btn--ghost btn--small" onClick={() => copy(result.preview)}>
+              Копировать
+            </button>
+          </div>
+          {result.preview.length >= 1500 && <p class="perm__note">Показан фрагмент до 1500 символов. Полный вывод — на ноутбуке.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; onToggle: () => void }) {
+  const { actions, open, onToggle } = props;
+  const running = actions.some((a) => !a.result && !a.outcome);
+  const waiting = actions.some((a) => a.permission && !a.outcome);
+  // «Живая» группа — последняя в ленте, пока Claude работает. Строку текущего действия
+  // держим и в паузах между вызовами: иначе она пропадает и появляется на каждом
+  // инструменте, и лента дёргается. Сворачиваем один раз — когда пошёл текст или ход кончился.
+  const busy = running || waiting || props.live;
+  const denied = actions.filter((a) => a.outcome === 'deny').length;
+  const errors = actions.filter((a) => a.result?.isError && a.outcome !== 'deny').length;
+  const first = actions[0];
+  const single = actions.length === 1;
+  const base = single
+    ? `${KIND[first.use.name] ?? first.use.name}`
+    : countLabel(actions.length, 'действие', 'действия', 'действий');
+  const label =
+    base +
+    (waiting
+      ? ' · ждёт решения'
+      : busy
+        ? ' · выполняется'
+        : errors
+          ? ` · ${countLabel(errors, 'ошибка', 'ошибки', 'ошибок')}`
+          : denied
+            ? single
+              ? ' · запрещено'
+              : ` · ${countLabel(denied, 'запрет', 'запрета', 'запретов')}`
+            : '');
+  const last = actions[actions.length - 1];
+
+  return (
+    <div class={`actions${open ? ' actions--open' : ''}${single ? ' actions--single' : ''}`}>
+      <button
+        type="button"
+        class={`actions__head${errors ? ' actions__head--error' : ''}`}
+        aria-expanded={open}
+        aria-label={`${open ? 'Свернуть' : 'Раскрыть'}: ${label}`}
+        onClick={onToggle}
+      >
+        {busy ? (
+          <span class="spinner" style={{ width: 16, height: 16 }} />
+        ) : (
+          <Icon name={errors ? 'alert' : denied ? 'x' : single ? toolIcon(first.use.name) : 'gear'} size={18} />
+        )}
+        <span>{label}</span>
+        <Icon name="down" size={18} />
+      </button>
+      {open ? (
+        <div class="actions__list">
+          {actions.map((a) => (
+            <ActionItem action={a} />
+          ))}
+        </div>
+      ) : (
+        busy && (
+          <div class="actions__list">
+            <ActionItem key={last.use.toolUseId} action={last} />
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+function ContinueButton({ onContinue }: { onContinue: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <div class="continue">
+      <button
+        type="button"
+        class="btn btn--small btn--primary"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          setError('');
+          onContinue().catch((err) => {
+            setError(err instanceof Error ? err.message : String(err));
+            setBusy(false);
+          });
+        }}
+      >
+        {busy ? 'Отправляю…' : 'Продолжить'}
+      </button>
+      {error && (
+        <span class="composer__error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ResultNote({ entry }: { entry: Extract<StoredEntry, { kind: 'result' }> }) {
+  const parts = [
+    entry.stopped ? 'Остановлено тобой' : entry.ok ? 'Готово' : 'Ход завершён с ошибкой',
+    duration(entry.durationMs),
+    entry.numTurns > 0 && countLabel(entry.numTurns, 'шаг', 'шага', 'шагов'),
+    cost(entry.costUsd),
+  ].filter(Boolean);
+  return (
+    <div class={`pill-note${entry.ok ? '' : ' pill-note--error'}`}>
+      <Icon name={entry.stopped ? 'stop' : entry.ok ? 'check' : 'alert'} size={14} />
+      {parts.join(' · ')}
+      {entry.errors?.length ? ` — ${entry.errors.join('; ')}` : ''}
+    </div>
+  );
+}
+
+/** true, только если `on` держится дольше `ms`. Гасит мигание коротких состояний. */
+function useSettled(on: boolean, ms: number): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!on) {
+      setSettled(false);
+      return;
+    }
+    const t = setTimeout(() => setSettled(true), ms);
+    return () => clearTimeout(t);
+  }, [on, ms]);
+  return on && settled;
+}
+
+export function Feed(props: {
+  chatId: string;
+  entries: StoredEntry[];
+  streaming: string;
+  working: boolean;
+  waiting: boolean;
+  onRetry?: (text: string) => void;
+  /** Дослать «продолжай» после оборванного хода. Нет — кнопку не показываем (чат в архиве). */
+  onContinue?: () => Promise<unknown>;
+}) {
+  const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
+  const items: FeedItem[] = buildFeed(props.entries);
+  const lastUser = [...props.entries].reverse().find((e) => e.kind === 'user') as Extract<StoredEntry, { kind: 'user' }> | undefined;
+  const lastItem = items[items.length - 1];
+  // Последняя группа действий, пока Claude работает и ещё не пишет текст, сама
+  // показывает крутилку — отдельное «Claude пишет…» под ней не нужно.
+  const liveGroup = props.working && !props.streaming && lastItem?.type === 'actions';
+  // «Пишет…» — только если пауза затянулась: короткие паузы между вызовами
+  // не должны вставлять и тут же убирать пузырь.
+  const showTyping = useSettled(props.working && !props.waiting && !props.streaming && !liveGroup, 600);
+
+  const toggle = (key: number) =>
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  // «Продолжить» — только под последней записью, когда ход оборван и Claude сейчас не работает.
+  const lastEntry = lastItem && lastItem.type !== 'actions' ? lastItem.entry : undefined;
+  const canContinue =
+    !!props.onContinue &&
+    !props.working &&
+    !!lastEntry &&
+    ((lastEntry.kind === 'system' && INTERRUPTED_RE.test(lastEntry.text)) || (lastEntry.kind === 'result' && !!lastEntry.stopped));
+
+  let prevDay = '';
+  return (
+    <div class="feed">
+      {items.map((item) => {
+        const at = itemAt(item);
+        const day = new Date(at).toDateString();
+        const datePill = day !== prevDay ? <div class="pill-note">{dayLabel(at)}</div> : null;
+        prevDay = day;
+        let body;
+        switch (item.type) {
+          case 'user':
+            body = /^\/compact\b/.test(item.entry.text.trim()) ? (
+              <div class="pill-note">
+                <Icon name="layers" size={14} />
+                Ты попросил сжать контекст
+              </div>
+            ) : (
+              <>
+                <ImageStrip items={mediaItems(item.entry.images)} align="end" />
+                {item.entry.text && <div class="bubble bubble--me">{item.entry.text}</div>}
+              </>
+            );
+            break;
+          case 'assistant':
+            body = <AssistantItem chatId={props.chatId} text={item.entry.text} />;
+            break;
+          case 'actions':
+            body = (
+              <ActionGroup
+                actions={item.actions}
+                open={openGroups.has(item.key)}
+                live={liveGroup && item === lastItem}
+                onToggle={() => toggle(item.key)}
+              />
+            );
+            break;
+          case 'result':
+            body = <ResultNote entry={item.entry} />;
+            break;
+          case 'note':
+            body =
+              item.entry.kind === 'error' ? (
+                <div class="bubble bubble--claude bubble--error" role="alert">
+                  <strong>Не удалось завершить задачу</strong>
+                  <div>{item.entry.text}</div>
+                  {props.onRetry && lastUser && !props.working && (
+                    <button type="button" class="btn btn--small" style={{ marginTop: 8 }} onClick={() => props.onRetry!(lastUser.text)}>
+                      Повторить задачу
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div class="pill-note">
+                  <Icon name="clock" size={14} />
+                  {item.entry.text}
+                </div>
+              );
+            break;
+        }
+        return (
+          <Fragment key={item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
+            {datePill}
+            {body}
+            {canContinue && item === lastItem && <ContinueButton onContinue={props.onContinue!} />}
+          </Fragment>
+        );
+      })}
+
+      {props.streaming && <ClaudeBubble text={props.streaming} cursor />}
+      {showTyping && (
+        <div class="bubble bubble--claude" aria-live="off">
+          <span class="typing">
+            <span class="typing__dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            Claude пишет…
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}

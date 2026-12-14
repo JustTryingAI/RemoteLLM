@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { api, Socket, token, type ConnState } from './api';
+import type { Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
+
+export type State = {
+  conn: ConnState;
+  projects: Project[];
+  chats: Record<string, Chat>;
+  /** Лента чата — загружается, когда чат открыли. */
+  entries: Record<string, StoredEntry[] | undefined>;
+  /** Текст ответа, который Claude набирает прямо сейчас. */
+  streaming: Record<string, string>;
+  /** Служебная активность, например «compacting». */
+  activity: Record<string, string | null>;
+  loaded: boolean;
+  /** Демо-режим (только dev, ?demo): примерные данные без сервера. */
+  demo: boolean;
+  demoSessions?: SessionInfo[];
+  demoModels?: ModelInfo[];
+};
+
+let modelsPromise: Promise<ModelInfo[]> | undefined;
+
+let state: State = {
+  conn: 'offline',
+  projects: [],
+  chats: {},
+  entries: {},
+  streaming: {},
+  activity: {},
+  loaded: false,
+  demo: false,
+};
+
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
+  state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
+  for (const l of listeners) l();
+}
+
+/** Только для демо-режима: подставить готовое состояние. */
+export function loadDemoState(patch: Partial<State>): void {
+  set({ ...patch, demo: true, loaded: true, conn: 'online' });
+}
+
+export function getState(): State {
+  return state;
+}
+
+/** Подписка компонента на кусок состояния: перерисовка только когда он изменился. */
+export function useApp<T>(select: (s: State) => T): T {
+  // Значение считаем на каждом рендере: селектор может смениться (другой id чата),
+  // а состояние хука лишь будит компонент, когда выбранное значение поменялось.
+  const value = select(state);
+  const [, wake] = useState(0);
+  const selectRef = useRef(select);
+  const valueRef = useRef(value);
+  selectRef.current = select;
+  valueRef.current = value;
+  useEffect(() => {
+    const check = () => {
+      if (!Object.is(valueRef.current, selectRef.current(state))) wake((n) => n + 1);
+    };
+    listeners.add(check);
+    check();
+    return () => void listeners.delete(check);
+  }, []);
+  return value;
+}
+
+// --- Загрузка и события -------------------------------------------------------
+
+const socket = new Socket(handleEvent, (conn) => set({ conn }));
+
+export function boot(): void {
+  if (!token.get()) return;
+  socket.start();
+}
+
+/** «Повторить» / «Обновить»: переподключиться сейчас или перечитать данные. */
+export function reconnect(): void {
+  if (state.conn === 'online') void loadAll();
+  else socket.kick();
+}
+
+export function logout(): void {
+  socket.stop();
+  token.clear();
+  set({ conn: 'offline', chats: {}, entries: {}, streaming: {}, activity: {}, loaded: false });
+}
+
+async function loadAll(): Promise<void> {
+  const [projects, chats] = await Promise.all([api.projects(), api.chats()]);
+  set((s) => {
+    // Архивные чаты, которые уже были в памяти (открыт архив), не теряем.
+    const next: Record<string, Chat> = {};
+    for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
+    for (const c of chats) next[c.id] = c;
+    return { projects, chats: next, loaded: true };
+  });
+  for (const id of Object.keys(state.entries)) void syncEntries(id);
+}
+
+/** Догрузить записи после последней известной (после переподключения или пропуска). */
+const syncing = new Set<string>();
+async function syncEntries(chatId: string): Promise<void> {
+  if (syncing.has(chatId)) return;
+  syncing.add(chatId);
+  try {
+    const have = state.entries[chatId] ?? [];
+    const after = have.length ? have[have.length - 1].seq : 0;
+    const fresh = await api.entries(chatId, after);
+    if (!fresh.length && state.entries[chatId]) return;
+    set((s) => {
+      const cur = s.entries[chatId] ?? [];
+      const last = cur.length ? cur[cur.length - 1].seq : 0;
+      return { entries: { ...s.entries, [chatId]: cur.concat(fresh.filter((e) => e.seq > last)) } };
+    });
+  } finally {
+    syncing.delete(chatId);
+  }
+}
+
+function handleEvent(ev: ServerEvent): void {
+  switch (ev.type) {
+    case 'hello':
+      void loadAll();
+      return;
+    case 'chat':
+      set((s) => ({ chats: { ...s.chats, [ev.chat.id]: ev.chat } }));
+      if (ev.chat.status !== 'working' && ev.chat.status !== 'waiting') clearStreaming(ev.chat.id);
+      return;
+    case 'entry': {
+      const { chatId, entry } = ev;
+      if (entry.kind === 'assistant' || entry.kind === 'result' || entry.kind === 'error') clearStreaming(chatId);
+      const cur = state.entries[chatId];
+      if (!cur) return; // чат не открыт — загрузится при открытии
+      const last = cur.length ? cur[cur.length - 1].seq : 0;
+      if (entry.seq === last + 1) set((s) => ({ entries: { ...s.entries, [chatId]: [...cur, entry] } }));
+      else if (entry.seq > last + 1) void syncEntries(chatId);
+      return;
+    }
+    case 'delta':
+      set((s) => ({ streaming: { ...s.streaming, [ev.chatId]: (s.streaming[ev.chatId] ?? '') + ev.text } }));
+      return;
+    case 'activity':
+      set((s) => ({ activity: { ...s.activity, [ev.chatId]: ev.status } }));
+      return;
+  }
+}
+
+function clearStreaming(chatId: string): void {
+  if (!state.streaming[chatId]) return;
+  set((s) => ({ streaming: { ...s.streaming, [chatId]: '' } }));
+}
+
+function putChat(chat: Chat): Chat {
+  set((s) => ({ chats: { ...s.chats, [chat.id]: chat } }));
+  return chat;
+}
+
+/** Изменить чат на сервере; в демо-режиме — только локально. */
+async function patchChat(
+  chatId: string,
+  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'archived' | 'unread'>,
+): Promise<Chat> {
+  if (state.demo) return putChat({ ...state.chats[chatId], ...patch });
+  return putChat(await api.patchChat(chatId, patch));
+}
+
+// --- Действия ------------------------------------------------------------------
+
+export const actions = {
+  openChat: async (chatId: string) => {
+    if (state.demo) return;
+    if (!state.entries[chatId]) {
+      const all = await api.entries(chatId);
+      set((s) => ({ entries: { ...s.entries, [chatId]: all } }));
+    } else {
+      await syncEntries(chatId);
+    }
+  },
+  /** Заново загрузить чат и всю его ленту (если что-то выглядит застрявшим). */
+  refreshChat: async (chatId: string) => {
+    if (state.demo) return;
+    const [chat, all] = await Promise.all([api.chat(chatId), api.entries(chatId)]);
+    putChat(chat);
+    set((s) => ({ entries: { ...s.entries, [chatId]: all } }));
+    if (chat.status !== 'working' && chat.status !== 'waiting') clearStreaming(chatId);
+  },
+  markRead: async (chatId: string) => {
+    if (state.chats[chatId]?.unread) await patchChat(chatId, { unread: false });
+  },
+  send: (chatId: string, text: string, images: ImageUpload[] = []) => api.send(chatId, text, images),
+  interrupt: (chatId: string) => api.interrupt(chatId),
+  answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
+    api.answer(chatId, requestId, decision, always, message),
+  createChat: async (
+    projectId: string,
+    mode: PermissionMode,
+    firstMessage: string,
+    opts: { model?: string; effort?: EffortLevel; images?: ImageUpload[] } = {},
+  ) => {
+    let chat = putChat(await api.createChat(projectId, mode));
+    set((s) => ({ entries: { ...s.entries, [chat.id]: [] } }));
+    if (opts.model || opts.effort) {
+      chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '' }));
+    }
+    if (firstMessage.trim() || opts.images?.length) await api.send(chat.id, firstMessage, opts.images);
+    return chat;
+  },
+  /** model и effort: '' — по умолчанию. */
+  setModel: async (chatId: string, model: string, effort: EffortLevel | '') => {
+    if (state.demo) return putChat({ ...state.chats[chatId], modelChoice: model || undefined, effort: effort || undefined });
+    return putChat(await api.patchChat(chatId, { model, effort }));
+  },
+  rename: (chatId: string, title: string) => patchChat(chatId, { title }),
+  setMode: (chatId: string, permissionMode: PermissionMode) => patchChat(chatId, { permissionMode }),
+  setArchived: (chatId: string, archived: boolean) => patchChat(chatId, { archived }),
+  loadArchive: async () => {
+    if (state.demo) return;
+    const list = await api.chats(true);
+    set((s) => {
+      const next = { ...s.chats };
+      for (const c of list) next[c.id] = c;
+      return { chats: next };
+    });
+  },
+  /** Список моделей один раз за запуск приложения (сервер и так кеширует). */
+  models: (): Promise<ModelInfo[]> => {
+    if (state.demo) return Promise.resolve(state.demoModels ?? []);
+    modelsPromise ??= api.models().catch((err) => {
+      modelsPromise = undefined;
+      throw err;
+    });
+    return modelsPromise;
+  },
+  sessions: (projectId: string): Promise<SessionInfo[]> =>
+    state.demo ? Promise.resolve(state.demoSessions ?? []) : api.sessions(projectId),
+  importSession: async (projectId: string, sessionId: string) => putChat(await api.importSession(projectId, sessionId)),
+};

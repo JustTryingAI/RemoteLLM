@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+
+/** idle — ждёт тебя, working — Claude работает, waiting — нужен ответ на запрос разрешения. */
+export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
+
+export type Chat = {
+  id: string;
+  projectId: string;
+  title: string;
+  /** Сессия Claude Code, которую продолжает этот чат. */
+  sessionId: string;
+  /** Сессия уже создана на диске (был хотя бы один ход) — тогда её продолжаем через resume. */
+  started: boolean;
+  permissionMode: PermissionMode;
+  /** Модель, на которой Claude отвечает сейчас (по данным Claude Code). */
+  model?: string;
+  /** Модель, которую ты выбрал (значение из списка моделей); нет — модель по умолчанию. */
+  modelChoice?: string;
+  /** Усилие (effort); нет — по умолчанию для модели. */
+  effort?: EffortLevel;
+  /** Заполненность контекста после последнего хода. */
+  context?: ContextSummary;
+  /** Откуда Claude берёт доступ: 'none' — обычный вход claude.ai, 'ANTHROPIC_API_KEY' — ключ API. */
+  apiKeySource?: string;
+  archived: boolean;
+  status: ChatStatus;
+  /** Есть ответ или вопрос, который ты ещё не видел. */
+  unread: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** Оценка стоимости сессии в USD по ценам API (при подписке это не счёт). */
+  costUsd?: number;
+  lastPreview?: string;
+  lastSeq: number;
+};
+
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+
+export type Entry =
+  | { kind: 'user'; text: string; images?: string[] }
+  | { kind: 'assistant'; text: string }
+  | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
+  | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
+  | {
+      kind: 'permission';
+      requestId: string;
+      toolName: string;
+      title: string;
+      detail: string;
+      canAlways: boolean;
+      /** Что сохранит «Разрешать всегда»: точное правило и где оно будет действовать. */
+      always?: { rule: string; scope: string };
+    }
+  | { kind: 'permission_answer'; requestId: string; outcome: 'allow' | 'deny' | 'cancelled' }
+  | {
+      kind: 'result';
+      ok: boolean;
+      /** Ход остановлен тобой («Стоп»), а не упал. */
+      stopped?: boolean;
+      subtype: string;
+      costUsd: number;
+      durationMs: number;
+      numTurns: number;
+      errors?: string[];
+    }
+  | { kind: 'error'; text: string }
+  | { kind: 'system'; text: string };
+
+export type StoredEntry = Entry & { seq: number; at: string };
+
+type Listeners = {
+  onChat: (chat: Chat) => void;
+  onEntry: (chatId: string, entry: StoredEntry) => void;
+};
+
+const PREVIEW_LEN = 140;
+
+/** Превью для списка чатов: markdown без разметки, в одну строку. */
+function plainText(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/\*\*|`/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export class Store {
+  private chats = new Map<string, Chat>();
+  private readonly chatsFile: string;
+  private readonly entriesDir: string;
+
+  constructor(dataDir: string, private readonly listeners: Listeners) {
+    this.chatsFile = path.join(dataDir, 'chats.json');
+    this.entriesDir = path.join(dataDir, 'entries');
+    mkdirSync(this.entriesDir, { recursive: true });
+    if (existsSync(this.chatsFile)) {
+      const list = JSON.parse(readFileSync(this.chatsFile, 'utf8')) as Chat[];
+      for (const chat of list) this.chats.set(chat.id, chat);
+    }
+  }
+
+  /** После перезапуска сервера ни один ход не продолжается. */
+  recoverAfterRestart(): void {
+    for (const chat of this.chats.values()) {
+      if (chat.status === 'working' || chat.status === 'waiting') {
+        this.append(chat.id, { kind: 'system', text: 'Сервер перезапустился, ход прерван. Можно написать снова.' });
+        this.update(chat.id, { status: 'idle' });
+      }
+    }
+  }
+
+  list(includeArchived: boolean): Chat[] {
+    return [...this.chats.values()]
+      .filter((c) => includeArchived || !c.archived)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  get(id: string): Chat | undefined {
+    return this.chats.get(id);
+  }
+
+  findBySession(sessionId: string): Chat | undefined {
+    for (const chat of this.chats.values()) if (chat.sessionId === sessionId) return chat;
+    return undefined;
+  }
+
+  create(input: {
+    projectId: string;
+    title: string;
+    permissionMode: PermissionMode;
+    sessionId?: string;
+    started?: boolean;
+  }): Chat {
+    const now = new Date().toISOString();
+    const chat: Chat = {
+      id: randomUUID(),
+      projectId: input.projectId,
+      title: input.title,
+      sessionId: input.sessionId ?? randomUUID(),
+      started: input.started ?? false,
+      permissionMode: input.permissionMode,
+      archived: false,
+      status: 'idle',
+      unread: false,
+      createdAt: now,
+      updatedAt: now,
+      lastSeq: 0,
+    };
+    this.chats.set(chat.id, chat);
+    this.persist();
+    this.listeners.onChat(chat);
+    return chat;
+  }
+
+  update(id: string, patch: Partial<Omit<Chat, 'id' | 'lastSeq'>>, touch = false): Chat {
+    const chat = this.chats.get(id);
+    if (!chat) throw new Error(`chat ${id} not found`);
+    Object.assign(chat, patch);
+    if (touch) chat.updatedAt = new Date().toISOString();
+    this.persist();
+    this.listeners.onChat(chat);
+    return chat;
+  }
+
+  append(chatId: string, entry: Entry): StoredEntry {
+    const chat = this.chats.get(chatId);
+    if (!chat) throw new Error(`chat ${chatId} not found`);
+    const stored = { ...entry, seq: ++chat.lastSeq, at: new Date().toISOString() } as StoredEntry;
+    appendFileSync(this.entriesFile(chatId), JSON.stringify(stored) + '\n', 'utf8');
+    chat.updatedAt = stored.at;
+    if (entry.kind === 'user' || entry.kind === 'assistant') {
+      const text = plainText(entry.text) || (entry.kind === 'user' && entry.images?.length ? 'картинка' : '');
+      chat.lastPreview = (entry.kind === 'user' ? 'Ты: ' : '') + text.slice(0, PREVIEW_LEN);
+    }
+    this.persist();
+    this.listeners.onEntry(chatId, stored);
+    return stored;
+  }
+
+  entries(chatId: string, afterSeq = 0): StoredEntry[] {
+    const file = this.entriesFile(chatId);
+    if (!existsSync(file)) return [];
+    const out: StoredEntry[] = [];
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const entry = JSON.parse(line) as StoredEntry;
+      if (entry.seq > afterSeq) out.push(entry);
+    }
+    return out;
+  }
+
+  private entriesFile(chatId: string): string {
+    return path.join(this.entriesDir, `${chatId}.jsonl`);
+  }
+
+  private persist(): void {
+    const json = JSON.stringify([...this.chats.values()], null, 1);
+    const tmp = this.chatsFile + '.tmp';
+    try {
+      writeFileSync(tmp, json, 'utf8');
+      renameSync(tmp, this.chatsFile);
+    } catch {
+      // На Windows rename иногда мешает антивирус — пишем напрямую.
+      writeFileSync(this.chatsFile, json, 'utf8');
+    }
+  }
+}

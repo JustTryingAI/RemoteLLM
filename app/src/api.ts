@@ -1,0 +1,180 @@
+import type {
+  Chat,
+  ConnectInfo,
+  ContextUsage,
+  EffortLevel,
+  ImageUpload,
+  ModelInfo,
+  PermissionMode,
+  Project,
+  ServerEvent,
+  SessionInfo,
+  StoredEntry,
+} from './types';
+
+const TOKEN_KEY = 'remotellm.token';
+
+export const token = {
+  get: () => localStorage.getItem(TOKEN_KEY) ?? '',
+  set: (t: string) => localStorage.setItem(TOKEN_KEY, t.trim()),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+};
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, tok = token.get()): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, 'Нет связи с ноутбуком');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText);
+  return data as T;
+}
+
+export const api = {
+  /** Проверить токен, не сохраняя его. */
+  check: (tok: string) => request<Project[]>('GET', '/api/projects', undefined, tok),
+  projects: () => request<Project[]>('GET', '/api/projects'),
+  chats: (archived = false) => request<Chat[]>('GET', `/api/chats${archived ? '?archived=1' : ''}`),
+  chat: (id: string) => request<Chat>('GET', `/api/chats/${id}`),
+  createChat: (projectId: string, permissionMode: PermissionMode, title?: string) =>
+    request<Chat>('POST', '/api/chats', { projectId, permissionMode, title }),
+  patchChat: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      permissionMode: PermissionMode;
+      /** '' — модель по умолчанию. */
+      model: string;
+      /** '' — усилие по умолчанию. */
+      effort: EffortLevel | '';
+      archived: boolean;
+      unread: false;
+    }>,
+  ) => request<Chat>('PATCH', `/api/chats/${id}`, patch),
+  entries: (id: string, after = 0) => request<StoredEntry[]>('GET', `/api/chats/${id}/entries?after=${after}`),
+  send: (id: string, text: string, images: ImageUpload[] = []) =>
+    request<{ ok: true }>('POST', `/api/chats/${id}/messages`, images.length ? { text, images } : { text }),
+  context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
+  models: () => request<ModelInfo[]>('GET', '/api/models'),
+  connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
+  interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
+  answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
+    request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message }),
+  sessions: (projectId: string) => request<SessionInfo[]>('GET', `/api/projects/${projectId}/sessions`),
+  importSession: (projectId: string, sessionId: string) =>
+    request<Chat>('POST', `/api/projects/${projectId}/import`, { sessionId }),
+};
+
+/** Адрес картинки из хранилища чатов (то, что прислал ты или прочитал Claude). */
+export const mediaUrl = (id: string) => `/api/media/${encodeURIComponent(id)}`;
+/** Адрес картинки с диска ноутбука: путь абсолютный или от папки проекта. */
+export const fileImageUrl = (chatId: string, path: string) => `/api/chats/${chatId}/image?path=${encodeURIComponent(path)}`;
+
+const blobs = new Map<string, Promise<string>>();
+
+/**
+ * Картинки с сервера требуют токен, а <img src> заголовок не пошлёт —
+ * поэтому качаем fetch'ем и показываем как blob: URL. Кешируем на время работы приложения.
+ */
+export function imageBlobUrl(url: string): Promise<string> {
+  let p = blobs.get(url);
+  if (!p) {
+    p = fetch(url, { headers: { Authorization: `Bearer ${token.get()}` } }).then(async (res) => {
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText);
+      }
+      return URL.createObjectURL(await res.blob());
+    });
+    p.catch(() => blobs.delete(url));
+    blobs.set(url, p);
+  }
+  return p;
+}
+
+export type ConnState = 'connecting' | 'online' | 'offline' | 'unauthorized';
+
+/** WebSocket с переподключением: телефон гасит соединение при блокировке экрана. */
+export class Socket {
+  private ws?: WebSocket;
+  private retry = 0;
+  private timer?: number;
+  private stopped = true;
+
+  constructor(
+    private readonly onEvent: (ev: ServerEvent) => void,
+    private readonly onState: (s: ConnState) => void,
+  ) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.kick();
+    });
+    window.addEventListener('online', () => this.kick());
+  }
+
+  start(): void {
+    this.stopped = false;
+    this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.ws?.close();
+    this.ws = undefined;
+  }
+
+  /** Переподключиться сразу, если соединения нет (вернулись в приложение, появилась сеть). */
+  kick(): void {
+    if (this.stopped) return;
+    const s = this.ws?.readyState;
+    if (s === WebSocket.OPEN || s === WebSocket.CONNECTING) return;
+    clearTimeout(this.timer);
+    this.retry = 0;
+    this.connect();
+  }
+
+  private connect(): void {
+    this.onState('connecting');
+    const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    const ws = new WebSocket(url);
+    this.ws = ws;
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: token.get() }));
+    ws.onmessage = (m) => {
+      let ev: ServerEvent;
+      try {
+        ev = JSON.parse(String(m.data));
+      } catch {
+        return;
+      }
+      if (ev.type === 'hello') {
+        this.retry = 0;
+        this.onState('online');
+      }
+      this.onEvent(ev);
+    };
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = undefined;
+      if (e.code === 4003) return this.onState('unauthorized');
+      this.onState('offline');
+      if (this.stopped) return;
+      const delay = Math.min(15_000, 500 * 2 ** this.retry++);
+      this.timer = window.setTimeout(() => this.connect(), delay);
+    };
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+# токен доступа и личные пути
+config.json
+# чаты и история
+data/
+dist/

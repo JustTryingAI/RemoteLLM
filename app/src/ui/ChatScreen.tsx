@@ -1,0 +1,549 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useAttachments } from '../attachments';
+import { pendingPermissions } from '../feed';
+import { cost } from '../format';
+import { back } from '../router';
+import { actions, reconnect, useApp } from '../store';
+import type { Chat, ModelInfo } from '../types';
+import { Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
+import { CONTINUE_TEXT, Feed } from './Feed';
+import { AttachButton, AttachmentStrip } from './Images';
+import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
+import { rememberModel } from './NewChatScreen';
+import { PermissionCard } from './Permission';
+
+const NEAR_BOTTOM_PX = 80;
+const draftKey = (id: string) => `remotellm.draft.${id}`;
+
+function ChatMenu({
+  chat,
+  onMode,
+  onModel,
+  onContext,
+  onClose,
+}: {
+  chat: Chat;
+  onMode: () => void;
+  onModel: () => void;
+  onContext: () => void;
+  onClose: () => void;
+}) {
+  const [view, setView] = useState<'menu' | 'rename' | 'about'>('menu');
+  const [models, setModels] = useState<ModelInfo[]>();
+  useEffect(() => void actions.models().then(setModels, () => undefined), []);
+  const [title, setTitle] = useState(chat.title);
+  const [error, setError] = useState('');
+  const busy = chat.status === 'working' || chat.status === 'waiting';
+
+  async function rename(e: Event) {
+    e.preventDefault();
+    if (!title.trim()) return setError('Введите название чата');
+    try {
+      await actions.rename(chat.id, title.trim());
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  if (view === 'rename')
+    return (
+      <Sheet title="Переименовать" onClose={onClose}>
+        <form class="sheet__body" onSubmit={rename}>
+          <label class="field">
+            <span class="field__label">Название чата</span>
+            <input class="input" value={title} onInput={(e) => setTitle((e.target as HTMLInputElement).value)} />
+          </label>
+          {error && (
+            <p class="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div class="sheet__actions">
+            <button type="button" class="btn" onClick={onClose}>
+              Отмена
+            </button>
+            <button type="submit" class="btn btn--primary">
+              Сохранить
+            </button>
+          </div>
+        </form>
+      </Sheet>
+    );
+
+  if (view === 'about')
+    return (
+      <Sheet title="О сессии" onClose={onClose}>
+        <p class="sheet__note">Модель: {chat.model ?? 'станет известна после первого хода'}</p>
+        {chat.context && (
+          <p class="sheet__note">
+            Контекст: {chat.context.percentage}% ({Math.round(chat.context.totalTokens / 1000)} тыс. из{' '}
+            {Math.round(chat.context.maxTokens / 1000)} тыс. токенов)
+          </p>
+        )}
+        <p class="sheet__note">Оценка сессии: {chat.costUsd === undefined ? 'оценка недоступна' : cost(chat.costUsd)}</p>
+        <p class="sheet__note">Расчёт по ценам API. При подписке это не сумма к оплате.</p>
+        <p class="sheet__note">
+          Вход:{' '}
+          {chat.apiKeySource === 'none' ? 'аккаунт Claude (подписка)' : chat.apiKeySource ? `ключ API (${chat.apiKeySource})` : 'ещё неизвестен'}
+        </p>
+      </Sheet>
+    );
+
+  return (
+    <Sheet title="Меню чата" onClose={onClose}>
+      <div class="menu">
+        <button type="button" class="menu__item" onClick={onMode}>
+          <Icon name="shield" />
+          <span class="menu__text">
+            Режим разрешений
+            <span class="menu__value">{modeInfo(chat.permissionMode).title}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" onClick={onModel}>
+          <Icon name="chip" />
+          <span class="menu__text">
+            Модель
+            <span class="menu__value">{modelLabel(chat, models)}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" onClick={onContext}>
+          <Icon name="layers" />
+          <span class="menu__text">
+            Контекст
+            <span class="menu__value">{chat.context ? `Занято ${chat.context.percentage}%` : 'Пока нет данных'}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" onClick={() => setView('rename')}>
+          <Icon name="edit" /> Переименовать
+        </button>
+        <button
+          type="button"
+          class="menu__item"
+          onClick={async () => {
+            try {
+              await actions.refreshChat(chat.id);
+              onClose();
+            } catch (err) {
+              setError(`Не удалось обновить: ${err instanceof Error ? err.message : err}`);
+            }
+          }}
+        >
+          <Icon name="restore" />
+          <span class="menu__text">
+            Обновить чат
+            <span class="menu__hint">Заново загрузить историю с ноутбука</span>
+          </span>
+        </button>
+        {error && view === 'menu' && (
+          <p class="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="button" class="menu__item" onClick={() => setView('about')}>
+          <Icon name="clock" /> О сессии
+        </button>
+        <div class="menu__sep" />
+        {chat.archived ? (
+          <button type="button" class="menu__item" onClick={() => (actions.setArchived(chat.id, false), onClose())}>
+            <Icon name="restore" /> Вернуть в чаты
+          </button>
+        ) : (
+          <button
+            type="button"
+            class="menu__item"
+            disabled={busy}
+            onClick={async () => {
+              await actions.setArchived(chat.id, true);
+              navigateFromSheet({ name: 'list' });
+            }}
+          >
+            <Icon name="archive" />
+            <span class="menu__text">
+              В архив
+              {busy && <span class="menu__hint">Сначала остановите текущий ход</span>}
+            </span>
+          </button>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onSent?: () => void }) {
+  const [text, setText] = useState(() => localStorage.getItem(draftKey(chat.id)) ?? '');
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState('');
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const working = chat.status === 'working' || chat.status === 'waiting';
+  const files = useAttachments();
+  const hasDraft = !!text.trim() || files.items.length > 0;
+  const canSend = hasDraft && !sending && !offline && !files.busy;
+  // Одна кнопка справа: пока Claude работает и поле пустое — это «Стоп»,
+  // как только что-то набрано — «Отправить» (сообщение встанет в очередь).
+  const showStop = working && !hasDraft && !files.busy;
+
+  useEffect(() => {
+    if (text) localStorage.setItem(draftKey(chat.id), text);
+    else localStorage.removeItem(draftKey(chat.id));
+  }, [text, chat.id]);
+
+  useEffect(() => {
+    if (!working) setStopping(false);
+  }, [working]);
+
+  // Поле растёт до 5 строк, дальше — свой скролл.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+
+  async function send() {
+    const value = text.trim();
+    if (!canSend) return;
+    setSending(true);
+    setError('');
+    try {
+      await actions.send(chat.id, value, files.uploads);
+      onSent?.();
+      setText(''); // очищаем только после того, как ноутбук принял
+      files.clear();
+    } catch (err) {
+      setError(`Не удалось отправить: ${err instanceof Error ? err.message : err}. Текст и картинки сохранены.`);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function stop() {
+    setStopping(true);
+    try {
+      await actions.interrupt(chat.id);
+    } catch {
+      setStopping(false);
+    }
+  }
+
+  return (
+    <div class="composer">
+      {error && (
+        <p class="composer__error" role="alert">
+          {error}
+        </p>
+      )}
+      {files.error && (
+        <p class="composer__error" role="alert">
+          {files.error}
+        </p>
+      )}
+      <AttachmentStrip items={files.items} busy={files.busy} onRemove={files.remove} />
+      {offline && text && <p class="composer__note">Черновик сохранён на телефоне</p>}
+      {working && hasDraft && (
+        <p class="composer__note">Встанет в очередь · очисти поле для «Стоп»</p>
+      )}
+      <div class="composer__row">
+        <div class="composer__field">
+          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline} count={files.items.length} />
+          <textarea
+            ref={ref}
+            class="composer__input"
+            rows={1}
+            placeholder={working ? 'В очередь…' : 'Следующая задача…'}
+            value={text}
+            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+            onPaste={(e) => {
+              const pasted = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+              if (pasted.length) {
+                e.preventDefault();
+                void files.add(pasted);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            aria-label="Сообщение для Claude"
+          />
+        </div>
+        {/* Один и тот же элемент в обоих состояниях — цвет меняется плавно. */}
+        <button
+          type="button"
+          class={showStop ? 'composer__send composer__send--stop' : 'composer__send'}
+          aria-label={showStop ? (stopping ? 'Останавливаем' : 'Стоп') : working ? 'Отправить в очередь' : 'Отправить'}
+          title={showStop ? 'Стоп' : 'Отправить'}
+          disabled={showStop ? stopping || offline : !canSend}
+          onClick={showStop ? stop : send}
+        >
+          {showStop ? (
+            stopping ? (
+              <span class="spinner" style={{ width: 18, height: 18 }} />
+            ) : (
+              <Icon name="stop" size={26} />
+            )
+          ) : sending ? (
+            <span class="spinner" />
+          ) : (
+            <Icon name="plane" />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ChatScreen({ id }: { id: string }) {
+  const chat = useApp((s) => s.chats[id]);
+  const entries = useApp((s) => s.entries[id]);
+  const streaming = useApp((s) => s.streaming[id] ?? '');
+  const activity = useApp((s) => s.activity[id] ?? null);
+  const conn = useApp((s) => s.conn);
+  const projectName = useApp((s) => s.projects.find((p) => p.id === chat?.projectId)?.name ?? chat?.projectId ?? '');
+  const [loadError, setLoadError] = useState('');
+  const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'title'>('none');
+  const [newCount, setNewCount] = useState(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const autoScrolling = useRef(false);
+  const lastHeight = useRef(0);
+  const seen = useRef(0);
+  const offline = conn !== 'online';
+
+  useEffect(() => {
+    setLoadError('');
+    actions.openChat(id).catch((err) => setLoadError(err.message));
+  }, [id, conn === 'online']);
+
+  const count = entries?.length ?? 0;
+
+  // Автоскролл, только если ты внизу; иначе — кнопка «Новые записи».
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (stick.current) {
+      el.scrollTop = el.scrollHeight;
+      seen.current = count;
+      setNewCount(0);
+    } else if (count > seen.current) {
+      setNewCount(count - seen.current);
+    }
+  }, [count, streaming, chat?.pendingPermissions.length]);
+
+  useEffect(() => {
+    stick.current = true;
+    seen.current = 0;
+  }, [id]);
+
+  // Непрочитанное снимаем, когда конец ленты действительно виден.
+  useEffect(() => {
+    if (chat?.unread && stick.current && document.visibilityState === 'visible' && entries) void actions.markRead(id);
+  }, [chat?.unread, count, newCount]);
+
+  // Лента меняет высоту без новой записи: догрузились картинки, появилось «пишет…»,
+  // открылась/закрылась клавиатура, выросло поле ввода. Если ты внизу — остаёмся внизу.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    lastHeight.current = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      // Окно ленты сжалось/выросло (клавиатура, поле ввода): если ты не внизу,
+      // держим на месте нижний край того, что читаешь, — как в мессенджерах.
+      const shrunk = lastHeight.current - el.clientHeight;
+      lastHeight.current = el.clientHeight;
+      if (stick.current) pinBottom();
+      else if (shrunk) el.scrollTop += shrunk;
+    });
+    ro.observe(el);
+    for (const child of el.children) ro.observe(child);
+    return () => ro.disconnect();
+  }, [id, !!chat, !!entries, entries?.length === 0]);
+
+  function onScroll() {
+    const el = scrollRef.current!;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    // Экран сжался (открылась клавиатура) — эту прокрутку сделал браузер, а не ты:
+    // решение «прилипать ли к низу» не меняем, ResizeObserver докрутит.
+    if (el.clientHeight !== lastHeight.current) {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+      return;
+    }
+    // Пока сами плавно едем вниз, промежуточные позиции не считаем «пролистал вверх».
+    if (autoScrolling.current) {
+      if (!near) return;
+      autoScrolling.current = false;
+    }
+    stick.current = near;
+    if (near) {
+      seen.current = count;
+      setNewCount(0);
+      if (chat?.unread) void actions.markRead(id);
+    }
+  }
+
+  // Докрутить вниз, если ты и так внизу (лента выросла без новой записи).
+  function pinBottom() {
+    const el = scrollRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }
+
+  /** Вниз и прилипнуть. smooth=false — сразу (после своего сообщения). */
+  function toBottom(smooth = true) {
+    const el = scrollRef.current;
+    if (!el) return;
+    stick.current = true;
+    seen.current = count;
+    setNewCount(0);
+    const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    autoScrolling.current = animate;
+    // Своё сообщение придёт с ноутбука чуть позже — его докрутит ResizeObserver.
+    if (animate) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    else el.scrollTop = el.scrollHeight;
+  }
+
+  if (!chat) {
+    return (
+      <main class="screen">
+        <header class="chat-head">
+          <IconButton icon="back" label="Назад" onClick={back} />
+        </header>
+        <Empty title={conn === 'online' ? 'Чат не найден' : 'Загружаем чат…'} />
+      </main>
+    );
+  }
+
+  const perms = pendingPermissions(entries, chat.pendingPermissions);
+  const working = chat.status === 'working' || chat.status === 'waiting';
+
+  return (
+    <main class="screen">
+      <header class="chat-head">
+        <IconButton icon="back" label="Назад" onClick={back} />
+        <button type="button" class="chat-head__titles" onClick={() => setSheet('title')} aria-label={chat.title}>
+          <Avatar name={projectName} small />
+          <span class="chat-head__text">
+            <span class="chat-head__title">{chat.title}</span>
+            <span class="chat-head__sub" aria-live="polite">
+              <span class="chat-head__project">{projectName}</span>
+              <span aria-hidden="true">·</span>
+              {activity === 'compacting' ? <span>сжимаю контекст…</span> : <StatusBadge status={chat.status} />}
+            </span>
+          </span>
+        </button>
+        <IconButton icon="more" label="Меню чата" size={24} onClick={() => setSheet('menu')} />
+      </header>
+      <OfflineBanner conn={conn} onRetry={reconnect} />
+
+      <div class="chat-body">
+        <div
+          class="scroll"
+          ref={scrollRef}
+          onScroll={onScroll}
+          onTouchStart={() => (autoScrolling.current = false)}
+          onWheel={() => (autoScrolling.current = false)}
+        >
+          {loadError ? (
+            <Empty title="Не удалось загрузить историю" text={loadError}>
+              <button class="btn" onClick={() => actions.openChat(id).then(() => setLoadError(''), (e) => setLoadError(e.message))}>
+                Повторить
+              </button>
+            </Empty>
+          ) : !entries ? (
+            <Empty title="Загружаем историю…" />
+          ) : entries.length === 0 && !streaming && !working ? (
+            <div class="feed__empty">
+              <Empty title="Задайте первую задачу" text="Claude выполнит её на вашем ноутбуке" />
+            </div>
+          ) : (
+            <Feed
+              chatId={chat.id}
+              entries={entries}
+              streaming={streaming}
+              working={working}
+              waiting={perms.length > 0}
+              onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(() => toBottom(false))}
+              onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(() => toBottom(false))}
+            />
+          )}
+        </div>
+        {newCount > 0 && (
+          <button type="button" class="jump" onClick={() => toBottom()}>
+            ↓ Новые записи · {newCount}
+          </button>
+        )}
+      </div>
+
+      <div class="dock">
+        {perms[0] && !chat.archived && (
+          <PermissionCard
+            key={perms[0].requestId}
+            perm={perms[0]}
+            index={0}
+            total={perms.length}
+            offline={offline}
+            onDecide={(decision, always, message) =>
+              actions.answer(chat.id, perms[0].requestId, decision, always, message).then(() => undefined)
+            }
+          />
+        )}
+        {chat.archived ? (
+          <div class="archived-bar">
+            <span class="hint">Чат в архиве</span>
+            <button type="button" class="btn btn--small" onClick={() => actions.setArchived(chat.id, false)}>
+              Вернуть в чаты
+            </button>
+          </div>
+        ) : (
+          <Composer key={chat.id} chat={chat} offline={offline} onSent={() => toBottom(false)} />
+        )}
+      </div>
+
+      {sheet === 'menu' && (
+        <ChatMenu
+          chat={chat}
+          onMode={() => setSheet('mode')}
+          onModel={() => setSheet('model')}
+          onContext={() => setSheet('context')}
+          onClose={() => setSheet('none')}
+        />
+      )}
+      {sheet === 'model' && (
+        <ModelSheet
+          value={chat.modelChoice ?? ''}
+          effort={chat.effort ?? ''}
+          offline={offline}
+          note={working ? 'Текущий ход доработает на прежней модели, новая — со следующего сообщения.' : undefined}
+          onApply={async (m, e) => {
+            await actions.setModel(chat.id, m, e);
+            rememberModel(m, e);
+          }}
+          onClose={() => setSheet('none')}
+        />
+      )}
+      {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
+      {sheet === 'mode' && (
+        <ModeSheet
+          value={chat.permissionMode}
+          pending={perms.length > 0}
+          offline={offline}
+          onApply={async (m) => void (await actions.setMode(chat.id, m))}
+          onClose={() => setSheet('none')}
+        />
+      )}
+      {sheet === 'title' && (
+        <Sheet title="Название чата" onClose={() => setSheet('none')}>
+          <p style={{ margin: 0 }}>{chat.title}</p>
+          <p class="sheet__note">
+            {projectName} · режим: {modeInfo(chat.permissionMode).title}
+          </p>
+        </Sheet>
+      )}
+    </main>
+  );
+}

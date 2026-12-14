@@ -1,0 +1,343 @@
+import { timingSafeEqual, createHash } from 'node:crypto';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+import type { Config } from './config.js';
+import { errorText, HttpError } from './errors.js';
+import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } from './media.js';
+import type { OutgoingImage, Runtime } from './runtime.js';
+import { EFFORT_LEVELS, type Chat, type EffortLevel, type Store } from './store.js';
+import { refreshProjects } from './projects.js';
+import { tailscaleInfo } from './tailscale.js';
+
+const MAX_BODY = 1_000_000;
+/** Сообщение с картинками: до 6 штук по 8 МБ (в base64 это на треть больше). */
+const MAX_MESSAGE_BODY = 70 * 1024 * 1024;
+const MAX_IMAGES = 6;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_TEXT = 100_000;
+
+/** Ответ-картинка вместо JSON. */
+class ImageReply {
+  constructor(
+    readonly file: ImageFile,
+    readonly cache: string,
+  ) {}
+}
+
+function parseImages(v: unknown): OutgoingImage[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new HttpError(400, 'images должен быть списком');
+  if (v.length > MAX_IMAGES) throw new HttpError(400, `Не больше ${MAX_IMAGES} картинок за раз`);
+  return v.map((item, i) => {
+    const it = (item ?? {}) as { mediaType?: unknown; data?: unknown };
+    if (typeof it.mediaType !== 'string' || !(it.mediaType in IMAGE_TYPES)) {
+      throw new HttpError(415, `Картинка ${i + 1}: подходят png, jpg, webp и gif`);
+    }
+    if (typeof it.data !== 'string' || !it.data) throw new HttpError(400, `Картинка ${i + 1}: нет данных`);
+    const data = Buffer.from(it.data, 'base64');
+    if (data.length > MAX_IMAGE_BYTES) throw new HttpError(413, `Картинка ${i + 1} больше 8 МБ`);
+    const type = sniffImage(data);
+    if (!type) throw new HttpError(415, `Картинка ${i + 1}: файл не похож на картинку`);
+    return { type: type as ImageType, data };
+  });
+}
+
+export type ChatView = Chat & { live: boolean; pendingPermissions: string[] };
+
+export function chatView(chat: Chat, runtime: Runtime): ChatView {
+  return { ...chat, live: runtime.isLive(chat.id), pendingPermissions: runtime.pendingFor(chat.id) };
+}
+
+/** Сравнение токена без утечки по времени. */
+export function tokenMatches(given: string | undefined, expected: string): boolean {
+  if (!given) return false;
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+type Ctx = { req: IncomingMessage; url: URL; params: string[]; body: unknown };
+type Handler = (ctx: Ctx) => Promise<unknown> | unknown;
+type Route = { method: string; pattern: RegExp; handler: Handler; status?: number; maxBody?: number };
+
+function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new HttpError(413, 'Слишком большой запрос'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (size === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new HttpError(400, 'Тело запроса — не JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function obj(body: unknown): Record<string, unknown> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Ожидался JSON-объект');
+  return body as Record<string, unknown>;
+}
+
+function optString(v: unknown, field: string, max = 200): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'string' || v.length > max) throw new HttpError(400, `Поле ${field} должно быть строкой до ${max} символов`);
+  return v;
+}
+
+function reqString(v: unknown, field: string, max = 200): string {
+  const s = optString(v, field, max);
+  if (!s || !s.trim()) throw new HttpError(400, `Поле ${field} обязательно`);
+  return s;
+}
+
+export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Media) {
+  const view = (c: Chat) => chatView(c, runtime);
+
+  const routes: Route[] = [
+    {
+      method: 'GET',
+      pattern: /^\/api\/projects$/,
+      handler: () => {
+        refreshProjects(cfg);
+        return cfg.projects.map((p) => ({ id: p.id, name: p.name, path: p.path }));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/chats$/,
+      handler: ({ url }) => store.list(url.searchParams.get('archived') === '1').map(view),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/chats$/,
+      status: 201,
+      handler: ({ body }) => {
+        const b = obj(body);
+        const chat = runtime.createChat(
+          reqString(b.projectId, 'projectId'),
+          optString(b.title, 'title'),
+          optString(b.permissionMode, 'permissionMode') as PermissionMode | undefined,
+        );
+        return view(chat);
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/chats\/([\w-]+)$/,
+      handler: ({ params }) => view(runtime.chat(params[0])),
+    },
+    {
+      method: 'PATCH',
+      pattern: /^\/api\/chats\/([\w-]+)$/,
+      handler: async ({ params, body }) => {
+        const id = params[0];
+        const b = obj(body);
+        runtime.chat(id);
+        const title = optString(b.title, 'title');
+        if (title !== undefined) store.update(id, { title: title.trim() || 'Без названия' });
+        if (b.permissionMode !== undefined) {
+          await runtime.setPermissionMode(id, reqString(b.permissionMode, 'permissionMode') as PermissionMode);
+        }
+        if (b.model !== undefined) await runtime.setModel(id, optString(b.model, 'model') || undefined);
+        if (b.effort !== undefined) {
+          const effort = optString(b.effort, 'effort') || undefined;
+          if (effort && !EFFORT_LEVELS.includes(effort as EffortLevel)) throw new HttpError(400, `Усилие ${effort} не поддерживается`);
+          await runtime.setEffort(id, effort as EffortLevel | undefined);
+        }
+        if (b.unread === false) store.update(id, { unread: false });
+        if (typeof b.archived === 'boolean') await runtime.archive(id, b.archived);
+        return view(runtime.chat(id));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/chats\/([\w-]+)\/entries$/,
+      handler: ({ params, url }) => {
+        runtime.chat(params[0]);
+        const after = Number(url.searchParams.get('after') ?? 0) || 0;
+        return store.entries(params[0], after);
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/chats\/([\w-]+)\/messages$/,
+      status: 202,
+      maxBody: MAX_MESSAGE_BODY,
+      handler: async ({ params, body }) => {
+        const b = obj(body);
+        const images = parseImages(b.images);
+        const text = images.length ? (optString(b.text, 'text', MAX_TEXT) ?? '') : reqString(b.text, 'text', MAX_TEXT);
+        await runtime.send(params[0], text, images);
+        return { ok: true };
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/chats\/([\w-]+)\/context$/,
+      handler: ({ params }) => runtime.contextUsage(params[0]),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/chats\/([\w-]+)\/image$/,
+      handler: ({ params, url }) =>
+        new ImageReply(runtime.imageFile(params[0], reqString(url.searchParams.get('path'), 'path', 2000)), 'private, max-age=60'),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/media\/([\w.]+)$/,
+      handler: ({ params }) => new ImageReply(media.read(params[0]), 'private, max-age=31536000, immutable'),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/models$/,
+      handler: () => runtime.models(),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/connect-info$/,
+      handler: async () => ({ tailscale: await tailscaleInfo(cfg.port) }),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/chats\/([\w-]+)\/interrupt$/,
+      handler: async ({ params }) => ({ interrupted: await runtime.interrupt(params[0]) }),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/chats\/([\w-]+)\/permissions\/([\w-]+)$/,
+      handler: ({ params, body }) => {
+        const b = obj(body);
+        if (b.decision !== 'allow' && b.decision !== 'deny') throw new HttpError(400, 'decision: allow или deny');
+        runtime.answer(params[0], params[1], b.decision, b.always === true, optString(b.message, 'message', 2000));
+        return { ok: true };
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/projects\/([\w.-]+)\/sessions$/,
+      handler: ({ params }) => runtime.projectSessions(params[0]),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/projects\/([\w.-]+)\/import$/,
+      status: 201,
+      handler: async ({ params, body }) => view(await runtime.importSession(params[0], reqString(obj(body).sessionId, 'sessionId'))),
+    },
+  ];
+
+  function send(res: ServerResponse, status: number, data: unknown) {
+    const json = JSON.stringify(data);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(json);
+  }
+
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const method = req.method ?? 'GET';
+
+    if (!url.pathname.startsWith('/api/')) {
+      if (method === 'GET' || method === 'HEAD') return serveStatic(cfg.publicDir, url.pathname, res);
+      return send(res, 404, { error: 'Не найдено' });
+    }
+
+    try {
+      if (url.pathname === '/api/health') return send(res, 200, { ok: true });
+
+      const auth = req.headers.authorization;
+      const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+      if (!tokenMatches(token, cfg.token)) return send(res, 401, { error: 'Нужен токен' });
+
+      for (const route of routes) {
+        if (route.method !== method) continue;
+        const m = route.pattern.exec(url.pathname);
+        if (!m) continue;
+        const body = method === 'GET' ? undefined : await readBody(req, route.maxBody);
+        const result = await route.handler({ req, url, params: m.slice(1), body });
+        if (result instanceof ImageReply) {
+          res.writeHead(200, {
+            'Content-Type': result.file.type,
+            'Content-Length': result.file.data.length,
+            'Cache-Control': result.cache,
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'",
+          });
+          return void res.end(result.file.data);
+        }
+        return send(res, route.status ?? 200, result);
+      }
+      return send(res, 404, { error: 'Не найдено' });
+    } catch (err) {
+      if (err instanceof HttpError) return send(res, err.status, { error: err.message });
+      console.error('[http]', err);
+      return send(res, 500, { error: errorText(err) });
+    }
+  };
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.pck': 'application/octet-stream',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+/** Раздаёт собранное приложение. Неизвестные пути → index.html (одностраничное приложение). */
+function serveStatic(root: string, pathname: string, res: ServerResponse): void {
+  if (!existsSync(root)) {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('RemoteLLM server работает. Приложение ещё не собрано.');
+    return;
+  }
+  let rel: string;
+  try {
+    rel = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  let file = path.resolve(root, '.' + rel);
+  if (file !== root && !file.startsWith(root + path.sep)) {
+    res.writeHead(403).end();
+    return;
+  }
+  if (!existsSync(file) || !statSync(file).isFile()) file = path.join(root, 'index.html');
+  if (!existsSync(file)) {
+    res.writeHead(404).end();
+    return;
+  }
+  const ext = path.extname(file).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] ?? 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+  });
+  createReadStream(file).pipe(res);
+}

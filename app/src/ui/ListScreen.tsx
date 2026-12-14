@@ -1,0 +1,243 @@
+import { useEffect, useState } from 'preact/hooks';
+import { relTime } from '../format';
+import { byRecentUse } from '../projects';
+import { go, href } from '../router';
+import { logout, reconnect, useApp } from '../store';
+import { setTheme, themeChoice, type ThemeChoice } from '../theme';
+import type { Chat, Project } from '../types';
+import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet } from './common';
+import { PairSheet } from './PairSheet';
+
+/** Раз в минуту перерисовать относительное время. */
+export function useMinuteTick(): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+function preview(chat: Chat): string {
+  if (chat.status === 'waiting') return 'Нужно разрешение';
+  if (chat.status === 'working') return 'Claude работает…';
+  if (chat.status === 'error') return `Ошибка${chat.lastPreview ? ': ' + chat.lastPreview : ''}`;
+  return chat.lastPreview || 'Пока пусто';
+}
+
+export function ChatRow({ chat, project, now }: { chat: Chat; project?: Project; now: number }) {
+  const waiting = chat.status === 'waiting';
+  return (
+    <a
+      class={`chat-row chat-row--${chat.status}${chat.unread ? ' chat-row--unread' : ''}`}
+      href={href({ name: 'chat', id: chat.id })}
+      aria-label={`${chat.title}. ${preview(chat)}${chat.unread ? '. Непрочитанный ответ' : ''}`}
+    >
+      <Avatar name={project?.name ?? chat.projectId} status={chat.status} />
+      <div class="chat-row__body">
+        <span class="chat-row__title">{chat.title}</span>
+        <p class="chat-row__preview">{preview(chat)}</p>
+      </div>
+      <div class="chat-row__side">
+        <span class="chat-row__time">{relTime(chat.updatedAt, now)}</span>
+        {waiting ? (
+          <span class="counter counter--waiting">{Math.max(1, chat.pendingPermissions.length)}</span>
+        ) : (
+          chat.unread && <span class="counter counter--dot" />
+        )}
+      </div>
+    </a>
+  );
+}
+
+const THEMES: { id: ThemeChoice; label: string }[] = [
+  { id: 'light', label: 'Светлая' },
+  { id: 'dark', label: 'Тёмная' },
+  { id: 'system', label: 'Как в системе' },
+];
+
+function MoreSheet({ onClose }: { onClose: () => void }) {
+  const [theme, setThemeState] = useState(themeChoice());
+  const [pair, setPair] = useState(false);
+  if (pair) return <PairSheet onClose={onClose} />;
+  return (
+    <Sheet title="Ещё" onClose={onClose}>
+      <div class="menu">
+        <button type="button" class="menu__item" onClick={() => setPair(true)}>
+          <Icon name="qr" />
+          <span class="menu__text">
+            Подключить телефон
+            <span class="menu__hint">QR-код для входа</span>
+          </span>
+        </button>
+        <button type="button" class="menu__item" onClick={() => navigateFromSheet({ name: 'archive' })}>
+          <Icon name="archive" /> Архив
+        </button>
+        <button type="button" class="menu__item" onClick={() => (reconnect(), onClose())}>
+          <Icon name="restore" /> Обновить
+        </button>
+        <div class="menu__label">Тема</div>
+        {THEMES.map((t) => (
+          <button
+            type="button"
+            class="menu__item"
+            role="menuitemradio"
+            aria-checked={theme === t.id}
+            onClick={() => (setTheme(t.id), setThemeState(t.id))}
+          >
+            {theme === t.id ? <Icon name="check" /> : <span style={{ width: 20 }} aria-hidden="true" />} {t.label}
+          </button>
+        ))}
+        <div class="menu__sep" />
+        <button
+          type="button"
+          class="menu__item"
+          onClick={() => confirm('Отключить телефон? Токен придётся вставить заново.') && logout()}
+        >
+          <Icon name="link" />
+          <span class="menu__text">
+            Подключение
+            <span class="menu__hint">Сменить токен</span>
+          </span>
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+type Filter = 'all' | 'attention' | 'working';
+
+export function ListScreen() {
+  const conn = useApp((s) => s.conn);
+  const chats = useApp((s) => s.chats);
+  const projects = useApp((s) => s.projects);
+  const loaded = useApp((s) => s.loaded);
+  const now = useMinuteTick();
+  const [more, setMore] = useState(false);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [project, setProject] = useState<string | null>(null);
+  const [search, setSearch] = useState<string | null>(null);
+
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const active = Object.values(chats).filter((c) => !c.archived);
+  const needsYou = (c: Chat) => c.status === 'waiting' || c.status === 'error';
+  const rank = (c: Chat) => (c.status === 'waiting' ? 0 : c.status === 'error' ? 1 : 2);
+  const attentionCount = active.filter(needsYou).length;
+  const workingCount = active.filter((c) => c.status === 'working').length;
+
+  const q = search?.trim().toLowerCase() ?? '';
+  const list = active
+    .filter((c) => (filter === 'attention' ? needsYou(c) : filter === 'working' ? c.status === 'working' : true))
+    .filter((c) => !project || c.projectId === project)
+    .filter((c) => !q || c.title.toLowerCase().includes(q) || (c.lastPreview ?? '').toLowerCase().includes(q))
+    .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
+
+  const chip = (id: Filter, label: string, count?: number) => (
+    <button
+      type="button"
+      class={`chip${filter === id ? ' chip--on' : ''}`}
+      aria-pressed={filter === id}
+      onClick={() => setFilter(id)}
+    >
+      {label}
+      {!!count && <span class="chip__count">{count}</span>}
+    </button>
+  );
+
+  return (
+    <main class="screen">
+      <header class="home__header">
+        <div class="home__top">
+          <div>
+            <h1 class="home__title">RemoteLLM</h1>
+            <ConnIndicator conn={conn} />
+          </div>
+          <button type="button" class="icon-btn home__menu" aria-label="Ещё" onClick={() => setMore(true)}>
+            <Icon name="more" size={24} />
+          </button>
+        </div>
+        <nav class="projects" aria-label="Проекты">
+          <button type="button" class="project-dot project-dot--new" onClick={() => go(project ? { name: 'new', projectId: project } : { name: 'new' })} disabled={!projects.length}>
+            <span class="project-dot__circle">
+              <Icon name="plus" size={26} />
+            </span>
+            <span class="project-dot__name">Новый</span>
+          </button>
+          {byRecentUse(projects, chats).map((p) => (
+            <button
+              type="button"
+              class={`project-dot${project === p.id ? ' project-dot--on' : ''}`}
+              aria-pressed={project === p.id}
+              aria-label={`Показать чаты проекта ${p.name}`}
+              onClick={() => setProject(project === p.id ? null : p.id)}
+            >
+              <span class="project-dot__circle">{p.name.trim()[0]?.toUpperCase()}</span>
+              <span class="project-dot__name">{p.name}</span>
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <section class="home__sheet">
+        <div class="chips">
+          {chip('all', 'Все')}
+          {chip('attention', 'Ждут тебя', attentionCount)}
+          {chip('working', 'Работают', workingCount)}
+          <span class="chips__search">
+            <IconButton
+              icon={search === null ? 'search' : 'x'}
+              label={search === null ? 'Поиск' : 'Закрыть поиск'}
+              onClick={() => setSearch(search === null ? '' : null)}
+            />
+          </span>
+        </div>
+        {search !== null && (
+          <div class="search">
+            <input
+              class="input"
+              placeholder="Поиск по чатам"
+              value={search}
+              autoFocus
+              onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
+            />
+          </div>
+        )}
+        <OfflineBanner conn={conn} onRetry={reconnect} />
+        <div class="scroll">
+          <div class="home__hrow">
+            <h2 class="home__h">{project ? byId.get(project)?.name : 'Чаты'}</h2>
+            {project && (
+              <button type="button" class="btn btn--small" onClick={() => go({ name: 'new', projectId: project })}>
+                <Icon name="plus" size={18} /> Новый чат
+              </button>
+            )}
+          </div>
+          <div class="home__list">
+            {list.map((c) => (
+              <ChatRow chat={c} project={byId.get(c.projectId)} now={now} />
+            ))}
+            {loaded && active.length === 0 && (
+              <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с ноутбука">
+                <button class="btn btn--primary" onClick={() => go(project ? { name: 'new', projectId: project } : { name: 'new' })}>
+                  Новый чат
+                </button>
+                {projects[0] && (
+                  <a class="btn" href={href({ name: 'import', projectId: projects[0].id })}>
+                    Продолжить сессию
+                  </a>
+                )}
+              </Empty>
+            )}
+            {loaded && active.length > 0 && list.length === 0 && (
+              <Empty title="Ничего не нашлось" text={q ? 'Попробуйте другие слова' : 'В этом фильтре чатов нет'} />
+            )}
+            {!loaded && (
+              <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к ноутбуку' : 'Подключаемся к ноутбуку…'} />
+            )}
+          </div>
+        </div>
+      </section>
+      {more && <MoreSheet onClose={() => setMore(false)} />}
+    </main>
+  );
+}

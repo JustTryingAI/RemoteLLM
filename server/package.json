@@ -1,0 +1,26 @@
+{
+  "name": "remote-llm-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Сервер на ПК: чаты с Claude Code по проектам, управление с телефона",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "prestart": "tsc",
+    "start": "node dist/src/index.js",
+    "typecheck": "tsc --noEmit",
+    "smoke": "tsc && node dist/scripts/smoke.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3"
+  }
+}
