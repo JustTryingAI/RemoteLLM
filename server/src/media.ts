@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import path from 'node:path';
 import { HttpError } from './errors.js';
 
-/** Картинки, которые понимает Claude и умеет показать телефон. */
+/** Картинки, которые понимают агенты и умеет показать телефон. */
 export const IMAGE_TYPES = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -38,7 +38,7 @@ export function sniffImage(buf: Buffer): ImageType | undefined {
 export type ImageFile = { data: Buffer; type: ImageType };
 
 /**
- * Хранилище картинок чатов: то, что ты прислал с телефона, и то, что Claude прочитал
+ * Хранилище картинок чатов: то, что ты прислал с телефона, и то, что агент прочитал
  * инструментом. Имя файла — хеш содержимого, поэтому одинаковые картинки не дублируются.
  */
 export class Media {
@@ -51,15 +51,6 @@ export class Media {
     const file = path.join(this.dir, id);
     if (!existsSync(file)) writeFileSync(file, data);
     return id;
-  }
-
-  /** Картинка из блока сообщения Claude ({type:'image', source:{type:'base64', ...}}). */
-  saveBlock(block: unknown): string | undefined {
-    const source = (block as { source?: { type?: unknown; media_type?: unknown; data?: unknown } } | null)?.source;
-    if (source?.type !== 'base64' || typeof source.data !== 'string') return undefined;
-    const data = Buffer.from(source.data, 'base64');
-    const type = sniffImage(data);
-    return type ? this.save(data, type) : undefined;
   }
 
   read(id: string): ImageFile {

@@ -6,6 +6,7 @@ import { logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, Project } from '../types';
 import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet } from './common';
+import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 
 /** Раз в минуту перерисовать относительное время. */
@@ -59,7 +60,9 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
 function MoreSheet({ onClose }: { onClose: () => void }) {
   const [theme, setThemeState] = useState(themeChoice());
   const [pair, setPair] = useState(false);
+  const [folders, setFolders] = useState(false);
   if (pair) return <PairSheet onClose={onClose} />;
+  if (folders) return <FoldersSheet onClose={onClose} />;
   return (
     <Sheet title="Ещё" onClose={onClose}>
       <div class="menu">
@@ -68,6 +71,13 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
           <span class="menu__text">
             Подключить телефон
             <span class="menu__hint">QR-код для входа</span>
+          </span>
+        </button>
+        <button type="button" class="menu__item" onClick={() => setFolders(true)}>
+          <Icon name="layers" />
+          <span class="menu__text">
+            Папки
+            <span class="menu__hint">Где можно открывать чаты</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => navigateFromSheet({ name: 'archive' })}>
@@ -107,6 +117,22 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
 
 type Filter = 'all' | 'attention' | 'working';
 
+// Фильтры главной переживают переход в чат и обратно (экран пересоздаётся),
+// но не перезапуск приложения — поэтому sessionStorage.
+const FILTER_KEY = 'remotellm.home.filter';
+const PROJECT_KEY = 'remotellm.home.project';
+function useSessionState<T extends string | null>(key: string, initial: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => (sessionStorage.getItem(key) as T | null) ?? initial);
+  return [
+    value,
+    (v: T) => {
+      if (v === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, v);
+      setValue(v);
+    },
+  ];
+}
+
 export function ListScreen() {
   const conn = useApp((s) => s.conn);
   const chats = useApp((s) => s.chats);
@@ -114,11 +140,13 @@ export function ListScreen() {
   const loaded = useApp((s) => s.loaded);
   const now = useMinuteTick();
   const [more, setMore] = useState(false);
-  const [filter, setFilter] = useState<Filter>('all');
-  const [project, setProject] = useState<string | null>(null);
+  const [filter, setFilter] = useSessionState<Filter>(FILTER_KEY, 'all');
+  const [savedProject, setProject] = useSessionState<string | null>(PROJECT_KEY, null);
   const [search, setSearch] = useState<string | null>(null);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
+  // Проект могли убрать из папок — тогда фильтр по нему не держим.
+  const project = savedProject && (!loaded || byId.has(savedProject)) ? savedProject : null;
   const active = Object.values(chats).filter((c) => !c.archived);
   const needsYou = (c: Chat) => c.status === 'waiting' || c.status === 'error';
   const rank = (c: Chat) => (c.status === 'waiting' ? 0 : c.status === 'error' ? 1 : 2);

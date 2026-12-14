@@ -1,0 +1,435 @@
+/**
+ * Движок Claude Code — через Claude Agent SDK. Образец для других движков:
+ * всё, что знает про Claude, живёт здесь; обёртка (runtime.ts) видит только контракт engine.ts.
+ */
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  getSessionInfo,
+  getSessionMessages,
+  listSessions,
+  query,
+  type CanUseTool,
+  type ModelInfo,
+  type PermissionResult,
+  type PermissionUpdate,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import {
+  EFFORT_LEVELS,
+  PERMISSION_MODES,
+  type ContextDetail,
+  type Engine,
+  type EngineContext,
+  type EngineSession,
+  type ModelView,
+  type OutgoingImage,
+  type SessionOptions,
+  type SessionSummary,
+} from '../../engine.js';
+import { HttpError } from '../../errors.js';
+import { AsyncQueue } from '../../queue.js';
+import { assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
+
+const PROBE_TIMEOUT_MS = 60_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new HttpError(504, `${what}: Claude Code не ответил`)), ms);
+    p.then(
+      (v) => (clearTimeout(t), resolve(v)),
+      (e) => (clearTimeout(t), reject(e)),
+    );
+  });
+}
+
+const SCOPE_TEXT: Record<string, string> = {
+  session: 'до конца этой сессии',
+  localSettings: 'в этом проекте, только на этом ноутбуке',
+  projectSettings: 'в этом проекте',
+  userSettings: 'во всех проектах',
+  cliArg: 'для этого запуска',
+};
+
+/**
+ * Что именно сохранит «Разрешать всегда» — показываем человеку точное правило,
+ * как его предложил Claude Code. Если правило описать нельзя, опцию не даём.
+ */
+function describeAlways(suggestions: PermissionUpdate[] | undefined): { rule: string; scope: string } | undefined {
+  if (!suggestions?.length) return undefined;
+  const rules: string[] = [];
+  const scopes = new Set<string>();
+  for (const s of suggestions) {
+    if (s.type === 'addRules' && s.behavior === 'allow') {
+      for (const r of s.rules) rules.push(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
+    } else if (s.type === 'addDirectories') {
+      rules.push(`доступ к папкам: ${s.directories.join(', ')}`);
+    } else if (s.type === 'setMode') {
+      rules.push(`режим: ${s.mode}`);
+    } else {
+      return undefined; // замена/удаление правил — не показываем как «разрешать всегда»
+    }
+    scopes.add(SCOPE_TEXT[s.destination] ?? s.destination);
+  }
+  if (!rules.length) return undefined;
+  return { rule: rules.join('\n'), scope: [...scopes].join('; ') };
+}
+
+/** Служебные строки SDK вроде «[ede_diagnostic] …» человеку не нужны. */
+function visibleErrors(errors: string[] | undefined): string[] {
+  return (errors ?? []).filter((e) => e.trim() && !e.startsWith('[ede_diagnostic]'));
+}
+
+/**
+ * Переменные окружения для Claude Code. Убираем всё, что досталось от
+ * родительской сессии Claude (если сервер запущен из неё), — иначе дочерний
+ * процесс пойдёт через чужой прокси и чужую сессию. Способы входа, которые
+ * ты задаёшь сам, оставляем: ANTHROPIC_API_KEY (оплата по ключу API),
+ * CLAUDE_CODE_OAUTH_TOKEN (токен из `claude setup-token`), CLAUDE_CONFIG_DIR.
+ */
+function childEnv(): Record<string, string | undefined> {
+  const keep = new Set(['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']);
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (keep.has(key.toUpperCase())) continue;
+    if (/^CLAUDE/i.test(key) || key.toUpperCase() === 'ANTHROPIC_BASE_URL') delete env[key];
+  }
+  return env;
+}
+
+function modelView(m: ModelInfo): ModelView {
+  return {
+    value: m.value,
+    displayName: m.displayName,
+    description: m.description,
+    ...(m.resolvedModel ? { resolvedModel: m.resolvedModel } : {}),
+    effortLevels: m.supportsEffort ? (m.supportedEffortLevels ?? []).filter((e) => EFFORT_LEVELS.includes(e)) : [],
+  };
+}
+
+/** Картинка из блока сообщения Claude ({type:'image', source:{type:'base64', ...}}). */
+function imageBlockData(block: unknown): Buffer | undefined {
+  const source = (block as { source?: { type?: unknown; data?: unknown } } | null)?.source;
+  if (source?.type !== 'base64' || typeof source.data !== 'string') return undefined;
+  return Buffer.from(source.data, 'base64');
+}
+
+// --- Сессия ------------------------------------------------------------------
+
+class ClaudeSession implements EngineSession {
+  readonly q: Query;
+  readonly done: Promise<void>;
+  private readonly input = new AsyncQueue<SDKUserMessage>();
+  /**
+   * total_cost_usd в SDK — нарастающий итог этого query(). После перезапуска процесса он
+   * может начаться заново, тогда прибавляем прежний итог чата.
+   */
+  private costOffset?: number;
+  private costBefore: number;
+
+  constructor(
+    private readonly opts: SessionOptions,
+    private readonly ctx: EngineContext,
+    private readonly onClose: () => void,
+  ) {
+    this.costBefore = opts.costUsd ?? 0;
+    const canUseTool: CanUseTool = (toolName, toolInput, o) => this.ask(toolName, toolInput, o);
+    this.q = query({
+      prompt: this.input,
+      options: {
+        cwd: opts.cwd,
+        ...(opts.resume ? { resume: opts.sessionId } : { sessionId: opts.sessionId }),
+        permissionMode: opts.permissionMode,
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(opts.effort ? { effort: opts.effort } : {}),
+        systemPrompt: { type: 'preset', preset: 'claude_code' },
+        settingSources: ['user', 'project', 'local'],
+        includePartialMessages: true,
+        canUseTool,
+        env: childEnv(),
+        stderr: (data) => {
+          const line = data.trim();
+          if (line) opts.events.log(line);
+        },
+      },
+    });
+    this.done = this.pump().finally(() => {
+      this.input.close();
+      onClose();
+    });
+  }
+
+  send(text: string, images: OutgoingImage[]): void {
+    const content = images.length
+      ? [
+          ...images.map((img) => ({
+            type: 'image' as const,
+            source: { type: 'base64' as const, media_type: img.type, data: img.data.toString('base64') },
+          })),
+          ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+        ]
+      : text;
+    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+  }
+
+  async interrupt(): Promise<void> {
+    await this.q.interrupt();
+  }
+
+  async setPermissionMode(mode: SessionOptions['permissionMode']): Promise<void> {
+    await this.q.setPermissionMode(mode);
+  }
+
+  async setModel(model: string | undefined): Promise<void> {
+    await this.q.setModel(model);
+  }
+
+  async setEffort(effort: SessionOptions['effort']): Promise<void> {
+    await this.q.applyFlagSettings({ effortLevel: effort ?? null });
+  }
+
+  async contextUsage(): Promise<ContextDetail> {
+    const u = await withTimeout(this.q.getContextUsage({ detail: 'full' }), PROBE_TIMEOUT_MS, 'Контекст');
+    return {
+      summary: { percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() },
+      model: u.model,
+      categories: u.categories
+        .filter((c) => c.tokens > 0)
+        .map((c) => ({ id: c.id, name: c.name, tokens: c.tokens, kind: c.kind })),
+      memoryFiles: u.memoryFiles.map((f) => ({ path: f.path, type: f.type, tokens: f.tokens })),
+      autoCompactThreshold: u.autoCompactThreshold,
+      isAutoCompactEnabled: u.isAutoCompactEnabled,
+    };
+  }
+
+  close(graceMs: number): void {
+    this.input.close();
+    if (graceMs === 0) {
+      this.q.close();
+      return;
+    }
+    const force = setTimeout(() => this.q.close(), graceMs);
+    force.unref();
+    void this.done.catch(() => undefined).finally(() => clearTimeout(force));
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private readonly saveImage = (block: unknown) => {
+    const data = imageBlockData(block);
+    return data ? this.ctx.saveImage(data) : undefined;
+  };
+
+  private async pump(): Promise<void> {
+    for await (const msg of this.q) this.handle(msg);
+  }
+
+  private handle(msg: SDKMessage): void {
+    const ev = this.opts.events;
+    switch (msg.type) {
+      case 'system':
+        if (msg.subtype === 'init') {
+          ev.started({ sessionId: msg.session_id, model: msg.model, apiKeySource: msg.apiKeySource });
+        } else if (msg.subtype === 'status') {
+          ev.activity(msg.status);
+        } else if (msg.subtype === 'compact_boundary') {
+          const m = msg.compact_metadata;
+          const k = (n: number) => `${Math.round(n / 1000)} тыс.`;
+          const sizes = m.post_tokens ? `${k(m.pre_tokens)} → ${k(m.post_tokens)} токенов` : `было ${k(m.pre_tokens)} токенов`;
+          ev.entry({ kind: 'system', text: `${m.trigger === 'auto' ? 'Контекст сжат автоматически' : 'Контекст сжат'}: ${sizes}.` });
+        }
+        return;
+
+      case 'stream_event': {
+        if (msg.parent_tool_use_id) return;
+        const e = msg.event;
+        if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') ev.delta(e.delta.text);
+        return;
+      }
+
+      case 'assistant': {
+        if (msg.parent_tool_use_id) return;
+        const model = msg.message.model;
+        if (model && model !== '<synthetic>') ev.model(model);
+        for (const e of assistantEntries(msg.message.content)) ev.entry(e);
+        return;
+      }
+
+      case 'user':
+        if (msg.parent_tool_use_id) return;
+        for (const e of toolResultEntries(msg.message.content, this.saveImage)) ev.entry(e);
+        return;
+
+      case 'result': {
+        this.costOffset ??= msg.total_cost_usd >= this.costBefore ? 0 : this.costBefore;
+        const total = this.costOffset + msg.total_cost_usd;
+        const errors = msg.subtype !== 'success' ? visibleErrors(msg.errors) : [];
+        ev.turnEnd({
+          ok: msg.subtype === 'success' && !msg.is_error,
+          subtype: msg.subtype,
+          costUsd: Math.max(0, total - this.costBefore),
+          totalCostUsd: total,
+          durationMs: msg.duration_ms,
+          numTurns: msg.num_turns,
+          ...(errors.length ? { errors } : {}),
+        });
+        this.costBefore = total;
+        void this.refreshContext();
+        return;
+      }
+
+      default:
+        return;
+    }
+  }
+
+  private async ask(toolName: string, input: Record<string, unknown>, o: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
+    const always = o.suppressAlwaysAllowRule ? undefined : describeAlways(o.suggestions);
+    const reply = await this.opts.events.ask(
+      {
+        toolName,
+        title: o.title || `Claude хочет использовать ${o.displayName || toolName}`,
+        detail: permissionDetail(toolName, input, o.description),
+        ...(always ? { always } : {}),
+      },
+      o.signal,
+    );
+    const result: PermissionResult =
+      reply.decision === 'allow'
+        ? { behavior: 'allow', ...(reply.always && always && o.suggestions ? { updatedPermissions: o.suggestions } : {}) }
+        : {
+            behavior: 'deny',
+            message: reply.message?.trim() || 'Пользователь отклонил это действие',
+            ...(reply.interrupt ? { interrupt: true } : {}),
+          };
+    return { ...result, toolUseID: o.toolUseID };
+  }
+
+  /** После хода запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
+  private async refreshContext(): Promise<void> {
+    try {
+      const u = await withTimeout(this.q.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS, 'Контекст');
+      this.opts.events.context({ percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() });
+    } catch {
+      /* процесс мог закрыться — покажем прошлое значение */
+    }
+  }
+}
+
+// --- Движок ------------------------------------------------------------------
+
+export class ClaudeEngine implements Engine {
+  readonly id = 'claude';
+  readonly displayName = 'Claude Code';
+  readonly permissionModes = PERMISSION_MODES;
+  private readonly open = new Set<ClaudeSession>();
+
+  constructor(private readonly ctx: EngineContext) {}
+
+  start(options: SessionOptions): EngineSession {
+    const s: ClaudeSession = new ClaudeSession(options, this.ctx, () => this.open.delete(s));
+    this.open.add(s);
+    return s;
+  }
+
+  async models(): Promise<ModelView[]> {
+    const live = [...this.open][0];
+    const models = await (live ? live.q.supportedModels() : this.probe((q) => q.supportedModels()));
+    return models.map(modelView);
+  }
+
+  async listSessions(cwd: string): Promise<SessionSummary[]> {
+    const sessions = await listSessions({ dir: cwd, limit: 50 });
+    return sessions.map((s) => ({
+      sessionId: s.sessionId,
+      title: s.customTitle || s.summary || s.firstPrompt || s.sessionId,
+      lastModified: s.lastModified,
+    }));
+  }
+
+  async loadSession(cwd: string, sessionId: string, limit: number) {
+    const info = await getSessionInfo(sessionId, { dir: cwd });
+    if (!info) return null;
+    const messages = await getSessionMessages(sessionId, { dir: cwd });
+    const save = (block: unknown) => {
+      const data = imageBlockData(block);
+      return data ? this.ctx.saveImage(data) : undefined;
+    };
+    const entries = messages
+      .filter((m) => !m.parent_tool_use_id)
+      .flatMap((m) => historyEntries(m.type, m.message, save))
+      .slice(-limit);
+    return { title: info.customTitle || info.summary || info.firstPrompt || 'Импортированный чат', entries };
+  }
+
+  /** Папки, где запускали Claude Code: ~/.claude/projects/<папка>/<сессия>.jsonl, поле cwd. */
+  recentDirs(): { path: string; at: number }[] {
+    const dir = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+    if (!existsSync(dir)) return [];
+    const out: { path: string; at: number }[] = [];
+    for (const name of readdirSync(dir)) {
+      if (name.includes('--claude-worktrees')) continue;
+      const folder = path.join(dir, name);
+      let files: { file: string; at: number }[];
+      try {
+        files = readdirSync(folder)
+          .filter((f) => f.endsWith('.jsonl'))
+          .map((f) => ({ file: path.join(folder, f), at: statSync(path.join(folder, f)).mtimeMs }))
+          .sort((a, b) => b.at - a.at);
+      } catch {
+        continue;
+      }
+      for (const f of files.slice(0, 3)) {
+        let cwd: string | undefined;
+        try {
+          cwd = sessionCwd(f.file);
+        } catch {
+          cwd = undefined;
+        }
+        if (cwd) {
+          if (!/[\\/]\.claude[\\/]worktrees([\\/]|$)/i.test(cwd)) out.push({ path: cwd, at: files[0].at });
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Короткий процесс Claude Code без сообщений — чтобы спросить список моделей. */
+  private async probe<T>(fn: (q: Query) => Promise<T>): Promise<T> {
+    const cwd = this.ctx.anyProjectDir();
+    if (!cwd) throw new HttpError(500, 'Нет ни одного проекта в настройках');
+    const input = new AsyncQueue<SDKUserMessage>();
+    const q = query({ prompt: input, options: { cwd, settingSources: ['user', 'project', 'local'], env: childEnv() } });
+    try {
+      return await withTimeout(fn(q), PROBE_TIMEOUT_MS, 'Список моделей');
+    } finally {
+      input.close();
+      q.close();
+    }
+  }
+}
+
+/** Рабочая папка сессии — из первых строк журнала, где есть "cwd". Читаем только начало файла. */
+function sessionCwd(file: string): string | undefined {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(256 * 1024);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    for (const line of buf.subarray(0, n).toString('utf8').split('\n')) {
+      if (!line.includes('"cwd"')) continue;
+      try {
+        const cwd = (JSON.parse(line) as { cwd?: unknown }).cwd;
+        if (typeof cwd === 'string' && cwd) return cwd;
+      } catch {
+        /* строка обрезана на границе буфера */
+      }
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return undefined;
+}

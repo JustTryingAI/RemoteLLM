@@ -9,9 +9,9 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { SERVER_ROOT } from '../src/config.js';
+import { CONFIG_FILE, SERVER_ROOT } from '../src/config.js';
 
-const cfg = JSON.parse(readFileSync(path.join(SERVER_ROOT, 'config.json'), 'utf8'));
+const cfg = JSON.parse(readFileSync(CONFIG_FILE, 'utf8'));
 const base = `http://127.0.0.1:${cfg.port}`;
 const headers = { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' };
 

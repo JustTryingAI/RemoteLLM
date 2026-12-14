@@ -55,6 +55,12 @@ export type ContextUsage =
       isAutoCompactEnabled: boolean;
     };
 
+export type FoldersInfo = {
+  configFile: string;
+  roots: string[];
+  projects: { name: string; path: string; auto: boolean }[];
+};
+
 export type ConnectInfo = {
   tailscale: { state: 'missing' | 'stopped' | 'running'; dnsName?: string; serveUrl?: string };
 };

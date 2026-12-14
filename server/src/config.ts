@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+import { PERMISSION_MODES, type PermissionMode } from './engine.js';
 
 export type Project = { id: string; name: string; path: string };
 
@@ -22,11 +22,13 @@ export type Config = {
   configuredProjects: Project[];
   /**
    * Корни, внутри которых проекты находятся сами: любая папка, где ты уже запускал
-   * Claude Code на ноутбуке (кроме служебных worktree). Пустой список — только projects.
+   * агента на ноутбуке (кроме служебных worktree). Пустой список — только projects.
    */
   autoProjectRoots: string[];
+  /** Движок новых чатов: 'claude' (см. engines/index.ts). Старые чаты остаются на своём. */
+  engine: string;
   defaultPermissionMode: PermissionMode;
-  /** Через сколько минут простоя закрывать процесс Claude у чата (история остаётся). */
+  /** Через сколько минут простоя закрывать процесс агента у чата (история остаётся). */
   idleCloseMinutes: number;
   /** Папка со сборкой приложения (PWA), которую сервер раздаёт как сайт. */
   publicDir: string;
@@ -39,14 +41,6 @@ export type Config = {
   imageRoots: string[];
 };
 
-/** Режимы, которые можно выбрать с телефона. bypassPermissions нельзя намеренно. */
-export const CLIENT_PERMISSION_MODES: readonly PermissionMode[] = [
-  'default',
-  'acceptEdits',
-  'plan',
-  'auto',
-  'dontAsk',
-];
 
 /** Папка сервера (где package.json) — и из src/, и из собранного dist/src/. */
 export const SERVER_ROOT = (() => {
@@ -64,6 +58,7 @@ const DEFAULTS: Omit<Config, 'token' | 'configuredProjects'> = {
   port: 8787,
   // Сам RemoteLLM; свои проекты — в config.json или через autoProjectRoots.
   projects: [{ id: 'remotellm', name: 'RemoteLLM', path: path.resolve(SERVER_ROOT, '..') }],
+  engine: 'claude',
   defaultPermissionMode: 'acceptEdits',
   idleCloseMinutes: 15,
   publicDir: '../app/dist',
@@ -73,7 +68,10 @@ const DEFAULTS: Omit<Config, 'token' | 'configuredProjects'> = {
   autoProjectRoots: [path.resolve(SERVER_ROOT, '..', '..')],
 };
 
-export function loadConfig(file = path.join(SERVER_ROOT, 'config.json')): Config {
+/** Файл настроек. REMOTELLM_CONFIG — другой файл (например, для пробного сервера рядом с рабочим). */
+export const CONFIG_FILE = process.env.REMOTELLM_CONFIG ? path.resolve(process.env.REMOTELLM_CONFIG) : path.join(SERVER_ROOT, 'config.json');
+
+export function loadConfig(file = CONFIG_FILE): Config {
   const exists = existsSync(file);
   const raw: Partial<Config> = exists ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const cfg: Config = { ...DEFAULTS, token: '', configuredProjects: [], ...raw };
@@ -88,7 +86,7 @@ export function loadConfig(file = path.join(SERVER_ROOT, 'config.json')): Config
     writeFileSync(file, JSON.stringify(persisted, null, 2) + '\n', 'utf8');
   }
 
-  if (!CLIENT_PERMISSION_MODES.includes(cfg.defaultPermissionMode)) {
+  if (!PERMISSION_MODES.includes(cfg.defaultPermissionMode)) {
     throw new Error(`defaultPermissionMode "${cfg.defaultPermissionMode}" не поддерживается`);
   }
 

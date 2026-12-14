@@ -1,6 +1,7 @@
 import type {
   Chat,
   ConnectInfo,
+  FoldersInfo,
   ContextUsage,
   EffortLevel,
   ImageUpload,
@@ -72,6 +73,7 @@ export const api = {
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
   models: () => request<ModelInfo[]>('GET', '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
+  folders: () => request<FoldersInfo>('GET', '/api/folders'),
   interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
   answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message }),

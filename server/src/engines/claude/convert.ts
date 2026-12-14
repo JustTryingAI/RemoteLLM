@@ -1,4 +1,4 @@
-import type { Entry } from './store.js';
+import type { Entry } from '../../store.js';
 
 const PREVIEW_MAX = 1500;
 const SUMMARY_MAX = 300;

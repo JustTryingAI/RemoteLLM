@@ -2,12 +2,12 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
-import type { Config } from './config.js';
+import { CONFIG_FILE, type Config } from './config.js';
 import { errorText, HttpError } from './errors.js';
 import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } from './media.js';
 import type { OutgoingImage, Runtime } from './runtime.js';
-import { EFFORT_LEVELS, type Chat, type EffortLevel, type Store } from './store.js';
+import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
+import type { Chat, Store } from './store.js';
 import { refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
@@ -114,6 +114,20 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
       handler: () => {
         refreshProjects(cfg);
         return cfg.projects.map((p) => ({ id: p.id, name: p.name, path: p.path }));
+      },
+    },
+    {
+      // Какие папки доступны и откуда они взялись. Меняются только в config.json на ноутбуке.
+      method: 'GET',
+      pattern: /^\/api\/folders$/,
+      handler: () => {
+        refreshProjects(cfg);
+        const fromConfig = new Set(cfg.configuredProjects.map((p) => p.id));
+        return {
+          configFile: CONFIG_FILE,
+          roots: cfg.autoProjectRoots,
+          projects: cfg.projects.map((p) => ({ name: p.name, path: p.path, auto: !fromConfig.has(p.id) })),
+        };
       },
     },
     {

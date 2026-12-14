@@ -1,21 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+import type { ContextSummary, EffortLevel, PermissionMode } from './engine.js';
 
-/** idle — ждёт тебя, working — Claude работает, waiting — нужен ответ на запрос разрешения. */
+/** idle — ждёт тебя, working — агент работает, waiting — нужен ответ на запрос разрешения. */
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
 export type Chat = {
   id: string;
   projectId: string;
+  /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */
+  engine?: string;
   title: string;
-  /** Сессия Claude Code, которую продолжает этот чат. */
+  /** Сессия движка, которую продолжает этот чат. */
   sessionId: string;
   /** Сессия уже создана на диске (был хотя бы один ход) — тогда её продолжаем через resume. */
   started: boolean;
   permissionMode: PermissionMode;
-  /** Модель, на которой Claude отвечает сейчас (по данным Claude Code). */
+  /** Модель, на которой агент отвечает сейчас (по данным движка). */
   model?: string;
   /** Модель, которую ты выбрал (значение из списка моделей); нет — модель по умолчанию. */
   modelChoice?: string;
@@ -23,7 +25,7 @@ export type Chat = {
   effort?: EffortLevel;
   /** Заполненность контекста после последнего хода. */
   context?: ContextSummary;
-  /** Откуда Claude берёт доступ: 'none' — обычный вход claude.ai, 'ANTHROPIC_API_KEY' — ключ API. */
+  /** Как движок вошёл (у Claude: 'none' — вход claude.ai, 'ANTHROPIC_API_KEY' — ключ API). */
   apiKeySource?: string;
   archived: boolean;
   status: ChatStatus;
@@ -36,11 +38,6 @@ export type Chat = {
   lastPreview?: string;
   lastSeq: number;
 };
-
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
 
 export type Entry =
   | { kind: 'user'; text: string; images?: string[] }
@@ -134,6 +131,7 @@ export class Store {
 
   create(input: {
     projectId: string;
+    engine: string;
     title: string;
     permissionMode: PermissionMode;
     sessionId?: string;
@@ -143,6 +141,7 @@ export class Store {
     const chat: Chat = {
       id: randomUUID(),
       projectId: input.projectId,
+      engine: input.engine,
       title: input.title,
       sessionId: input.sessionId ?? randomUUID(),
       started: input.started ?? false,

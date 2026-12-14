@@ -276,6 +276,9 @@ a { color: inherit; }
 .chips__search { margin-left: auto; color: var(--text-secondary); }
 .search { padding: var(--space-1) var(--space-4) var(--space-2); flex: none; }
 .search .input { border-radius: var(--radius-pill); background: var(--surface-raised); border-color: transparent; }
+.folders { display: grid; gap: var(--space-2); }
+.folders__row { display: grid; gap: 2px; padding: var(--space-1) var(--space-3); overflow-wrap: anywhere; }
+.folders code { font-family: var(--font-mono, monospace); font-size: .95em; overflow-wrap: anywhere; }
 .project-toggle { justify-self: start; }
 .home__hrow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-right: var(--space-4); }
 .home__hrow .btn { gap: var(--space-1); }

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
-import { loadConfig, SERVER_ROOT } from './config.js';
+import { CONFIG_FILE, loadConfig } from './config.js';
 import { chatView, createApi, tokenMatches } from './http.js';
 import { Media } from './media.js';
 import { refreshProjects } from './projects.js';
@@ -12,7 +12,6 @@ const AUTH_TIMEOUT_MS = 5_000;
 const PING_MS = 30_000;
 
 const cfg = loadConfig();
-refreshProjects(cfg, true);
 
 /** Клиенты WebSocket, прошедшие проверку токена. */
 const clients = new Set<WebSocket>();
@@ -29,6 +28,7 @@ const store = new Store(cfg.dataDir, {
 });
 const media = new Media(path.join(cfg.dataDir, 'media'));
 runtime = new Runtime(cfg, store, media, (ev: ServerEvent) => broadcast(ev));
+refreshProjects(cfg, true); // после Runtime: он подключает движки, а они знают, где уже работали
 store.recoverAfterRestart();
 
 const server = createServer(createApi(cfg, store, runtime, media));
@@ -80,7 +80,7 @@ wss.on('connection', (ws: WebSocket) => {
 server.listen(cfg.port, cfg.host, () => {
   console.log(`RemoteLLM server: http://${cfg.host}:${cfg.port}`);
   console.log(`Проекты: ${cfg.projects.map((p) => p.id).join(', ') || '(нет)'}`);
-  console.log(`Токен доступа — в ${path.join(SERVER_ROOT, 'config.json')}`);
+  console.log(`Токен доступа — в ${CONFIG_FILE}`);
 });
 
 let stopping = false;

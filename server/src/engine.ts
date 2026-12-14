@@ -1,0 +1,193 @@
+/**
+ * Контракт движка — программы, которая ведёт чат на ноутбуке (Claude Code, Codex, …).
+ *
+ * RemoteLLM — обёртка: чаты, история, телефон, разрешения, очередь, «Стоп», простой,
+ * картинки — всё это общее (runtime.ts). Движок отвечает только за разговор с агентом:
+ * запустить или продолжить его сессию, передать сообщение, прислать обратно события.
+ *
+ * Как добавить свой движок — server/README.md, раздел «Движки». Образец — engines/claude/.
+ */
+import type { ImageType } from './media.js';
+import type { Entry } from './store.js';
+
+/**
+ * Режим разрешений. Названия общие для всех движков — так их показывает телефон;
+ * движок сам переводит их в свои настройки (и может поддерживать не все — см. permissionModes).
+ *
+ * - default — спрашивать на всё, что меняет файлы или запускает команды;
+ * - acceptEdits — правки файлов без вопросов, команды — с вопросом;
+ * - plan — только читать и планировать, ничего не менять;
+ * - auto — движок сам решает, что безопасно;
+ * - dontAsk — не спрашивать: что не разрешено заранее, то запрещено.
+ *
+ * Режима «разрешить всё без вопросов» (bypassPermissions) нет намеренно: телефон не должен его включать.
+ */
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk';
+export const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'];
+
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Модель в списке для телефона. */
+export type ModelView = {
+  /** Что передать обратно в setModel. */
+  value: string;
+  displayName: string;
+  description: string;
+  /** Точное имя модели, если value — псевдоним ('default' → 'claude-opus-…'). */
+  resolvedModel?: string;
+  /** Какие уровни усилия поддерживает; [] — выбора усилия нет. */
+  effortLevels: EffortLevel[];
+};
+
+export type OutgoingImage = { type: ImageType; data: Buffer };
+
+export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+
+/** Подробная заполненность контекста (как /context). Всё, кроме summary, необязательно. */
+export type ContextDetail = {
+  summary: ContextSummary;
+  model?: string;
+  categories?: { id?: string; name: string; tokens: number; kind?: string }[];
+  memoryFiles?: { path: string; type: string; tokens: number }[];
+  autoCompactThreshold?: number;
+  isAutoCompactEnabled?: boolean;
+};
+
+/** Запрос разрешения, как его увидит человек. */
+export type PermissionAsk = {
+  toolName: string;
+  /** «Claude хочет выполнить команду». */
+  title: string;
+  /** Сама команда, путь, diff — что именно будет сделано. */
+  detail: string;
+  /**
+   * Что сохранит «Разрешать всегда» и где будет действовать. Нет — кнопки «всегда» не будет.
+   * Если человек выберет «всегда», в PermissionReply придёт always: true.
+   */
+  always?: { rule: string; scope: string };
+};
+
+export type PermissionReply = {
+  decision: 'allow' | 'deny';
+  always: boolean;
+  message?: string;
+  /** Человек нажал «Стоп»: отказ, и ход останавливается целиком (следом придёт interrupt()). */
+  interrupt?: boolean;
+};
+
+/** Итог хода. */
+export type TurnResult = {
+  ok: boolean;
+  /** Подтип от движка, для отладки ('success', 'error_max_turns', …). */
+  subtype: string;
+  /** Стоимость этого хода в USD (оценка; 0, если движок не знает). */
+  costUsd: number;
+  /** Нарастающий итог по чату, если движок его знает. */
+  totalCostUsd?: number;
+  durationMs: number;
+  /** Сколько шагов (обращений к модели) занял ход. */
+  numTurns: number;
+  /** Ошибки для человека, если ход не удался. */
+  errors?: string[];
+};
+
+/**
+ * Куда движок сообщает о происходящем в сессии. Реализует обёртка (runtime.ts).
+ * Порядок за один ход: delta…/entry… (сколько угодно, вперемешку с ask) → turnEnd.
+ */
+export interface SessionEvents {
+  /** Сессия запущена: её id (для продолжения после перезапуска) и что известно сразу. */
+  started(info: { sessionId: string; model?: string; apiKeySource?: string }): void;
+  /** Запись в ленту: ответ, вызов инструмента, его результат, системное сообщение. */
+  entry(entry: Entry): void;
+  /** Кусок ответа, пока он пишется (в ленту не сохраняется, итог придёт как entry assistant). */
+  delta(text: string): void;
+  /** Чем движок занят помимо ответа ('compacting', …); null — ничем. */
+  activity(status: string | null): void;
+  /** Ответ пришёл от другой модели, чем думали. */
+  model(model: string): void;
+  /** Нужен ответ человека. signal — движок сам отменил запрос (ответ тогда не нужен). */
+  ask(request: PermissionAsk, signal?: AbortSignal): Promise<PermissionReply>;
+  /** Ход закончен. */
+  turnEnd(result: TurnResult): void;
+  /** Заполненность контекста после хода (необязательно). */
+  context(summary: ContextSummary): void;
+  /** Строка из stderr движка — для журнала сервера. */
+  log(line: string): void;
+}
+
+/** Что нужно движку, чтобы открыть сессию чата. */
+export type SessionOptions = {
+  /** Папка проекта — рабочая папка агента. */
+  cwd: string;
+  /** Сессия движка: новая (resume: false) или уже существующая на диске (resume: true). */
+  sessionId: string;
+  resume: boolean;
+  permissionMode: PermissionMode;
+  model?: string;
+  effort?: EffortLevel;
+  /** Сколько уже потрачено в этом чате (USD) — если движку нужно считать итог. */
+  costUsd?: number;
+  events: SessionEvents;
+};
+
+/**
+ * Живая сессия одного чата. Обёртка открывает её на первом сообщении и закрывает
+ * после простоя (idleCloseMinutes) — следующее сообщение откроет её снова с resume: true.
+ */
+export interface EngineSession {
+  /** Отправить сообщение. Ответ придёт через SessionEvents. */
+  send(text: string, images: OutgoingImage[]): void;
+  /** Остановить текущий ход. Движок всё равно должен прислать turnEnd. */
+  interrupt(): Promise<void>;
+  setPermissionMode(mode: PermissionMode): Promise<void>;
+  /** undefined — модель по умолчанию. */
+  setModel(model: string | undefined): Promise<void>;
+  /** undefined — усилие по умолчанию. */
+  setEffort(effort: EffortLevel | undefined): Promise<void>;
+  /** Подробная заполненность контекста (необязательно). */
+  contextUsage?(): Promise<ContextDetail>;
+  /**
+   * Закрыть сессию: graceMs — сколько дать на аккуратный выход, 0 — сразу.
+   * История на диске остаётся, её продолжит следующий start с resume: true.
+   */
+  close(graceMs: number): void;
+  /** Завершается, когда процесс движка вышел; отклоняется, если он упал. */
+  readonly done: Promise<void>;
+}
+
+/** Сессия движка на ноутбуке — для «Продолжить сессию с ноутбука». */
+export type SessionSummary = { sessionId: string; title: string; lastModified: number };
+
+export interface Engine {
+  /** Как движок записан в config.json и в чате: 'claude', 'codex'. */
+  readonly id: string;
+  /** Имя для людей: 'Claude Code'. */
+  readonly displayName: string;
+  /** Какие режимы разрешений движок поддерживает. */
+  readonly permissionModes: readonly PermissionMode[];
+
+  /** Запустить или продолжить сессию чата. */
+  start(options: SessionOptions): EngineSession;
+  /** Модели, доступные этому входу. Обёртка кеширует список на час. */
+  models(): Promise<ModelView[]>;
+
+  /** Сессии движка в папке проекта — в том числе начатые на ноутбуке (необязательно). */
+  listSessions?(cwd: string): Promise<SessionSummary[]>;
+  /** История сессии для импорта: заголовок и записи ленты; null — нет такой сессии. */
+  loadSession?(cwd: string, sessionId: string, limit: number): Promise<{ title: string; entries: Entry[] } | null>;
+  /**
+   * Папки, где этим движком уже работали на ноутбуке, — для автопоиска проектов
+   * (autoProjectRoots). at — когда последний раз, мс. Необязательно.
+   */
+  recentDirs?(): { path: string; at: number }[];
+}
+
+/** Что движку дают при создании. */
+export type EngineContext = {
+  /** Первая разрешённая папка — например, чтобы спросить список моделей без чата. */
+  anyProjectDir: () => string | undefined;
+  /** Сохранить картинку из ответа агента в медиатеку; вернёт id для записи в ленте. */
+  saveImage: (data: Buffer) => string | undefined;
+};
