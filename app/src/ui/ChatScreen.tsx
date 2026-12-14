@@ -9,7 +9,7 @@ import { Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
-import { rememberModel } from './NewChatScreen';
+import { rememberMode, rememberModel } from './NewChatScreen';
 import { PermissionCard } from './Permission';
 
 const NEAR_BOTTOM_PX = 80;
@@ -536,7 +536,10 @@ export function ChatScreen({ id }: { id: string }) {
           value={chat.permissionMode}
           pending={perms.length > 0}
           offline={offline}
-          onApply={async (m) => void (await actions.setMode(chat.id, m))}
+          onApply={async (m) => {
+            await actions.setMode(chat.id, m);
+            rememberMode(m);
+          }}
           onClose={() => setSheet('none')}
         />
       )}

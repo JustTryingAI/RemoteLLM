@@ -4,7 +4,7 @@ import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
 import { actions, useAgent, useApp } from '../store';
 import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
-import { Icon, IconButton, modeInfo, ModeSheet, TopBar } from './common';
+import { Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
 
@@ -12,6 +12,7 @@ const DRAFT = 'remotellm.draft.new';
 const LAST_PROJECT = 'remotellm.lastProject';
 const LAST_MODEL = 'remotellm.lastModel';
 const LAST_EFFORT = 'remotellm.lastEffort';
+const LAST_MODE = 'remotellm.lastMode';
 
 /** Запомнить модель и усилие: новые чаты откроются с ними же. '' — по умолчанию. */
 export function rememberModel(model: string, effort: EffortLevel | ''): void {
@@ -21,6 +22,16 @@ export function rememberModel(model: string, effort: EffortLevel | ''): void {
   else localStorage.removeItem(LAST_EFFORT);
 }
 
+/** Запомнить режим разрешений: новые чаты откроются с ним же. */
+export function rememberMode(mode: PermissionMode): void {
+  localStorage.setItem(LAST_MODE, mode);
+}
+
+function lastMode(): PermissionMode {
+  const saved = localStorage.getItem(LAST_MODE);
+  return MODES.some((m) => m.id === saved) ? (saved as PermissionMode) : 'acceptEdits';
+}
+
 export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const allProjects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
@@ -28,7 +39,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const conn = useApp((s) => s.conn);
   const agent = useAgent();
   const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
-  const [mode, setMode] = useState<PermissionMode>('acceptEdits');
+  const [mode, setMode] = useState<PermissionMode>(lastMode);
   const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
   const [model, setModel] = useState(() => localStorage.getItem(LAST_MODEL) ?? '');
@@ -195,7 +206,10 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           value={mode}
           pending={false}
           offline={false}
-          onApply={async (picked) => setMode(picked)}
+          onApply={async (picked) => {
+            setMode(picked);
+            rememberMode(picked);
+          }}
           onClose={() => setSheet('none')}
         />
       )}
