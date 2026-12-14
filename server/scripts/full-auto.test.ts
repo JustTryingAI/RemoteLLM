@@ -23,6 +23,7 @@ test('full auto requires confirmation, stays in one chat and stops at the sandbo
   ENGINES.fixture = () => ({
     id: 'fixture', displayName: 'Fixture', agentName: 'Fixture', canFullAuto: true, settingsBetweenTurns: true,
     models: async () => [], permissionModes: ['default'],
+    modeDescriptions: [{ id: 'default', title: 'Чтение с запросами', hint: '' }],
     start(opts) {
       starts.push(opts);
       let close!: () => void;
@@ -88,6 +89,8 @@ test('full auto requires confirmation, stays in one chat and stops at the sandbo
   await runtime.setPermissionMode(id, 'default');
   assert.equal(runtime.chat(id).fullAuto, true);
   assert.equal(runtime.chat(id).nextSettings?.mode?.fullAuto, false);
+  // Название режима берём у движка, как в меню, а не у Claude.
+  assert.ok(store.entries(id).some(e => e.kind === 'system' && e.text === 'В очереди: режим «Чтение с запросами»'));
   await runtime.interrupt(id);
   assert.equal(stopped, 2);
   await runtime.setPermissionMode(id, 'default');

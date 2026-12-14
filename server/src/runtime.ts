@@ -108,7 +108,7 @@ export class Runtime {
         const image = readImageFile(file, cwd, [cwd, ...this.cfg.imageRoots]);
         return this.media.save(image.data, image.type);
       },
-    });
+    }, this.cfg);
     this.engines.set(id, engine);
     if (engine.recentDirs) registerDirSource(() => engine.recentDirs!());
     return engine;
@@ -246,8 +246,9 @@ export class Runtime {
     const parts: string[] = [];
     if (next.mode) {
       const m = next.mode;
+      // У движка свои названия режимов (у Codex «Чтение с запросами» и т. п.) — те же, что в меню.
       const name = m.fullAccess ? 'Авто (полный доступ)' : m.fullAuto ? 'Авто в проекте'
-        : labels[m.permissionMode];
+        : this.engineOf(chat).modeDescriptions?.find((d) => d.id === m.permissionMode)?.title ?? labels[m.permissionMode];
       parts.push('режим «' + name + '»');
     }
     if (next.model !== undefined) parts.push('модель ' + (next.model ?? 'по умолчанию'));

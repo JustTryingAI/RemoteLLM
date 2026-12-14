@@ -254,6 +254,46 @@ test('остановка во время согласования снимает
   await p.s.done;
 });
 
+test('стоп до turn/started ждёт, пока ход станет активным', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('тест', []);
+  await p.open();
+  await p.start('a');
+  // Ответ на turn/start уже обработан, но Codex ещё не начал ход.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await p.s.interrupt();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(p.messages, [], 'turn/interrupt до turn/started Codex отклоняет');
+  p.event('turn/started', { turn: { id: 'a', status: 'inProgress' } });
+  const stop = await p.next('turn/interrupt');
+  assert.deepEqual(stop.params, { threadId: 'new', turnId: 'a' });
+  p.send({ id: stop.id, result: {} });
+  // Повторный «Стоп» и следующие события не шлют второй turn/interrupt.
+  await p.s.interrupt();
+  p.event('item/agentMessage/delta', { turnId: 'a', delta: 'x' });
+  p.event('turn/completed', { turn: { id: 'a', status: 'interrupted' } });
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].subtype, 'interrupted');
+  assert.deepEqual(p.messages, []);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('ход, завершённый до «Стоп», не получает turn/interrupt', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('тест', []);
+  await p.open();
+  await p.start('a');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await p.s.interrupt();
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(p.messages, []);
+  p.s.close(1000);
+  await p.s.done;
+});
+
 test('отсутствие CLI завершает сессию с ошибкой', timeout, async () => {
   const run: Launch = (cwd) => spawn('missing-remotellm-codex-binary', [], { cwd, stdio: 'pipe' });
   const engine = new CodexEngine({ anyProjectDir: () => undefined, saveImage: () => undefined }, run);
@@ -342,4 +382,52 @@ test('события хуков сессии и хода не содержат �
   assert.equal(hooks[2].runId, hooks[3].runId);
   assert.ok(!JSON.stringify(hooks).includes('private-'));
   p.s.close(0);
+});
+
+test('Windows: codex.exe из npm-пакета, если в PATH только codex.cmd', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { codexCommand } = await import('../src/engines/codex/rpc.js');
+  const root = mkdtempSync(join(tmpdir(), 'rl-codex-path-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const empty = join(root, 'empty');
+  const npm = join(root, 'npm');
+  const standalone = join(root, 'standalone');
+  const vendored = join(npm, 'node_modules', '@openai', 'codex', 'node_modules', '@openai', 'codex-win32-x64',
+    'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
+  for (const dir of [empty, standalone, join(vendored, '..')]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(npm, 'codex.cmd'), '');
+  writeFileSync(vendored, '');
+  writeFileSync(join(standalone, 'codex.exe'), '');
+
+  assert.equal(codexCommand({ PATH: [empty, npm].join(';') }, 'win32', 'x64'), vendored);
+  // Порядок PATH решает, как в командной строке.
+  assert.equal(codexCommand({ Path: [standalone, npm].join(';') }, 'win32', 'x64'), join(standalone, 'codex.exe'));
+  assert.equal(codexCommand({ PATH: [npm, standalone].join(';') }, 'win32', 'x64'), vendored);
+  // Нет пакета для этой архитектуры: не останавливаемся, ищем дальше.
+  assert.equal(codexCommand({ PATH: [npm, standalone].join(';') }, 'win32', 'arm64'), join(standalone, 'codex.exe'));
+  assert.equal(codexCommand({ PATH: empty }, 'win32', 'x64'), 'codex.exe');
+  assert.equal(codexCommand({ PATH: npm }, 'linux', 'x64'), 'codex');
+});
+
+test('codexPath из config.json: свой путь к CLI и подсказка без полного пути в ошибке', timeout, async (t) => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadConfig } = await import('../src/config.js');
+  const { ENGINES } = await import('../src/engines/index.js');
+  const dir = mkdtempSync(join(tmpdir(), 'rl-codex-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'config.json');
+  writeFileSync(file, JSON.stringify({ codexPath: '   ', projects: [] }));
+  assert.equal(loadConfig(file).codexPath, undefined);
+  const missing = join(dir, 'нет-такого', 'codex.exe');
+  writeFileSync(file, JSON.stringify({ codexPath: ` ${missing} `, projects: [] }));
+  const config = loadConfig(file);
+  assert.equal(config.codexPath, missing);
+  const engine = ENGINES.codex({ anyProjectDir: () => dir, saveImage: () => undefined }, config);
+  const err: Error = await engine.models().then(() => assert.fail('CLI не должен был запуститься'), (e) => e);
+  assert.match(err.message, /codexPath/);
+  assert.ok(!err.message.includes(missing), 'путь с именем пользователя не уходит в чат');
 });

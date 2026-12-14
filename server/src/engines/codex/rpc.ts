@@ -1,11 +1,42 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
+const WINDOWS_TARGETS: Record<string, string> = { x64: 'x86_64-pc-windows-msvc', arm64: 'aarch64-pc-windows-msvc' };
+
+/**
+ * Что запускать как Codex CLI, если codexPath в config.json не задан. На Windows npm кладёт в PATH
+ * только codex.cmd, а сам codex.exe лежит внутри пакета. Через cmd.exe не запускаем: при остановке
+ * мог бы остаться процесс codex.exe. Идём по PATH по порядку, как командная строка: в каждой папке
+ * codex.exe или npm-обёртка codex.cmd. Другие установки (pnpm, yarn, своя сборка) — через codexPath.
+ */
+export function codexCommand(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform, arch: string = process.arch): string {
+  if (platform !== 'win32') return 'codex';
+  const target = WINDOWS_TARGETS[arch];
+  for (const dir of (env.PATH ?? env.Path ?? '').split(';')) {
+    if (!dir) continue;
+    const exe = join(dir, 'codex.exe');
+    if (existsSync(exe)) return exe;
+    if (!target || !existsSync(join(dir, 'codex.cmd'))) continue;
+    // Те же места, где ищет codex.exe сам npm-запускатель (bin/codex.js пакета @openai/codex).
+    const pkg = join(dir, 'node_modules', '@openai', 'codex');
+    const platformPkg = `codex-win32-${arch}`;
+    for (const root of [join(pkg, 'node_modules', '@openai', platformPkg), join(dir, 'node_modules', '@openai', platformPkg), pkg]) {
+      const vendored = join(root, 'vendor', target, 'bin', 'codex.exe');
+      if (existsSync(vendored)) return vendored;
+    }
+  }
+  return 'codex.exe';
+}
+
 export type Launch = (cwd: string) => ChildProcessWithoutNullStreams;
-export const launch: Launch = (cwd) =>
-  spawn(process.platform === 'win32' ? 'codex.exe' : 'codex', ['app-server', '--listen', 'stdio://'], {
+/** command — codexPath из config.json. Без него ищем при каждом запуске: Codex могли поставить позже. */
+export const launcher = (command?: string): Launch => (cwd) =>
+  spawn(command || codexCommand(), ['app-server', '--listen', 'stdio://'], {
     cwd, windowsHide: true, stdio: 'pipe',
   });
+export const launch: Launch = launcher();
 
 export type Id = string | number;
 export type Message = { id?: Id; method: string; params: Record<string, unknown> };
@@ -29,7 +60,10 @@ export class Rpc {
         else resolve();
       });
     });
-    child.on('error', (err) => this.fail(new Error(`Не удалось запустить Codex CLI. Проверьте установку и PATH: ${err.message}`)));
+    // Только код ошибки: в тексте Node полный путь к программе, а он с именем пользователя и уходит в чат.
+    child.on('error', (err: NodeJS.ErrnoException) => this.fail(new Error(
+      `Не удалось запустить Codex CLI (${err.code ?? err.message}). Установите его или укажите путь в codexPath в server/config.json.`,
+    )));
     child.stdin.on('error', (err) => { if (!this.closing) this.fail(err); });
     // Диагностика процесса может содержать личные данные. Не отправляем её в чат.
     child.stderr.resume();

@@ -10,7 +10,12 @@ type CodexOptions = SessionOptions & { fullAuto?: boolean; fullAccess?: boolean 
 
 type Prompt = { key: string; text: string; images: OutgoingImage[] };
 type Turn = { id: string; status: string; error?: { message?: string } };
-type Active = { key: string; id?: string; model: string; effort?: string; started: number; items: Items; stopping: boolean };
+type Active = {
+  key: string; id?: string; model: string; effort?: string; started: number; items: Items; stopping: boolean;
+  /** Codex уже прислал событие этого хода: только теперь он примет turn/interrupt. */
+  running?: boolean;
+  interruptSent?: boolean;
+};
 type Thread = { thread: { id: string }; model: string; reasoningEffort?: string };
 
 function turnInput(text: string, images: OutgoingImage[]) {
@@ -111,10 +116,8 @@ class CodexSession implements EngineSession {
     }).then(({ turn }) => {
       if (this.active !== active || this.closing) return;
       if (!turn.id) throw new Error('Codex не вернул идентификатор хода');
-      if (!active.id) {
-        active.id = turn.id;
-        if (active.stopping) this.stopTurn(active);
-      }
+      // Остановить сразу нельзя: ход ещё не активен. «Стоп» уйдёт с первым событием хода (receive).
+      active.id ??= turn.id;
     }).catch((err) => {
       if (this.active === active && !this.closing) this.finish('failed', errorText(err));
     });
@@ -159,13 +162,15 @@ class CodexSession implements EngineSession {
     }
     const turn = p.turn as Turn | undefined;
     const turnId = turn?.id ?? p.turnId;
-    if (method === 'turn/started' && turn && !a.id) {
-      a.id = turn.id;
-      if (a.stopping) this.stopTurn(a);
-    }
+    if (method === 'turn/started' && turn && !a.id) a.id = turn.id;
     if (!a.id || turnId !== a.id) {
       if (id !== undefined) this.rpc.unsupported(id);
       return;
+    }
+    // Первое событие или запрос по ходу: Codex сделал его активным. Отложенный «Стоп» отправляем сейчас.
+    if (!a.running && method !== 'turn/completed') {
+      a.running = true;
+      if (a.stopping) this.stopTurn(a);
     }
     if (id !== undefined) {
       void this.approve(id, method, p, a).catch((err) => this.rpc.fail(err));
@@ -239,10 +244,14 @@ class CodexSession implements EngineSession {
     }
     if (a.stopping) return;
     a.stopping = true;
-    if (a.id) this.stopTurn(a);
+    this.stopTurn(a);
   }
 
   private stopTurn(a: Active): void {
+    // turn/start возвращает id примерно за секунду до того, как ход станет активным. В это время
+    // Codex отвечает на turn/interrupt «no active turn to interrupt», а ход продолжается.
+    if (!a.id || !a.running || a.interruptSent) return;
+    a.interruptSent = true;
     this.stopTimer = setTimeout(() => this.rpc.fail(new Error('Codex не подтвердил остановку')), 15_000);
     void this.rpc.call('turn/interrupt', { threadId: this.thread!.thread.id, turnId: a.id })
       .catch((err) => { if (this.active === a) this.rpc.fail(err); });
