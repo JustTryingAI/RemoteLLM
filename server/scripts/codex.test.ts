@@ -1,0 +1,203 @@
+import { strict as assert } from 'node:assert';
+import { spawn } from 'node:child_process';
+import { test, type TestContext } from 'node:test';
+import { CodexEngine } from '../src/engines/codex/index.js';
+import type { Launch } from '../src/engines/codex/rpc.js';
+import type { PermissionReply, SessionEvents, TurnResult } from '../src/engine.js';
+import type { Entry } from '../src/store.js';
+
+// Дочерний процесс отражает строки в обе стороны через IPC. Родитель играет роль
+// app-server, чтобы проверять реальные каналы stdin/stdout без аккаунта и запросов к модели.
+function peer(t: TestContext) {
+  const child = spawn(process.execPath, ['-e', `
+    process.on('message', m => process.stdout.write(JSON.stringify(m) + '\\n'));
+    require('node:readline').createInterface({input: process.stdin})
+      .on('line', l => process.send(JSON.parse(l))).on('close', () => process.exit(0));
+  `], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  const messages: { id: number; method: string; params: Record<string, unknown>; result?: unknown; error?: unknown }[] = [];
+  let wake: (() => void) | undefined;
+  child.on('message', (m: typeof messages[number]) => { messages.push(m); wake?.(); });
+  const send = (msg: object) => child.send(msg);
+  async function next(method?: string) {
+    if (!messages.length) await new Promise<void>((resolve) => { wake = resolve; });
+    const m = messages.shift()!;
+    if (method) assert.equal(m.method, method);
+    return m;
+  }
+  async function init() {
+    const { id } = await next('initialize');
+    send({ id, result: {} });
+    await next('initialized');
+  }
+  const engine = new CodexEngine({ anyProjectDir: () => undefined, saveImage: () => undefined }, () => child as ReturnType<Launch>);
+  return { engine, next, send, init, messages, child };
+}
+
+function session(t: TestContext, resume = false, ask?: SessionEvents['ask']) {
+  const p = peer(t);
+  const history: Entry[] = [];
+  const deltas: string[] = [];
+  const ends: (TurnResult & { queued?: boolean })[] = [];
+  const ids: string[] = [];
+  const s = p.engine.start({
+    cwd: process.cwd(), sessionId: 'old', resume, permissionMode: 'default', effort: 'medium',
+    events: {
+      started: (info) => ids.push(info.sessionId),
+      entry: (e) => history.push(e),
+      delta: (text) => deltas.push(text),
+      turnEnd: (r, queued) => ends.push({ ...r, queued }),
+      ask: ask ?? (async () => ({ decision: 'deny', always: false })),
+      activity() {}, model() {}, log() {}, context() {},
+    },
+  });
+  t.after(() => s.close(0));
+  const threadId = resume ? 'old' : 'new';
+  async function open() {
+    await p.init();
+    const m = await p.next(resume ? 'thread/resume' : 'thread/start');
+    assert.equal(m.params.cwd, process.cwd());
+    assert.equal(m.params.sandbox, 'read-only');
+    assert.equal(m.params.approvalsReviewer, 'user');
+    assert.equal(m.params.threadId, resume ? threadId : undefined);
+    p.send({ id: m.id, result: { thread: { id: threadId }, model: 'test-model', reasoningEffort: 'low' } });
+  }
+  async function start(id: string) {
+    const m = await p.next('turn/start');
+    assert.equal(m.params.threadId, threadId);
+    p.send({ id: m.id, result: { turn: { id } } });
+    return m.params;
+  }
+  function event(method: string, params: object, id?: number) {
+    p.send({ method, id, params: { threadId, ...params } });
+  }
+  return { ...p, s, history, deltas, ends, ids, open, start, event };
+}
+
+const timeout = { timeout: 5000 };
+
+test('model/list: страницы, модель по умолчанию и неизвестные уровни', timeout, async (t) => {
+  const p = peer(t);
+  const models = p.engine.models();
+  await p.init();
+  const first = await p.next('model/list');
+  p.send({ id: first.id, result: { data: [], nextCursor: 'page2' } });
+  const second = await p.next('model/list');
+  assert.equal(second.params.cursor, 'page2');
+  p.send({ id: second.id, result: { data: [{ model: 'test', isDefault: true,
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] }] } });
+  const result = await models;
+  assert.deepEqual(result.map((m) => m.value), ['default', 'test']);
+  assert.deepEqual(result[0].effortLevels, ['medium']);
+});
+
+test('первое сообщение ждёт запуска, очередь сохраняет порядок, итог не дублируется', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('один', []);
+  p.s.send('два', [{ type: 'image/png', data: Buffer.from('abc') }]);
+  await p.open();
+  const first = await p.start('a');
+  assert.deepEqual(p.ids, ['new']);
+  assert.equal(first.effort, 'medium');
+  assert.deepEqual(first.input, [{ type: 'text', text: 'один' }]);
+  assert.deepEqual(p.messages, []);
+  p.event('item/agentMessage/delta', { turnId: 'a', delta: 'тест' });
+  p.event('item/agentMessage/delta', { threadId: 'other', turnId: 'a', delta: 'чужой' });
+  for (let i = 0; i < 2; i++) p.event('item/completed', { turnId: 'a', item: { id: 'm', type: 'agentMessage', text: 'тест' } });
+  await p.s.setPermissionMode('plan');
+  await p.s.setModel('new-model');
+  await p.s.setEffort('low');
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.equal(second.model, 'new-model');
+  assert.equal(second.effort, 'low');
+  assert.equal(second.approvalPolicy, 'never');
+  assert.deepEqual(second.input, [{ type: 'text', text: 'два' }, { type: 'image', url: 'data:image/png;base64,YWJj' }]);
+  assert.deepEqual(p.deltas, ['тест']);
+  assert.deepEqual(p.history, [{ kind: 'assistant', text: 'тест' }]);
+  assert.equal(p.ends[0].queued, true);
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  p.event('turn/completed', { turn: { id: 'b', status: 'failed', error: { message: 'test failure' } } });
+  await until(() => p.ends.length === 2);
+  assert.deepEqual(p.ends[1].errors, ['test failure']);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+async function until(test: () => boolean) {
+  for (let i = 0; i < 150 && !test(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(test());
+}
+
+test('продолжение, однократное подтверждение и отказ в дополнительных правах', timeout, async (t) => {
+  const prompts: string[] = [];
+  const p = session(t, true, async (ask) => {
+    prompts.push(ask.detail);
+    return { decision: prompts.length === 1 ? 'allow' : 'deny', always: true };
+  });
+  p.s.send('продолжить', []);
+  await p.open();
+  const turnId = 'a';
+  await p.start(turnId);
+  const item = { type: 'commandExecution', id: 'tool', command: 'echo test' };
+  p.event('item/started', { turnId, item });
+  p.event('item/commandExecution/requestApproval', { turnId, itemId: item.id }, 3);
+  assert.deepEqual(await p.next(), { id: 3, result: { decision: 'accept' } });
+  p.event('item/completed', { turnId, item: { ...item, exitCode: 0, aggregatedOutput: 'test' } });
+  const edit = { id: 'edit', type: 'fileChange', changes: [{ path: 'example', diff: '+line' }] };
+  p.event('item/started', { turnId, item: edit });
+  p.event('item/fileChange/requestApproval', { turnId, itemId: edit.id }, 4);
+  assert.deepEqual(await p.next(), { id: 4, result: { decision: 'decline' } });
+  assert.deepEqual(prompts, ['echo test', 'example\n+line']);
+  assert.deepEqual(p.history.map((e) => e.kind), ['tool_use', 'tool_result', 'tool_use']);
+  p.event('item/permissions/requestApproval', { turnId }, 5);
+  assert.deepEqual(await p.next(), { id: 5, result: { permissions: {} } });
+  p.event('unknown/request', { turnId }, 6);
+  assert.ok((await p.next()).error);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('стоп до инициализации отменяет очередь и не запускает ход', timeout, async (t) => {
+  const p = session(t);
+  p.s.send('не запускать', []);
+  await p.s.interrupt();
+  await p.open();
+  p.s.send('новый ход', []);
+  const params = await p.start('next');
+  assert.equal(p.ends[0].subtype, 'interrupted');
+  assert.deepEqual(params.input, [{ type: 'text', text: 'новый ход' }]);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('остановка во время согласования снимает запрос и не запускает очередь', timeout, async (t) => {
+  let signal: AbortSignal | undefined;
+  const p = session(t, false, (_, s) => new Promise<PermissionReply>((resolve) => {
+    signal = s;
+    s?.addEventListener('abort', () => resolve({ decision: 'deny', always: false }));
+  }));
+  p.s.send('тест', []);
+  p.s.send('очередь', []);
+  await p.open();
+  await p.start('a');
+  p.event('item/commandExecution/requestApproval', { turnId: 'a', command: 'echo test' }, 100);
+  await until(() => !!signal);
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  assert.deepEqual(stop.params, { threadId: 'new', turnId: 'a' });
+  p.send({ id: stop.id, result: {} });
+  p.event('turn/completed', { turn: { id: 'a', status: 'interrupted' } });
+  await until(() => p.ends.length === 1);
+  assert.ok(signal?.aborted);
+  assert.equal(p.ends[0].queued, false);
+  assert.deepEqual(p.messages, []);
+  p.s.close(1000);
+  await p.s.done;
+});
+
+test('отсутствие CLI завершает сессию с ошибкой', timeout, async () => {
+  const run: Launch = (cwd) => spawn('missing-remotellm-codex-binary', [], { cwd, stdio: 'pipe' });
+  const engine = new CodexEngine({ anyProjectDir: () => undefined, saveImage: () => undefined }, run);
+  await assert.rejects(engine.models(), /Codex CLI/);
+});
