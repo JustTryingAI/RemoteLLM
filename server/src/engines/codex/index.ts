@@ -4,6 +4,8 @@ import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
 
+type CodexOptions = SessionOptions & { fullAuto?: boolean };
+
 type Prompt = { key: string; text: string; images: OutgoingImage[] };
 type Turn = { id: string; status: string; error?: { message?: string } };
 type Active = { key: string; id?: string; started: number; items: Items; stopping: boolean };
@@ -27,7 +29,7 @@ class CodexSession implements EngineSession {
   private stopTimer?: NodeJS.Timeout;
   readonly done: Promise<void>;
 
-  constructor(private opts: SessionOptions, run: Launch) {
+  constructor(private opts: CodexOptions, run: Launch) {
     this.rpc = new Rpc(run(opts.cwd), (msg) => this.receive(msg));
     this.done = this.rpc.done.finally(() => this.cleanup());
     void this.open().catch((err) => this.rpc.fail(err));
@@ -36,7 +38,7 @@ class CodexSession implements EngineSession {
   private async open(): Promise<void> {
     await this.rpc.initialize();
     if (this.closing) return;
-    const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode);
+    const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto);
     const { resume, sessionId, cwd } = this.opts;
     this.thread = await this.rpc.call<Thread>(resume ? 'thread/resume' : 'thread/start', {
       ...(resume ? { threadId: sessionId, excludeTurns: true } : {}), cwd, sandbox, approvalPolicy, approvalsReviewer,
@@ -77,7 +79,7 @@ class CodexSession implements EngineSession {
     }
     const active: Active = { key: next.key, started: Date.now(), items: new Items(this.opts.events), stopping: false };
     this.active = active;
-    const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode);
+    const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto);
     const input = turnInput(next.text, next.images);
     // Codex запоминает переопределения между ходами. Явно передаём выбранные настройки на каждый ход.
     const model = this.opts.model ?? this.thread.model;
@@ -130,6 +132,12 @@ class CodexSession implements EngineSession {
 
   private async approve(id: Id, method: string, p: Record<string, unknown>, active: Active): Promise<void> {
     // Только разовое подтверждение конкретной команды или правки. Дополнительные права не выдаём.
+    // Если инструмент всё же запрашивает дополнительные права, оставляем ограничения в силе.
+    if (this.opts.fullAuto && (method === 'item/permissions/requestApproval' ||
+        method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval')) {
+      this.opts.events.entry({ kind: 'system', text: 'Полный автомат: действие требует дополнительных прав и отклонено.' });
+      return this.rpc.reply(id, method === 'item/permissions/requestApproval' ? { permissions: {} } : { decision: 'decline' });
+    }
     if (method === 'item/permissions/requestApproval') return this.rpc.reply(id, { permissions: {} });
     const command = method === 'item/commandExecution/requestApproval';
     if (!command && method !== 'item/fileChange/requestApproval') return this.rpc.unsupported(id);
@@ -206,6 +214,7 @@ class CodexSession implements EngineSession {
 export class CodexEngine implements Engine {
   readonly id = 'codex';
   readonly canSteer = true;
+  readonly canFullAuto = true;
   readonly displayName = 'Codex CLI';
   readonly agentName = 'Codex';
   readonly permissionModes = modes.map((m) => m.id);
@@ -215,7 +224,7 @@ export class CodexEngine implements Engine {
 
   constructor(private ctx: EngineContext, private run: Launch = launch) {}
 
-  start(opts: SessionOptions): CodexSession {
+  start(opts: CodexOptions): CodexSession {
     return new CodexSession({ ...opts }, this.run);
   }
 

@@ -26,15 +26,15 @@ export const modes = [
   { id: 'acceptEdits', title: 'Работа в проекте', hint: 'Codex может менять файлы проекта. Команды вне доверенного списка требуют согласия.' },
 ] as const;
 
-export function policy(mode: PermissionMode) {
+export function policy(mode: PermissionMode, fullAuto = false) {
   if (!modes.some((m) => m.id === mode)) throw new Error(`Режим ${mode} недоступен для Codex`);
-  const write = mode === 'acceptEdits';
+  const write = fullAuto || mode === 'acceptEdits';
   return {
     sandbox: write ? 'workspace-write' : 'read-only',
     sandboxPolicy: write
       ? { type: 'workspaceWrite', networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true }
       : { type: 'readOnly', networkAccess: false },
-    approvalPolicy: mode === 'plan' ? 'never' : write ? 'untrusted' : 'on-request',
+    approvalPolicy: fullAuto || mode === 'plan' ? 'never' : write ? 'untrusted' : 'on-request',
     approvalsReviewer: 'user',
   };
 }

@@ -34,14 +34,14 @@ function peer(t: TestContext) {
   return { engine, next, send, init, messages, child };
 }
 
-function session(t: TestContext, resume = false, ask?: SessionEvents['ask']) {
+function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], fullAuto = false) {
   const p = peer(t);
   const history: Entry[] = [];
   const deltas: string[] = [];
   const ends: (TurnResult & { queued?: boolean })[] = [];
   const ids: string[] = [];
   const s = p.engine.start({
-    cwd: process.cwd(), sessionId: 'old', resume, permissionMode: 'default', effort: 'medium',
+    cwd: process.cwd(), sessionId: 'old', resume, fullAuto, permissionMode: 'default', effort: 'medium',
     events: {
       started: (info) => ids.push(info.sessionId),
       entry: (e) => history.push(e),
@@ -57,7 +57,8 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask']) {
     await p.init();
     const m = await p.next(resume ? 'thread/resume' : 'thread/start');
     assert.equal(m.params.cwd, process.cwd());
-    assert.equal(m.params.sandbox, 'read-only');
+    assert.equal(m.params.sandbox, fullAuto ? 'workspace-write' : 'read-only');
+    assert.equal(m.params.approvalPolicy, fullAuto ? 'never' : 'on-request');
     assert.equal(m.params.approvalsReviewer, 'user');
     assert.equal(m.params.threadId, resume ? threadId : undefined);
     p.send({ id: m.id, result: { thread: { id: threadId }, model: 'test-model', reasoningEffort: 'low' } });
@@ -226,4 +227,25 @@ test('steer targets one active turn and never enters the queue', timeout, async 
   assert.notEqual(p.s.steerTarget, key);
   assert.equal(await p.s.steer(key, 'late', []), false);
   assert.equal(p.messages.length, 0);
+});
+
+test('полный автомат ограничен проектом, не выдаёт дополнительные права и допускает остановку', timeout, async t => {
+  const p = session(t, true, async () => assert.fail('unexpected prompt'), true);
+  p.s.send('test', []);
+  await p.open();
+  const turn = await p.start('a');
+  assert.equal(turn.approvalPolicy, 'never');
+  assert.deepEqual(turn.sandboxPolicy, {
+    type: 'workspaceWrite', networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true,
+  });
+  p.event('item/commandExecution/requestApproval', { turnId: 'a', command: 'test' }, 100);
+  assert.deepEqual(await p.next(), { id: 100, result: { decision: 'decline' } });
+  p.event('item/permissions/requestApproval', { turnId: 'a' }, 101);
+  assert.deepEqual(await p.next(), { id: 101, result: { permissions: {} } });
+  assert.equal(p.history.filter(e => e.kind === 'system').length, 2);
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  assert.equal(stop.params.turnId, 'a');
+  p.send({ id: stop.id, result: {} });
+  p.s.close(0);
 });
