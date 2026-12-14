@@ -233,6 +233,15 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     },
     {
       method: 'POST',
+      pattern: /^\/api\/chats\/([\w-]+)\/full-auto$/,
+      handler: ({ params, body }) => {
+        const b = obj(body);
+        if (b.confirmed !== true) throw new HttpError(400, 'Подтвердите включение полного автомата');
+        return view(runtime.enableFullAuto(params[0], reqString(b.projectId, 'projectId'), reqString(b.engineId, 'engineId')));
+      },
+    },
+    {
+      method: 'POST',
       pattern: /^\/api\/chats\/([\w-]+)\/interrupt$/,
       handler: async ({ params }) => ({ interrupted: await runtime.interrupt(params[0]) }),
     },

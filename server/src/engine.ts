@@ -126,6 +126,7 @@ export interface SessionEvents {
 
 /** Что нужно движку, чтобы открыть сессию чата. */
 export type SessionOptions = {
+  fullAuto?: boolean;
   /** Папка проекта — рабочая папка агента. */
   cwd: string;
   /** Сессия движка: новая (resume: false) или уже существующая на диске (resume: true). */
@@ -174,6 +175,8 @@ export interface Engine {
   readonly displayName: string;
   /** Короткое имя агента для фраз в приложении: «Claude работает…», «Комментарий для Codex». */
   readonly agentName: string;
+  /** Автономная работа в песочнице проекта без выдачи дополнительных прав. */
+  readonly canFullAuto?: boolean;
   /** Какие режимы разрешений движок поддерживает. */
   readonly permissionModes: readonly PermissionMode[];
 

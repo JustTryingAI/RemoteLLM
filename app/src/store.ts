@@ -203,6 +203,8 @@ export const actions = {
     if (state.chats[chatId]?.unread) await patchChat(chatId, { unread: false });
   },
   send: (chatId: string, text: string, images: ImageUpload[] = []) => api.send(chatId, text, images),
+  enableFullAuto: async (id: string, projectId: string, engineId: string) =>
+    putChat(await api.enableFullAuto(id, projectId, engineId)),
   interrupt: (chatId: string) => api.interrupt(chatId),
   answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
     api.answer(chatId, requestId, decision, always, message),
@@ -210,13 +212,14 @@ export const actions = {
     projectId: string,
     mode: PermissionMode,
     firstMessage: string,
-    opts: { model?: string; effort?: EffortLevel; images?: ImageUpload[] } = {},
+    opts: { model?: string; effort?: EffortLevel; images?: ImageUpload[]; autoEngine?: string } = {},
   ) => {
     let chat = putChat(await api.createChat(projectId, mode));
     set((s) => ({ entries: { ...s.entries, [chat.id]: [] } }));
     if (opts.model || opts.effort) {
       chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '' }));
     }
+    if (opts.autoEngine) chat = await actions.enableFullAuto(chat.id, projectId, opts.autoEngine);
     if (firstMessage.trim() || opts.images?.length) await api.send(chat.id, firstMessage, opts.images);
     return chat;
   },

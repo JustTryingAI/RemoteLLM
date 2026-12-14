@@ -33,7 +33,7 @@ const DEFAULT_TITLE = 'Новый чат';
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
-export type AgentInfo = { id: string; name: string; product: string };
+export type AgentInfo = { id: string; name: string; product: string; canFullAuto?: boolean };
 
 export type ServerEvent =
   | { type: 'delta'; chatId: string; text: string }
@@ -92,7 +92,7 @@ export class Runtime {
   /** Имя агента для приложения: у чата — его движок, без чата — движок новых чатов. */
   agentOf(chat?: Chat): AgentInfo {
     const engine = chat ? this.engineOf(chat) : this.engine(this.cfg.engine);
-    return { id: engine.id, name: engine.agentName, product: engine.displayName };
+    return { id: engine.id, name: engine.agentName, product: engine.displayName, canFullAuto: engine.canFullAuto };
   }
 
   private engineOf(chat: Chat): Engine {
@@ -174,10 +174,34 @@ export class Runtime {
     this.finishPending(requestId, { decision, always: decision === 'allow' && always, message }, decision);
   }
 
+  private checkAutoChange(chat: Chat): void {
+    if (chat.status === 'working' || chat.status === 'waiting' || this.pendingFor(chat.id).length) {
+      throw new HttpError(409, 'Дождитесь завершения задачи или нажмите «Стоп»');
+    }
+    const live = this.live.get(chat.id);
+    if (live && !live.closing) this.close(live);
+  }
+
+  enableFullAuto(chatId: string, projectId: string, engineId: string): Chat {
+    const chat = this.chat(chatId);
+    const engine = this.engineOf(chat);
+    if (chat.archived || chat.projectId !== projectId || engine.id !== engineId || !engine.canFullAuto) {
+      throw new HttpError(409, 'Полный автомат недоступен для этого чата');
+    }
+    if (chat.fullAuto) return chat;
+    this.checkAutoChange(chat);
+    this.store.append(chat.id, { kind: 'system', text: 'Полный автомат включён для этого чата.' });
+    return this.store.update(chat.id, { fullAuto: true });
+  }
+
   async setPermissionMode(chatId: string, mode: PermissionMode): Promise<void> {
     const chat = this.chat(chatId);
     this.assertMode(this.engineOf(chat), mode);
-    this.store.update(chatId, { permissionMode: mode });
+    if (chat.fullAuto) {
+      this.checkAutoChange(chat);
+      this.store.append(chat.id, { kind: 'system', text: 'Полный автомат выключен.' });
+    }
+    this.store.update(chatId, { permissionMode: mode, fullAuto: false });
     const live = this.live.get(chatId);
     if (live && !live.closing) await live.session.setPermissionMode(mode);
   }
@@ -298,6 +322,7 @@ export class Runtime {
   private start(chat: Chat): Live {
     const project = this.project(chat.projectId);
     const engine = this.engineOf(chat);
+    if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'Выберите обычный режим разрешений');
     const chatId = chat.id;
     const live: Live = { closing: false } as Live;
 
@@ -316,7 +341,11 @@ export class Runtime {
       model: (model) => {
         if (model !== this.store.get(chatId)?.model) this.store.update(chatId, { model });
       },
-      ask: (request, signal) => this.ask(chatId, request, signal),
+      ask: (request, signal) => {
+        if (!chat.fullAuto) return this.ask(chatId, request, signal);
+        this.store.append(chatId, { kind: 'system', text: 'Действие требует дополнительных прав и отклонено.' });
+        return Promise.resolve({ decision: 'deny', always: false });
+      },
       turnEnd: (r) => {
         const stopped = !!live.interrupted;
         live.interrupted = false;
@@ -346,6 +375,7 @@ export class Runtime {
       sessionId: chat.sessionId,
       resume: chat.started,
       permissionMode: chat.permissionMode,
+      fullAuto: chat.fullAuto,
       ...(chat.modelChoice ? { model: chat.modelChoice } : {}),
       ...(chat.effort ? { effort: chat.effort } : {}),
       ...(chat.costUsd ? { costUsd: chat.costUsd } : {}),

@@ -76,6 +76,8 @@ export const api = {
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
   folders: () => request<FoldersInfo>('GET', '/api/folders'),
   agent: () => request<Agent>('GET', '/api/agent'),
+  enableFullAuto: (id: string, projectId: string, engineId: string) =>
+    request<Chat>('POST', '/api/chats/' + id + '/full-auto', { projectId, engineId, confirmed: true }),
   interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
   answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message }),

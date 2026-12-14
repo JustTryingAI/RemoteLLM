@@ -5,7 +5,7 @@ import { cost } from '../format';
 import { back } from '../router';
 import { actions, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
-import { Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
+import { FULL_AUTO, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
@@ -98,7 +98,7 @@ function ChatMenu({
           <Icon name="shield" />
           <span class="menu__text">
             Режим разрешений
-            <span class="menu__value">{modeInfo(chat.permissionMode).title}</span>
+            <span class="menu__value">{chat.fullAuto ? FULL_AUTO.title : modeInfo(chat.permissionMode).title}</span>
           </span>
           <Icon name="chevron" />
         </button>
@@ -431,7 +431,10 @@ export function ChatScreen({ id }: { id: string }) {
         <button type="button" class="chat-head__titles" onClick={() => setSheet('title')} aria-label={chat.title}>
           <Avatar name={projectName} small />
           <span class="chat-head__text">
-            <span class="chat-head__title">{chat.title}</span>
+            <span class="chat-head__title">
+              {chat.fullAuto && <span class="status--waiting">{FULL_AUTO.title} · </span>}
+              {chat.title}
+            </span>
             <span class="chat-head__sub" aria-live="polite">
               <span class="chat-head__project">{projectName}</span>
               <span aria-hidden="true">·</span>
@@ -533,6 +536,10 @@ export function ChatScreen({ id }: { id: string }) {
       {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
       {sheet === 'mode' && (
         <ModeSheet
+          auto={agent.canFullAuto ? {
+            project: projectName, enabled: !!chat.fullAuto, working,
+            enable: async () => { await actions.enableFullAuto(chat.id, chat.projectId, agent.id); },
+          } : undefined}
           value={chat.permissionMode}
           pending={perms.length > 0}
           offline={offline}
@@ -547,7 +554,7 @@ export function ChatScreen({ id }: { id: string }) {
         <Sheet title="Название чата" onClose={() => setSheet('none')}>
           <p style={{ margin: 0 }}>{chat.title}</p>
           <p class="sheet__note">
-            {projectName} · режим: {modeInfo(chat.permissionMode).title}
+            {projectName} · режим: {chat.fullAuto ? FULL_AUTO.title : modeInfo(chat.permissionMode).title}
           </p>
         </Sheet>
       )}

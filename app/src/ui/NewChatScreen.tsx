@@ -4,7 +4,7 @@ import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
 import { actions, useAgent, useApp } from '../store';
 import type { EffortLevel, ModelInfo, PermissionMode } from '../types';
-import { Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
+import { FULL_AUTO, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
 
@@ -70,6 +70,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         model: model || undefined,
         effort: effort || undefined,
         images: files.uploads,
+        autoEngine: automatic ? agent.id : undefined,
       });
       localStorage.removeItem(DRAFT);
       files.clear();
@@ -80,7 +81,9 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
     }
   }
 
-  const m = modeInfo(mode);
+  const [autoFor, setAutoFor] = useState<{ project: string; engine: string }>();
+  const automatic = !!agent.canFullAuto && !!autoFor && autoFor.project === project?.id && autoFor.engine === agent.id;
+  const m = automatic ? FULL_AUTO : modeInfo(mode);
 
   return (
     <main class="screen">
@@ -98,7 +101,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
                   aria-checked={on}
                   aria-label={`${p.name}, ${p.path}`}
                   class={`project-card${on ? ' project-card--on' : ''}`}
-                  onClick={() => (setProjectId(p.id), setPickProject(false))}
+                  onClick={() => (setProjectId(p.id), setAutoFor(undefined), setPickProject(false))}
                 >
                   <span class={`choice__radio${on ? ' choice__radio--on' : ''}`} aria-hidden="true" />
                   <span class="select-row__body">
@@ -203,10 +206,15 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
       {sheet === 'mode' && (
         <ModeSheet
+          auto={project && agent.canFullAuto ? {
+            project: project.name, enabled: automatic,
+            enable: async () => setAutoFor({ project: project.id, engine: agent.id }),
+          } : undefined}
           value={mode}
           pending={false}
           offline={false}
           onApply={async (picked) => {
+            setAutoFor(undefined);
             setMode(picked);
             rememberMode(picked);
           }}

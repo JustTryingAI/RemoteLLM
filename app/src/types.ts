@@ -6,7 +6,7 @@ export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 export type Project = { id: string; name: string; path: string };
 
 /** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
-export type Agent = { id: string; name: string; product: string };
+export type Agent = { id: string; name: string; product: string; canFullAuto?: boolean };
 
 export type Chat = {
   id: string;
@@ -15,6 +15,7 @@ export type Chat = {
   sessionId: string;
   started: boolean;
   permissionMode: PermissionMode;
+  fullAuto?: boolean;
   /** Модель, на которой агент отвечает сейчас. */
   model?: string;
   /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */
