@@ -593,7 +593,43 @@ a { color: inherit; }
 .bubble--claude { align-self: flex-start; background: var(--surface); color: var(--text); border-bottom-left-radius: 6px; }
 .bubble--wide { max-width: 100%; }
 .bubble--error { border: 1px solid var(--status-error); }
-.bubble__meta { display: block; margin-top: 2px; font-size: 11px; opacity: .75; text-align: right; }
+.message-line {
+  --side: 46px; --copy: 40px;
+  display: flex; align-items: stretch; min-width: 0;
+}
+.message-line--me { flex-direction: row-reverse; }
+.message-line .bubble { min-width: 0; max-width: min(88%, calc(100% - var(--side) - var(--copy))); }
+.message-line .bubble--wide { max-width: calc(100% - var(--side) - var(--copy)); }
+.message-tools {
+  position: relative; flex: none; width: var(--side); container-type: size;
+  color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums;
+  user-select: none; -webkit-user-select: none;
+}
+.message-tools time {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 100%; text-align: center;
+}
+.message-copy {
+  position: absolute; bottom: 0; left: 3px; width: var(--copy); height: var(--copy);
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  color: inherit; background: none;
+}
+.message-copy:active { background: var(--surface-hover); }
+@media (hover: hover) {
+  .message-copy:hover { background: var(--surface); color: var(--accent); }
+}
+.message-copy[data-state="success"] { color: var(--status-idle, #168960); }
+.message-copy[data-state="error"] { color: var(--status-error); }
+.copy-error {
+  position: absolute; bottom: 5px; right: 100%; z-index: 3; width: max-content;
+  background: var(--surface); color: var(--status-error); box-shadow: var(--shadow);
+  padding: 6px 10px; border-radius: 10px; font-size: 13px;
+}
+.message-line--me .copy-error { left: 100%; right: auto; }
+/* На короткой реплике время и кнопка располагаются рядом. */
+@container (height < 100px) {
+  .message-tools time + .message-copy { left: 100%; }
+  .message-line--me .message-tools time + .message-copy { left: auto; right: 100%; }
+}
 .gap-turn { height: var(--space-2); }
 
 .prose > :first-child { margin-top: 0; }
