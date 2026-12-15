@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ConnState } from '../api';
 import { go, type Route } from '../router';
 import type { Agent, ChatStatus, PermissionMode } from '../types';
@@ -202,6 +202,13 @@ export const modeInfo = (mode: PermissionMode, agent?: Agent) => (agent?.modes ?
 let openSheets = 0;
 let sheetEntry = false;
 
+/** Сохранить экран чата для системного жеста «Назад» до отрисовки просмотра. */
+export function reserveBackEntry() {
+  if (sheetEntry) return;
+  history.pushState({ inApp: true, sheet: true }, '');
+  sheetEntry = true;
+}
+
 /** Переход на другой экран прямо из листа: запись-«лист» заменяется новым экраном. */
 export function navigateFromSheet(route: Route): void {
   sheetEntry = false;
@@ -212,14 +219,11 @@ export function navigateFromSheet(route: Route): void {
 export function useBackClose(onClose: () => void): () => void {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
     window.addEventListener('keydown', onKey);
     openSheets++;
-    if (!sheetEntry) {
-      history.pushState({ inApp: true, sheet: true }, '');
-      sheetEntry = true;
-    }
+    reserveBackEntry();
     const onPop = () => {
       sheetEntry = false;
       closeRef.current();
