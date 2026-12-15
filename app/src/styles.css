@@ -420,6 +420,8 @@ a { color: inherit; }
 .choice--compact { min-height: 0; }
 .choice--on .choice__radio, .choice__radio--on { border-color: var(--accent); }
 .choice--on .choice__radio::after, .choice__radio--on::after { transform: scale(1); opacity: 1; }
+.choice--single { min-height: 48px; align-items: center; padding-block: var(--space-2); }
+.choice--single .choice__radio { margin-top: 0; }
 .choice__body { display: grid; gap: 2px; }
 .choice__title { font-weight: var(--weight-medium); }
 .choice__hint { font-size: var(--text-sm); color: var(--text-secondary); line-height: 19px; }

@@ -145,25 +145,28 @@ export function ModelSheet(props: {
             <EffortSlider levels={levels} value={effort} model={shortName(current)} disabled={busy} onChange={setEffort} />
           )}
           <div class="choice-list" role="radiogroup" aria-label="Модель">
-            {models.map((m) => (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={model === m.value}
-                class={`choice${model === m.value ? ' choice--on' : ''}`}
-                disabled={busy}
-                onClick={() => {
-                  setModel(m.value);
-                  if (effort && !m.effortLevels.includes(effort)) setEffort('');
-                }}
-              >
-                <span class="choice__radio" aria-hidden="true" />
-                <span class="choice__body">
-                  <span class="choice__title">{m.value === 'default' ? `По умолчанию · ${shortName(m)}` : shortName(m)}</span>
-                  <span class="choice__hint">{modelHint(m)}</span>
-                </span>
-              </button>
-            ))}
+            {models.map((m) => {
+              const hint = modelHint(m);
+              return (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={model === m.value}
+                  class={`choice${hint ? '' : ' choice--single'}${model === m.value ? ' choice--on' : ''}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setModel(m.value);
+                    if (effort && !m.effortLevels.includes(effort)) setEffort('');
+                  }}
+                >
+                  <span class="choice__radio" aria-hidden="true" />
+                  <span class="choice__body">
+                    <span class="choice__title">{m.value === 'default' ? `По умолчанию · ${shortName(m)}` : shortName(m)}</span>
+                    {hint && <span class="choice__hint">{hint}</span>}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </>
       )}

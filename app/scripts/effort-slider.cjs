@@ -19,10 +19,10 @@ async function test(browser, width, engine) {
   const model = engine === 'codex' ? 'GPT-6.3 Astra' : 'Opus 5.5'
   const supported = engine === 'codex' ? ['low','medium','high','xhigh'] : ['low','medium','high','xhigh','max']
   const models = [
-    {value:'default', displayName:agent.name, description:'Настройки агента', effortLevels:supported},
+    {value:'default', displayName:agent.name, description:engine === 'codex' ? '' : 'Настройки агента', effortLevels:supported},
     {value:'full', displayName:model, description:'Для сложных задач', effortLevels:supported},
     {value:'short', displayName:'Mini', description:'Быстрые ответы', effortLevels:['low','medium']},
-    {value:'fixed', displayName:'Lite', description:'Без выбора усилия', effortLevels:[]},
+    {value:'fixed', displayName:'Lite', description:'   ', effortLevels:[]},
     {value:'single', displayName:'Pro', description:'Один уровень', effortLevels:['high']},
   ]
   await page.routeWebSocket('**/*', ws=>ws.onMessage(()=>ws.send(JSON.stringify({type:'hello',serverTime:new Date().toISOString()}))))
@@ -60,6 +60,20 @@ async function test(browser, width, engine) {
   assert.ok(rect.width>=list.width-1 && rect.height>=48 && rect.y+rect.height<=list.y)
   assert.equal(await page.locator('.effort__ticks span').count(),supported.length+1)
   assert.ok(await page.locator('.sheet__body').evaluate(el=>el.scrollWidth===el.clientWidth))
+  const choices = page.locator('.choice-list [role=radio]')
+  for (const index of [0, 1, 3]) {
+    const row = choices.nth(index)
+    const compact = index === 3 || (index === 0 && engine === 'codex')
+    const box = await row.boundingBox()
+    assert.equal(await row.locator('.choice__hint').count(), compact ? 0 : 1)
+    if (compact) {
+      assert.equal(box.height, 48)
+      for (const part of ['.choice__title', '.choice__radio']) {
+        const bounds = await row.locator(part).boundingBox()
+        assert.ok(Math.abs(bounds.y + bounds.height / 2 - box.y - box.height / 2) < 1)
+      }
+    } else assert.ok(box.height >= 72)
+  }
   // CAPTURE
   for(let i=0;i<=supported.length;i++){
     await page.touchscreen.tap(rect.x+24+(rect.width-48)*i/supported.length,rect.y+rect.height/2)
