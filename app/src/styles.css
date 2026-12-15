@@ -847,9 +847,22 @@ a { color: inherit; }
 .effort__slider:has(input:focus-visible) .effort__track { outline: 2px solid var(--accent); outline-offset: 5px; }
 [data-theme="dark"] .effort__ticks::before { background: #699fec; }
 [data-theme="dark"] .effort__ticks span { background: rgb(255 255 255 / 32%); }
+/* Полоса прокрутки занимает внешний отступ. Края карточек и фокус остаются видны. */
+.sheet__body:has(> .model-options) {
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: -6px -14px; padding-inline: 6px 14px;
+  scrollbar-width: thin;
+}
+.model-options { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
+.model-options .choice__body { min-width: 0; overflow-wrap: anywhere; }
 @media (min-height: 560px) {
-  .effort { position: sticky; top: 0; }
-  .sheet__body:has(.effort) .sheet__actions { position: sticky; bottom: 0; background: var(--surface); padding-top: 8px; }
+  .sheet__body:has(> .model-options) { display: flex; flex-direction: column; }
+  .sheet__body:has(> .model-options) > :not(.model-options) { flex: none; }
+  .model-options {
+    min-height: 88px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+    margin: -5px -14px -5px -6px; padding: 5px 14px 5px 6px;
+    scroll-padding-block: 5px;
+  }
 }
 
 .meter { height: 10px; border-radius: var(--radius-pill); background: var(--surface-raised); overflow: hidden; }

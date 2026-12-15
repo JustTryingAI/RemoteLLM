@@ -25,6 +25,10 @@ async function test(browser, width, engine) {
     {value:'fixed', displayName:'Lite', description:'   ', effortLevels:[]},
     {value:'single', displayName:'Pro', description:'Один уровень', effortLevels:['high']},
   ]
+  models.push(...Array.from({ length: 12 }, (_, i) => ({
+    value: 'extra-' + i, displayName: 'Model ' + i,
+    description: 'Дополнительная модель для проверки прокрутки', effortLevels: supported,
+  })))
   await page.routeWebSocket('**/*', ws=>ws.onMessage(()=>ws.send(JSON.stringify({type:'hello',serverTime:new Date().toISOString()}))))
   await page.route('**/*', route=>{
     const req = route.request(), name = new URL(req.url()).pathname
@@ -57,7 +61,8 @@ async function test(browser, width, engine) {
   assert.equal(await selected(),'Высокое')
   const rect=await slider.boundingBox()
   const list=await page.locator('.choice-list').boundingBox()
-  assert.ok(rect.width>=list.width-1 && rect.height>=48 && rect.y+rect.height<=list.y)
+  const card = await page.locator('.choice-list [role=radio]').first().boundingBox()
+  assert.ok(rect.width>=card.width-1 && rect.height>=48 && rect.y+rect.height<=list.y)
   assert.equal(await page.locator('.effort__ticks span').count(),supported.length+1)
   assert.ok(await page.locator('.sheet__body').evaluate(el=>el.scrollWidth===el.clientWidth))
   const choices = page.locator('.choice-list [role=radio]')
@@ -74,6 +79,24 @@ async function test(browser, width, engine) {
       }
     } else assert.ok(box.height >= 72)
   }
+  // A scrollbar over the slider or footer would cover the last stop or Apply.
+  const body = page.locator('.sheet__body')
+  const options = page.locator('.choice-list')
+  const apply = page.locator('.sheet__actions')
+  assert.ok(await options.evaluate(el => el.scrollHeight > el.clientHeight))
+  assert.ok(await body.evaluate(el => el.scrollHeight <= el.clientHeight + 1))
+  assert.ok(await options.evaluate(el => {
+    const right = el.getBoundingClientRect().left + el.clientWidth
+    return [...el.children].every(row => row.getBoundingClientRect().right <= right - 12)
+  }))
+  const bottom = await apply.boundingBox()
+  assert.ok(list.y + list.height <= bottom.y)
+  await options.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const last = await choices.last().boundingBox()
+  assert.ok(last.y + last.height <= list.y + list.height + 1)
+  assert.deepEqual(await slider.boundingBox(), rect)
+  assert.deepEqual(await apply.boundingBox(), bottom)
+  await options.evaluate(el => { el.scrollTop = 0 })
   // CAPTURE
   for(let i=0;i<=supported.length;i++){
     await page.touchscreen.tap(rect.x+24+(rect.width-48)*i/supported.length,rect.y+rect.height/2)
@@ -117,6 +140,6 @@ async function test(browser, width, engine) {
   await page.close()
 }
 ;(async()=>{
- const b=await chromium.launch({channel:'chrome'})
+ const b=await chromium.launch({channel:'chrome',ignoreDefaultArgs:['--hide-scrollbars']})
  try{for(const width of [390,320,768,1440])await test(b,width,width===320||width===1440?'claude':'codex')}finally{await b.close()}
 })()

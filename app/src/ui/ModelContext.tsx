@@ -144,7 +144,7 @@ export function ModelSheet(props: {
           {current && levels.length > 0 && (
             <EffortSlider levels={levels} value={effort} model={shortName(current)} disabled={busy} onChange={setEffort} />
           )}
-          <div class="choice-list" role="radiogroup" aria-label="Модель">
+          <div class="choice-list model-options" role="radiogroup" aria-label="Модель">
             {models.map((m) => {
               const hint = modelHint(m);
               return (
