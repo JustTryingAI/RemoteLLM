@@ -60,6 +60,10 @@
   --status-error-bg: #fdeceb;
   --status-online: #64ec9b;
   --status-online-ring: rgb(25 113 69 / 22%);
+  --ring-gold: #dab300;
+  --ring-orange: #ef8520;
+  --ring-coral: #ed5525;
+  --ring-red: #d32b32;
   --code-bg: #eef2f6;
   --code-text: #2b3a4a;
   --overlay: rgb(30 42 54 / 40%);
@@ -94,6 +98,10 @@
   --status-error-bg: #3b2122;
   --status-online: #64ec9b;
   --status-online-ring: rgb(25 113 69 / 22%);
+  --ring-gold: #f5ce38;
+  --ring-orange: #ff9a3c;
+  --ring-coral: #ff6a3d;
+  --ring-red: #ff4049;
   --code-bg: #0f171f;
   --code-text: #d5e1ec;
   --overlay: rgb(0 0 0 / 60%);
@@ -541,8 +549,6 @@ a { color: inherit; }
   font-size: 12px; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums;
 }
 .context-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.context-ring { --ring-gold: #dab300; --ring-red: #d32b32; }
-[data-theme="dark"] .context-ring { --ring-gold: #f5ce38; --ring-red: #ff4049; }
 .context-ring__arc {
   stroke: var(--accent);
   stroke: color-mix(in oklch shorter hue, var(--from), var(--to) var(--mix));
@@ -820,28 +826,6 @@ a { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
-
-/* Дорожка и бегунок в одной ячейке. Работает и с обычным button[role=switch]. */
-.choice[role="switch"][aria-checked] {
-  display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center;
-  transition: background-color var(--duration-normal) var(--ease), border-color var(--duration-normal) var(--ease);
-}
-.choice[role="switch"] .choice__body { grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; }
-.choice[role="switch"][aria-checked]::before,
-.choice[role="switch"][aria-checked]::after {
-  content: ""; grid-area: 1 / 2; border-radius: var(--radius-pill); pointer-events: none;
-}
-.choice[role="switch"][aria-checked]::after {
-  width: 40px; height: 24px; background: var(--text-muted);
-  transition: background-color 220ms var(--ease);
-}
-.choice[role="switch"][aria-checked="true"]::after { background: var(--accent); }
-.choice[role="switch"][aria-checked]::before {
-  width: 16px; height: 16px; margin-left: 4px; z-index: 1; background: var(--surface);
-  box-shadow: var(--shadow-soft); transition: transform 220ms var(--ease);
-}
-.choice[role="switch"][aria-checked="true"]::before { transform: translateX(16px); }
-.choice[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .sound-row { border-radius: var(--radius-lg); border: 1px solid var(--border); padding: var(--space-3) var(--space-4) var(--space-1); }
 .sound-row__choice { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: var(--space-2); }

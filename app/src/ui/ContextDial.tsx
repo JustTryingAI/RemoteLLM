@@ -10,7 +10,7 @@ const number = new Intl.NumberFormat('ru-RU');
 function Ring({ summary }: { summary?: ContextSummary }) {
   const value = summary?.percentage;
   const pct = summary?.maxTokens ? Math.min(100, 100 * summary.totalTokens / summary.maxTokens) : 0;
-  const colors = ['var(--accent)', 'var(--ring-gold)', '#ef8520', '#ed5525', 'var(--ring-red)'];
+  const colors = ['var(--accent)', 'var(--ring-gold)', 'var(--ring-orange)', 'var(--ring-coral)', 'var(--ring-red)'];
   const position = Math.min(4, Math.max(0, (pct - 50) / 10));
   const index = Math.min(3, Math.floor(position));
   const style = {
