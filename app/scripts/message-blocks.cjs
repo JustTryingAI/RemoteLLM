@@ -29,7 +29,8 @@ async function run(engine) {
   const api = createApi(cfg, store, runtime, media)
   const server = createServer(api)
   const { WebSocketServer } = require('../../server/node_modules/ws')
-  new WebSocketServer({ server }).on('connection', socket => socket.once('message', raw => {
+  const sockets = new WebSocketServer({ server })
+  sockets.on('connection', socket => socket.once('message', raw => {
     if (JSON.parse(raw).token === cfg.token) socket.send(JSON.stringify({ type: 'hello' }))
   }))
   server.listen(0, '127.0.0.1')
@@ -75,7 +76,7 @@ async function run(engine) {
       const blocks=page.locator('.message-block')
       await blocks.nth(2).waitFor()
       await page.waitForTimeout(380)
-      assert.equal(await blocks.count(),3)
+      assert.equal(await blocks.count(),width===390?3:5)
       await blocks.nth(2).locator('.hljs-keyword').first().waitFor()
       assert.equal(await blocks.first().getAttribute('data-language'),null)
       assert.equal(await blocks.first().locator('button').count(),1)
@@ -109,6 +110,45 @@ async function run(engine) {
         assert.equal(await height(),small)
         assert.equal(await copies.count(),1)
         assert.equal(await toggle.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)')
+      }
+      if (width===390) {
+        const send = event => {
+          for (const ws of sockets.clients) ws.send(JSON.stringify({chatId:chat.id,...event}))
+        }
+        let text=''
+        const push = part => { text+=part; send({type:'delta',text:part}) }
+        push('> '+quote.replaceAll('\n','\n> ')+'\n\n~~~python\n'+code+'\n')
+        const live=page.locator('.bubble:has(.stream__cursor)')
+        const toggles=live.locator('.block-toggle')
+        await toggles.nth(1).waitFor()
+        const control=await toggles.first().elementHandle()
+        const preview=live.locator('pre .block-frame')
+        const before=await preview.evaluate(e=>e.offsetHeight)
+        const stream=async (start,end)=>{
+          for(let i=start;i<=end;i++){
+            push('print('+i+')\n')
+            await page.waitForTimeout(25)
+          }
+        }
+        await Promise.all([stream(1,16),toggles.first().tap()])
+        assert.equal(await preview.evaluate(e=>e.offsetHeight),before)
+        assert.ok(await control.evaluate(el=>el.isConnected),'stream replaced the toggle')
+        assert.equal(await toggles.first().getAttribute('aria-expanded'),'true')
+        await Promise.all([stream(17,36),toggles.nth(1).tap()])
+        assert.ok(await preview.evaluate(e=>e.offsetHeight)>before)
+        assert.equal(await toggles.nth(1).getAttribute('aria-expanded'),'true')
+        await Promise.all([stream(37,56),toggles.nth(1).tap()])
+        assert.equal(await preview.evaluate(e=>e.offsetHeight),before)
+        push('~~~\n\nГотово')
+        await page.waitForTimeout(350)
+        assert.equal(await toggles.nth(1).getAttribute('aria-expanded'),'false')
+        send({type:'entry',entry:add(text)})
+        await live.waitFor({state:'detached'})
+        assert.ok(await control.evaluate(el=>el.isConnected && el.getAttribute('aria-expanded')==='true'),'lost expanded quote on final entry')
+        assert.equal(await blocks.last().locator('.block-toggle').getAttribute('aria-expanded'),'false')
+        await blocks.last().locator('.block-copy').tap()
+        assert.ok((await page.evaluate(()=>window.copied)).endsWith('print(56)'))
+        console.log('stream: toggle identity, state, final entry and copy OK')
       }
       await page.evaluate(()=>window.deny=true)
       await blocks.first().locator('.block-copy').tap()

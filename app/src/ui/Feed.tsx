@@ -72,11 +72,11 @@ const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string
 });
 
 /** Ответ Claude и картинки, пути к которым он упомянул. */
-function AssistantItem({ chatId, text }: { chatId: string; text: string }) {
-  const images = useMemo(() => imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text]);
+function AssistantItem({ chatId, text, cursor }: { chatId: string; text: string; cursor?: boolean }) {
+  const images = useMemo(() => cursor ? [] : imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text, cursor]);
   return (
     <>
-      <ClaudeBubble text={text} />
+      <ClaudeBubble text={text} cursor={cursor} />
       <ImageStrip items={images} hideMissing />
     </>
   );
@@ -408,6 +408,7 @@ export function Feed(props: {
     type: 'assistant', entry: { kind: 'assistant', seq: -1, at: '', ...props.streaming },
   } : undefined;
   if (pending) placeReply(items, pending);
+  let answer = 0;
   let prevDay = '';
   return (
     <div class="feed">
@@ -448,8 +449,7 @@ export function Feed(props: {
             );
             break;
           case 'assistant':
-            body = item === pending ? <ClaudeBubble text={item.entry.text} cursor />
-              : <AssistantItem chatId={props.chatId} text={item.entry.text} />;
+            body = <AssistantItem chatId={props.chatId} text={item.entry.text} cursor={item === pending} />;
             break;
           case 'actions':
             body = (
@@ -485,7 +485,7 @@ export function Feed(props: {
             break;
         }
         return (
-          <Fragment key={item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
+          <Fragment key={item.type === 'assistant' ? `${props.chatId}:a${answer++}` : item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
             {datePill}
             {body}
             {canContinue && item === lastItem && <ContinueButton onContinue={props.onContinue!} />}
