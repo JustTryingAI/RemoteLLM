@@ -431,3 +431,41 @@ test('codexPath из config.json: свой путь к CLI и подсказка
   assert.match(err.message, /codexPath/);
   assert.ok(!err.message.includes(missing), 'путь с именем пользователя не уходит в чат');
 });
+
+test('trust refresh happens between turns and never drops the queued prompt', timeout, async t => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'hook-refresh-'));
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const p = session(t);
+  p.s.send('first', []);
+  await p.open();
+  await p.start('a');
+  writeFileSync(join(home, 'config.toml'), '[hooks.state.demo]\nenabled=false\n');
+  p.s.send('queued', []);
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const refresh = await p.next('config/batchWrite');
+  assert.deepEqual(refresh.params, { edits: [], reloadUserConfig: true });
+  assert.equal(p.ends[0].queued, true);
+  p.send({ id: refresh.id, result: { status: 'ok' } });
+  assert.deepEqual((await p.start('b')).input, [{ type: 'text', text: 'queued' }]);
+  p.event('turn/completed', { turn: { id: 'b', status: 'completed' } });
+  p.s.send('unchanged', []);
+  await p.start('c');
+  writeFileSync(join(home, 'hooks.json'), '{}');
+  p.s.send('stop', []);
+  p.event('turn/completed', { turn: { id: 'c', status: 'completed' } });
+  const last = await p.next('config/batchWrite');
+  await p.s.interrupt();
+  p.send({ id: last.id, result: { status: 'ok' } });
+  for (let i = 0; i < 50 && p.ends.length < 4; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(p.ends[3]?.subtype, 'interrupted');
+  assert.equal(p.messages.length, 0);
+});

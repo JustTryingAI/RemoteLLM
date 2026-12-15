@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { HttpError } from '../../errors.js';
 import { Rpc, type Launch } from './rpc.js';
@@ -66,4 +68,16 @@ export async function projectHooks(run: Launch, cwd: string, change?: HookChange
     rpc.close(0);
     await done;
   }
+}
+
+// Правки из интерфейса RemoteLLM, другого клиента Codex или редактора.
+// Не читаем пользовательский TOML и не переносим доверие между путями.
+export function hookConfigVersion(cwd: string): string {
+  const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+  return [home, path.join(cwd, '.codex')].flatMap(dir =>
+    ['config.toml', 'hooks.json'].map(name => {
+      const file = statSync(path.join(dir, name), { bigint: true, throwIfNoEntry: false });
+      return file ? `${file.ino}:${file.mtimeNs}:${file.ctimeNs}:${file.size}` : '-';
+    })
+  ).join('|');
 }

@@ -90,7 +90,7 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
         {error && refresh}
         <div class="hook-row hook-trust">
           <div><strong>Доверять команде</strong>
-            <span class="choice__hint" aria-live="polite">{busy ? 'Сохранение…' : status(details)} · со следующей сессии</span>
+            <span class="choice__hint" aria-live="polite">{busy ? 'Сохранение…' : status(details)} · со следующего хода</span>
           </div>
           <TrustSwitch label="Доверять команде" disabled={disabled} checked={trusted(details)}
             change={enable => void load([details], enable)} />
@@ -110,7 +110,7 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
         <TrustSwitch label="Доверить все" checked={count === hooks.length} disabled={disabled}
           change={enable => void load(hooks.filter(h => trusted(h) !== enable), enable)} />
       </div>}
-      <p class="sheet__note">Включение разрешает Codex автоматически запускать команды этого проекта с новой сессии.
+      <p class="sheet__note">Включение разрешает Codex автоматически запускать команды этого проекта со следующего хода.
         Выключение отзывает доверие. Перед включением проверьте команды и вызываемые файлы.</p>
       {notice}
       {!hooks.length && !busy && !error && <p class="hint">В этом проекте нет доступных командных хуков.</p>}

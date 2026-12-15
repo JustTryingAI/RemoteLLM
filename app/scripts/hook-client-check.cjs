@@ -130,6 +130,34 @@ stream_max_retries=0
   assert.equal(alt.trusted,false)
   assert.equal(trusted.trusted,true)
   await turn('codex','v1')
+  // Отдельный процесс меняет доверие, уже открытый диалог видит это между ходами.
+  toolStep=2
+  const runtime=new Runtime(cfg,store,media,()=>{})
+  const chat=runtime.createChat('a','Live')
+  const configFile=path.join(codex,'config.toml')
+  async function sameChat(expected){
+    const count=records().length,seq=chat.lastSeq
+    const before=fs.readFileSync(configFile,'utf8')
+    const stamp=fs.statSync(configFile).mtimeMs
+    await runtime.send(chat.id,'Check live hook',[])
+    for(let i=0;i<200&&!store.entries(chat.id,seq).some(e=>e.kind==='result');i++)await wait(100)
+    assert.ok(store.entries(chat.id,seq).some(e=>e.kind==='result'&&e.ok))
+    assert.equal(records().length-count,expected)
+    assert.equal(fs.readFileSync(configFile,'utf8'),before)
+    assert.equal(fs.statSync(configFile).mtimeMs,stamp)
+  }
+  try{
+    await sameChat(1)
+    const thread=chat.sessionId
+    const session=runtime.live.get(chat.id).session
+    for(const enabled of [false,true]){
+      await projectHooks(launch,project,{key:first.key,hash:first.hash,enabled})
+      await sameChat(enabled?1:0)
+      assert.equal(chat.sessionId,thread)
+      assert.equal(runtime.live.get(chat.id).session,session)
+    }
+    console.log('Same process and thread: 1 -> 0 -> 1, config unchanged by reload')
+  }finally{runtime.shutdown();await wait(500);toolStep=0}
   spec.path=lower(project)
   await turn('codex',null)
   await projectHooks(launch,project,{key:first.key,hash:first.hash,enabled:false})
