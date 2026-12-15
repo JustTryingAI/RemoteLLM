@@ -375,6 +375,15 @@ a { color: inherit; }
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
 }
 .choice--on { border-color: var(--accent); background: var(--accent-soft); }
+.choice[role="switch"] { align-items: center; }
+.choice[role="switch"] .choice__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.choice[role="switch"]::after {
+  content: ""; flex: none; width: 40px; height: 24px; border-radius: var(--radius-pill);
+  background: radial-gradient(circle at 12px 50%, var(--surface) 8px, transparent 9px) var(--text-muted);
+}
+.choice[role="switch"][aria-checked="true"]::after {
+  background: radial-gradient(circle at 28px 50%, var(--surface) 8px, transparent 9px) var(--accent);
+}
 .choice__radio {
   width: 22px; height: 22px; flex: none; margin-top: 1px; border-radius: 50%;
   border: 2px solid var(--border-strong); display: grid; place-items: center; background: var(--surface);

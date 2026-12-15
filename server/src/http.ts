@@ -177,6 +177,13 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         const id = params[0];
         const b = obj(body);
         runtime.chat(id);
+        if (b.confirmations !== undefined) {
+          const prefs = obj(b.confirmations);
+          if (typeof prefs.double !== 'boolean' || typeof prefs.scroll !== 'boolean') {
+            throw new HttpError(400, 'Укажите оба параметра подтверждения команд');
+          }
+          store.setConfirmations(runtime.chat(id).projectId, { double: prefs.double, scroll: prefs.scroll });
+        }
         const title = optString(b.title, 'title');
         if (title !== undefined) store.update(id, { title: title.trim() || 'Без названия' });
         if (b.permissionMode !== undefined) {

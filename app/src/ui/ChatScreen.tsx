@@ -1,3 +1,4 @@
+import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -28,7 +29,7 @@ function ChatMenu({
   onContext: () => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'menu' | 'rename' | 'about'>('menu');
+  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'commands'>('menu');
   const [models, setModels] = useState<ModelInfo[]>();
   useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
   const [title, setTitle] = useState(chat.title);
@@ -46,6 +47,7 @@ function ChatMenu({
     }
   }
 
+  if (view === 'commands') return <CommandSettings chat={chat} onClose={onClose} />;
   if (view === 'rename')
     return (
       <Sheet title="Переименовать" onClose={onClose}>
@@ -99,6 +101,13 @@ function ChatMenu({
           <span class="menu__text">
             Режим разрешений
             <span class="menu__value">{chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" onClick={() => setView('commands')}>
+          <Icon name="terminal" />
+          <span class="menu__text">Подтверждение команд
+            <span class="menu__value">{chat.confirmations?.double === false ? 'Одно нажатие' : 'Два нажатия'}</span>
           </span>
           <Icon name="chevron" />
         </button>
@@ -495,6 +504,7 @@ export function ChatScreen({ id }: { id: string }) {
             key={perms[0].requestId}
             perm={perms[0]}
             agent={agent}
+            confirmations={chat.confirmations}
             index={0}
             total={perms.length}
             offline={offline}

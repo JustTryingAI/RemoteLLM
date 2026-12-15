@@ -25,6 +25,7 @@ export type Chat = {
     model?: string | null;
     effort?: EffortLevel | null;
   };
+  confirmations?: { double: boolean; scroll: boolean };
   id: string;
   projectId: string;
   title: string;

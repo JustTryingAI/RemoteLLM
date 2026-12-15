@@ -182,6 +182,8 @@ async function patchChat(
 // --- Действия ------------------------------------------------------------------
 
 export const actions = {
+  setConfirmations: async (id: string, confirmations: NonNullable<Chat['confirmations']>) =>
+    putChat(await api.patchChat(id, { confirmations })),
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {

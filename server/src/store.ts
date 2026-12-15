@@ -12,6 +12,7 @@ export type Chat = {
     model?: string | null;
     effort?: EffortLevel | null;
   };
+  confirmations?: { double: boolean; scroll: boolean };
   id: string;
   projectId: string;
   /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */
@@ -145,6 +146,13 @@ export class Store {
     return this.chats.get(id);
   }
 
+  setConfirmations(projectId: string, value: NonNullable<Chat['confirmations']>): void {
+    const chats = [...this.chats.values()].filter(c => c.projectId === projectId);
+    for (const chat of chats) chat.confirmations = value;
+    this.persist();
+    for (const chat of chats) this.listeners.onChat(chat);
+  }
+
   findBySession(sessionId: string): Chat | undefined {
     for (const chat of this.chats.values()) if (chat.sessionId === sessionId) return chat;
     return undefined;
@@ -162,6 +170,7 @@ export class Store {
     const chat: Chat = {
       id: randomUUID(),
       projectId: input.projectId,
+      confirmations: [...this.chats.values()].find(c => c.projectId === input.projectId)?.confirmations,
       engine: input.engine,
       title: input.title,
       sessionId: input.sessionId ?? randomUUID(),
