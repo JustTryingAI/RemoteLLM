@@ -87,6 +87,7 @@ export function ImageStrip(props: { items: ImageItem[]; hideMissing?: boolean; a
 
 type Point = { x: number; y: number };
 const clamp = (n: number, max: number) => Math.min(max, Math.max(-max, n));
+const FINE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
 
 /** Масштабируем относительно середины щипка. После отпускания одного пальца остаётся панорамирование. */
 export function ImageViewer(props: { src: string; alt: string; onClose: () => void }) {
@@ -106,6 +107,33 @@ export function ImageViewer(props: { src: string; alt: string; onClose: () => vo
     img.style.transform = `translate3d(${view.current.x}px,${view.current.y}px,0) scale(${scale})`;
     setZoom(scale > 1);
   }
+  /** Увеличение до натурального размера картинки, но не меньше чем вдвое. */
+  function fullScale() {
+    const img = image.current!;
+    return Math.max(2, img.offsetWidth ? img.naturalWidth / img.offsetWidth : 0);
+  }
+  /** Масштаб, при котором точка (cx, cy) от центра сцены остаётся на месте. */
+  function zoomAt(target: number, cx: number, cy: number) {
+    const { scale, x, y } = view.current;
+    target = Math.max(1, Math.min(Math.max(8, fullScale()), target));
+    transform(target, cx + (x - cx) * target / scale, cy + (y - cy) * target / scale);
+  }
+  function fromCenter(clientX: number, clientY: number) {
+    const rect = stage.current!.getBoundingClientRect();
+    return [clientX - rect.left - rect.width / 2, clientY - rect.top - rect.height / 2] as const;
+  }
+  useEffect(() => {
+    // На ПК колесо мыши (и щипок тачпада) увеличивает вокруг курсора. Обработчик не пассивный,
+    // чтобы не прокручивать и не масштабировать страницу под просмотром.
+    const el = stage.current!;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomAt(view.current.scale * Math.exp(-step * 0.002), ...fromCenter(e.clientX, e.clientY));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, []);
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     const obs = new ResizeObserver(() => {
@@ -140,7 +168,7 @@ export function ImageViewer(props: { src: string; alt: string; onClose: () => vo
     const before = Math.hypot(old.x - other.x, old.y - other.y);
     if (before < 1) return;
     const after = Math.hypot(next.x - other.x, next.y - other.y);
-    const target = Math.max(1, Math.min(8, scale * after / before));
+    const target = Math.max(1, Math.min(Math.max(8, fullScale()), scale * after / before));
     const box = stage.current!.getBoundingClientRect();
     const cx = (old.x + other.x - box.width) / 2 - box.left;
     const cy = (old.y + other.y - box.height) / 2 - box.top;
@@ -150,9 +178,9 @@ export function ImageViewer(props: { src: string; alt: string; onClose: () => vo
   function end(e: PointerEvent) {
     if (!fingers.current.delete(e.pointerId)) return;
     if (e.type === 'pointerup' && tap.current && !fingers.current.size) {
-      const rect = stage.current!.getBoundingClientRect();
+      // Нажатие увеличивает до натурального размера в точке нажатия, повторное — сбрасывает.
       if (view.current.scale > 1) transform(1, 0, 0);
-      else transform(2, rect.left + rect.width / 2 - e.clientX, rect.top + rect.height / 2 - e.clientY);
+      else zoomAt(fullScale(), ...fromCenter(e.clientX, e.clientY));
     }
     tap.current = null;
   }
@@ -173,7 +201,9 @@ export function ImageViewer(props: { src: string; alt: string; onClose: () => vo
         onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
         <img ref={image} src={props.src} alt={props.alt} draggable={false} />
       </div>
-      <p class="viewer__hint">{zoom ? 'Перемещайте одним пальцем · тап для сброса' : 'Разведите пальцы или нажмите для увеличения'}</p>
+      <p class="viewer__hint">{FINE_POINTER
+        ? (zoom ? 'Перетаскивайте мышью · колесо меняет масштаб · нажмите для сброса' : 'Нажмите или прокрутите колесо для увеличения')
+        : (zoom ? 'Перемещайте одним пальцем · тап для сброса' : 'Разведите пальцы или нажмите для увеличения')}</p>
     </div>
   );
 }

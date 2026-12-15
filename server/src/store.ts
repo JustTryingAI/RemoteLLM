@@ -129,9 +129,14 @@ export class Store {
   constructor(dataDir: string, private readonly listeners: Listeners) {
     this.toolsFile = path.join(dataDir, 'tool-settings.json');
     if (existsSync(this.toolsFile)) {
-      const settings = JSON.parse(readFileSync(this.toolsFile, 'utf8'));
-      this.previews = settings.codexImagePreviews !== false;
-      if (isImageScope(settings.codexImageScope)) this.imageScope = settings.codexImageScope;
+      try {
+        const settings = JSON.parse(readFileSync(this.toolsFile, 'utf8'));
+        this.previews = settings?.codexImagePreviews !== false;
+        if (isImageScope(settings?.codexImageScope)) this.imageScope = settings.codexImageScope;
+      } catch (err) {
+        // Испорченный файл настроек не должен мешать запуску — берём значения по умолчанию.
+        console.warn(`tool-settings.json не прочитан, настройки по умолчанию: ${(err as Error).message}`);
+      }
     }
     this.chatsFile = path.join(dataDir, 'chats.json');
     this.entriesDir = path.join(dataDir, 'entries');
@@ -162,9 +167,7 @@ export class Store {
   toolSettings() { return { codexImagePreviews: this.previews, codexImageScope: this.imageScope }; }
 
   setToolPreviews(enabled = this.previews, scope = this.imageScope) {
-    const tmp = this.toolsFile + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ codexImagePreviews: enabled, codexImageScope: scope }), 'utf8');
-    renameSync(tmp, this.toolsFile);
+    writeAtomic(this.toolsFile, JSON.stringify({ codexImagePreviews: enabled, codexImageScope: scope }));
     this.previews = enabled;
     this.imageScope = scope;
     return this.toolSettings();
@@ -276,14 +279,17 @@ export class Store {
   }
 
   private persist(): void {
-    const json = JSON.stringify([...this.chats.values()], null, 1);
-    const tmp = this.chatsFile + '.tmp';
-    try {
-      writeFileSync(tmp, json, 'utf8');
-      renameSync(tmp, this.chatsFile);
-    } catch {
-      // На Windows rename иногда мешает антивирус — пишем напрямую.
-      writeFileSync(this.chatsFile, json, 'utf8');
-    }
+    writeAtomic(this.chatsFile, JSON.stringify([...this.chats.values()], null, 1));
+  }
+}
+
+function writeAtomic(file: string, json: string): void {
+  const tmp = file + '.tmp';
+  try {
+    writeFileSync(tmp, json, 'utf8');
+    renameSync(tmp, file);
+  } catch {
+    // На Windows rename иногда мешает антивирус — пишем напрямую.
+    writeFileSync(file, json, 'utf8');
   }
 }

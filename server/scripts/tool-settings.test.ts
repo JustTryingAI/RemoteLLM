@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,4 +53,14 @@ test('global image preference persists independently of chat', async t => {
     assert.deepEqual(new Store(dir, listeners).toolSettings(), { codexImagePreviews: false, codexImageScope: value });
     await change(true);
   }
+});
+
+test('broken tool settings file falls back to defaults', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'remote-tools-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'tool-settings.json'), '{"codexImagePreviews": fal', 'utf8');
+  const store = new Store(dir, { onChat() {}, onEntry() {} });
+  assert.deepEqual(store.toolSettings(), { codexImagePreviews: true, codexImageScope: 'current' });
+  store.setToolPreviews(false, 'projects');
+  assert.deepEqual(new Store(dir, { onChat() {}, onEntry() {} }).toolSettings(), { codexImagePreviews: false, codexImageScope: 'projects' });
 });
