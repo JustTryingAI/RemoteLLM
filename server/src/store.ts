@@ -12,6 +12,7 @@ export type Chat = {
     model?: string | null;
     effort?: EffortLevel | null;
   };
+  messageMode?: 'queue' | 'steer';
   id: string;
   projectId: string;
   /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */
@@ -50,7 +51,7 @@ export type Chat = {
 
 export type Entry =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
-  | { kind: 'user'; text: string; images?: string[] }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
@@ -111,6 +112,8 @@ function plainText(md: string): string {
 
 export class Store {
   private chats = new Map<string, Chat>();
+  // Все чаты проекта, включая архивные, сохраняются вместе в chats.json.
+  private readonly steerProjects = new Set<string>();
   private readonly chatsFile: string;
   private readonly entriesDir: string;
 
@@ -120,7 +123,13 @@ export class Store {
     mkdirSync(this.entriesDir, { recursive: true });
     if (existsSync(this.chatsFile)) {
       const list = JSON.parse(readFileSync(this.chatsFile, 'utf8')) as Chat[];
-      for (const chat of list) this.chats.set(chat.id, chat);
+      // В старых данных выбор делался по чатам. При разногласиях оставляем очередь.
+      for (const chat of list) if (chat.messageMode === 'steer') this.steerProjects.add(chat.projectId);
+      for (const chat of list) if (chat.messageMode !== 'steer') this.steerProjects.delete(chat.projectId);
+      for (const chat of list) {
+        chat.messageMode = this.steerProjects.has(chat.projectId) ? 'steer' : 'queue';
+        this.chats.set(chat.id, chat);
+      }
     }
   }
 
@@ -145,6 +154,16 @@ export class Store {
     return this.chats.get(id);
   }
 
+  setProjectMessageMode(projectId: string, mode: 'queue' | 'steer'): void {
+    const chats = [...this.chats.values()].filter(c => c.projectId === projectId);
+    if (!chats.length) return;
+    if (mode === 'steer') this.steerProjects.add(projectId);
+    else this.steerProjects.delete(projectId);
+    for (const chat of chats) chat.messageMode = mode;
+    this.persist();
+    for (const chat of chats) this.listeners.onChat(chat);
+  }
+
   findBySession(sessionId: string): Chat | undefined {
     for (const chat of this.chats.values()) if (chat.sessionId === sessionId) return chat;
     return undefined;
@@ -162,6 +181,7 @@ export class Store {
     const chat: Chat = {
       id: randomUUID(),
       projectId: input.projectId,
+      messageMode: this.steerProjects.has(input.projectId) ? 'steer' : 'queue',
       engine: input.engine,
       title: input.title,
       sessionId: input.sessionId ?? randomUUID(),

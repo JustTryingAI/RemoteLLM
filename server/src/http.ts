@@ -54,10 +54,13 @@ function parseAnswers(v: unknown): Record<string, string> | undefined {
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-export type ChatView = Chat & { live: boolean; pendingPermissions: string[]; agent: AgentInfo };
+export type ChatView = Chat & ReturnType<Runtime['steering']> & { live: boolean; pendingPermissions: string[]; agent: AgentInfo };
 
 export function chatView(chat: Chat, runtime: Runtime): ChatView {
-  return { ...chat, live: runtime.isLive(chat.id), pendingPermissions: runtime.pendingFor(chat.id), agent: runtime.agentOf(chat) };
+  return {
+    ...chat, ...runtime.steering(chat), live: runtime.isLive(chat.id),
+    pendingPermissions: runtime.pendingFor(chat.id), agent: runtime.agentOf(chat),
+  };
 }
 
 /** Сравнение токена без утечки по времени. */
@@ -176,7 +179,14 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
       handler: async ({ params, body }) => {
         const id = params[0];
         const b = obj(body);
-        runtime.chat(id);
+        const chat = runtime.chat(id);
+        if (b.messageMode !== undefined) {
+          if (b.messageMode !== 'queue' && b.messageMode !== 'steer') throw new HttpError(400, 'messageMode: queue или steer');
+          if (b.messageMode === 'steer' && !runtime.steering(chat).canSteer) {
+            throw new HttpError(409, 'Движок не поддерживает уточнения');
+          }
+          store.setProjectMessageMode(chat.projectId, b.messageMode);
+        }
         const title = optString(b.title, 'title');
         if (title !== undefined) store.update(id, { title: title.trim() || 'Без названия' });
         if (b.permissionMode !== undefined) {
@@ -211,7 +221,8 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         const b = obj(body);
         const images = parseImages(b.images);
         const text = images.length ? (optString(b.text, 'text', MAX_TEXT) ?? '') : reqString(b.text, 'text', MAX_TEXT);
-        await runtime.send(params[0], text, images);
+        const target = b.steerTarget === undefined ? undefined : reqString(b.steerTarget, 'steerTarget');
+        await runtime.send(params[0], text, images, target);
         return { ok: true };
       },
     },

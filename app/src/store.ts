@@ -173,7 +173,7 @@ function putChat(chat: Chat): Chat {
 /** Изменить чат на сервере; в демо-режиме — только локально. */
 async function patchChat(
   chatId: string,
-  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'archived' | 'unread'>,
+  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'messageMode' | 'archived' | 'unread'>,
 ): Promise<Chat> {
   if (state.demo) return putChat({ ...state.chats[chatId], ...patch });
   return putChat(await api.patchChat(chatId, patch));
@@ -202,7 +202,9 @@ export const actions = {
   markRead: async (chatId: string) => {
     if (state.chats[chatId]?.unread) await patchChat(chatId, { unread: false });
   },
-  send: (chatId: string, text: string, images: ImageUpload[] = []) => api.send(chatId, text, images),
+  setMessageMode: (id: string, messageMode: 'queue' | 'steer') => patchChat(id, { messageMode }),
+  send: (chatId: string, text: string, images: ImageUpload[] = [], target?: string) =>
+    api.send(chatId, text, images, target),
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),

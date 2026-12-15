@@ -363,6 +363,11 @@ export function Feed(props: {
               </div>
             ) : (
               <>
+                {item.entry.delivery && (
+                  <span class="feed__delivery">
+                    {item.entry.delivery === 'steer' ? 'Передано в текущий ход' : 'Отправлено в очередь'}
+                  </span>
+                )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
                 {item.entry.text && <div class="bubble bubble--me">{item.entry.text}</div>}
               </>

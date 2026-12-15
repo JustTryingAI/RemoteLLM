@@ -25,6 +25,9 @@ export type Chat = {
     model?: string | null;
     effort?: EffortLevel | null;
   };
+  messageMode?: 'queue' | 'steer';
+  canSteer?: boolean;
+  steerTarget?: string;
   id: string;
   projectId: string;
   title: string;
@@ -103,7 +106,7 @@ export type AskQuestion = {
 };
 
 export type Entry =
-  | { kind: 'user'; text: string; images?: string[] }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }

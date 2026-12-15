@@ -170,6 +170,9 @@ export type SessionOptions = {
 export interface EngineSession {
   /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
   configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
+  /** Ключ меняется при смене хода. true означает, что движок принял уточнение именно для target. */
+  readonly steerTarget?: string;
+  steer?(target: string, text: string, images: OutgoingImage[]): Promise<boolean>;
   /** Отправить сообщение. Ответ придёт через SessionEvents. */
   send(text: string, images: OutgoingImage[]): void;
   /** Остановить текущий ход. Движок всё равно должен прислать turnEnd. */
@@ -194,6 +197,7 @@ export interface EngineSession {
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
 export interface Engine {
+  readonly canSteer?: boolean;
   /** Как движок записан в config.json и в чате: 'claude', 'codex'. */
   readonly id: string;
   /** Имя продукта для людей: 'Claude Code'. */
