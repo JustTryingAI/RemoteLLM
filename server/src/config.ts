@@ -5,7 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PERMISSION_MODES, type PermissionMode } from './engine.js';
 
-export type Project = { id: string; name: string; path: string };
+export type Project = {
+  id: string;
+  name: string;
+  path: string;
+  /** Описания команд, привязанные к проверенной версии хука. */
+  hookDescriptions?: Record<string, string>;
+  windowsDriveCase?: Record<string, 'lower' | 'upper'>;
+};
 
 export type Config = {
   /** Адрес, на котором слушает сервер. По умолчанию только этот компьютер. */

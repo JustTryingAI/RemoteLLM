@@ -15,6 +15,16 @@ export function registerDirSource(source: DirSource): void {
   lastScan = 0; // новый источник — пересмотреть при следующем обращении
 }
 
+/** У некоторых движков доверие к хукам зависит от регистра буквы диска. */
+export function engineCwd(project: Project, engine: string, platform = process.platform): string {
+  const cwd = project.path;
+  if (platform !== 'win32' || !/^[A-Za-z]:[\\/]/.test(cwd)) return cwd;
+  const mode = project.windowsDriveCase?.[engine];
+  if (mode === 'lower') return cwd[0].toLowerCase() + cwd.slice(1);
+  if (mode === 'upper') return cwd[0].toUpperCase() + cwd.slice(1);
+  return cwd;
+}
+
 const norm = (p: string) => p.toLowerCase().replace(/[\\/]+$/, '');
 const inside = (p: string, root: string) => norm(p).startsWith(norm(root) + path.sep.toLowerCase());
 

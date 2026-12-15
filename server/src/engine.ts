@@ -194,6 +194,10 @@ export interface EngineSession {
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
 export interface Engine {
+  projectHooks?(cwd: string, change?: { key: string; hash: string; enabled: boolean }): Promise<{
+    key: string; hash: string; title: string; event: string; command: string; matcher?: string;
+    enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>;
+  }[]>;
   /** Как движок записан в config.json и в чате: 'claude', 'codex'. */
   readonly id: string;
   /** Имя продукта для людей: 'Claude Code'. */

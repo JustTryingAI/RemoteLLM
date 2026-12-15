@@ -8,7 +8,7 @@ import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } f
 import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
 import type { Chat, Store } from './store.js';
-import { refreshProjects } from './projects.js';
+import { engineCwd, refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
 const MAX_BODY = 1_000_000;
@@ -117,7 +117,30 @@ function reqString(v: unknown, field: string, max = 200): string {
 export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Media) {
   const view = (c: Chat) => chatView(c, runtime);
 
+  async function hooks(id: string, change?: { key: string; hash: string; enabled: boolean }) {
+    const chat = runtime.chat(id);
+    const engine = runtime.engine(runtime.agentOf(chat).id);
+    if (!engine.projectHooks) throw new HttpError(409, 'Движок не поддерживает управление хуками');
+    const project = runtime.project(chat.projectId);
+    const items = await engine.projectHooks(engineCwd(project, engine.id), change);
+    return items.map(h => ({ ...h, description: project.hookDescriptions?.[h.hash] }));
+  }
+
   const routes: Route[] = [
+    { method: 'GET', pattern: /^\/api\/chats\/([\w-]+)\/hooks$/, handler: ({ params }) => hooks(params[0]) },
+    {
+      method: 'POST',
+      pattern: /^\/api\/chats\/([\w-]+)\/hooks$/,
+      handler: ({ params, body }) => {
+        const b = obj(body);
+        if (typeof b.enabled !== 'boolean' || (b.enabled && b.confirmed !== true)) {
+          throw new HttpError(400, 'Подтвердите доверие к команде');
+        }
+        return hooks(params[0], {
+          key: reqString(b.key, 'key', 4096), hash: reqString(b.hash, 'hash'), enabled: b.enabled,
+        });
+      },
+    },
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,
