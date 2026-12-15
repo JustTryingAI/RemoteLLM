@@ -95,7 +95,7 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
         break;
       case 'assistant':
         group = null;
-        out.push({ type: 'assistant', entry: e });
+        placeReply(out, { type: 'assistant', entry: e });
         break;
       case 'result':
         group = null;
@@ -116,4 +116,19 @@ export function pendingPermissions(entries: StoredEntry[] | undefined, ids: stri
   if (!entries || !ids.length) return [];
   const want = new Set(ids);
   return entries.filter((e): e is E<'permission'> => e.kind === 'permission' && want.has(e.requestId));
+}
+
+// Меняем только порядок показа. Сохранённые seq нужны для дозагрузки записей.
+// Уточнения до первого фрагмента и старые ответы без отметки остаются на месте.
+export function placeReply(items: FeedItem[], reply: Extract<FeedItem, { type: 'assistant' }>) {
+  const start = reply.entry.startedAfterSeq;
+  let index = items.length;
+  if (start !== undefined) {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if ((item.type === 'actions' ? item.key : item.entry.seq) <= start) break;
+      if (item.type === 'user' && item.entry.delivery === 'steer') index = i;
+    }
+  }
+  items.splice(index, 0, reply);
 }

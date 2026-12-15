@@ -28,12 +28,32 @@ function ChatMenu({
   onContext: () => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'menu' | 'rename' | 'about'>('menu');
+  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery'>('menu');
   const [models, setModels] = useState<ModelInfo[]>();
   useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
   const [title, setTitle] = useState(chat.title);
   const [error, setError] = useState('');
   const busy = chat.status === 'working' || chat.status === 'waiting';
+
+  const [savingMode, setSavingMode] = useState(false);
+  const online = useApp(s => s.conn === 'online');
+  const mode = chat.messageMode ?? 'queue';
+
+  const [picked, setPicked] = useState(mode);
+
+  async function chooseMode() {
+    if (picked === mode) return onClose();
+    setSavingMode(true);
+    setError('');
+    try {
+      await actions.setMessageMode(chat.id, picked);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить режим');
+    } finally {
+      setSavingMode(false);
+    }
+  }
 
   async function rename(e: Event) {
     e.preventDefault();
@@ -45,6 +65,34 @@ function ChatMenu({
       setError(err instanceof Error ? err.message : String(err));
     }
   }
+
+  if (view === 'delivery')
+    return (
+      <Sheet title="Обработка последующих сообщений" onClose={onClose}>
+        <div class="choice-list" role="radiogroup" aria-label="Обработка последующих сообщений">
+          {(['queue', 'steer'] as const).map(value => (
+            <button type="button" key={value} role="radio" aria-checked={picked === value}
+              class={picked === value ? 'choice choice--on' : 'choice'} onClick={() => setPicked(value)}>
+              <span class="choice__radio" aria-hidden="true" />
+              <span class="choice__body">
+                <span class="choice__title">{value === 'queue' ? 'Поставить в очередь' : 'Скорректировать'}</span>
+                <span class="choice__hint">{value === 'queue'
+                  ? 'Отправить после завершения текущей задачи.'
+                  : 'Сообщение появится в чате сразу. Агент прочитает его после текущего шага.'}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <p class="sheet__note">Для всех чатов проекта. Когда агент свободен, сообщение начнёт новую задачу.</p>
+        {error && <p class="form-error" role="alert">{error}</p>}
+        <div class="sheet__actions">
+          <button type="button" class="btn" onClick={onClose}>Отмена</button>
+          <button type="button" class="btn btn--primary" disabled={!online || savingMode} onClick={chooseMode}>
+            {savingMode ? 'Применяю…' : 'Применить'}
+          </button>
+        </div>
+      </Sheet>
+    );
 
   if (view === 'rename')
     return (
@@ -101,6 +149,15 @@ function ChatMenu({
             <span class="menu__value">{chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}</span>
           </span>
           <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" disabled={!chat.canSteer}
+          onClick={() => { setPicked(mode); setError(''); setView('delivery'); }}>
+          <Icon name="send" />
+          <span class="menu__text">
+            Обработка последующих сообщений
+            <span class="menu__value">{chat.canSteer && mode === 'steer' ? 'Скорректировать' : 'Поставить в очередь'}</span>
+          </span>
+          {chat.canSteer && <Icon name="chevron" />}
         </button>
         <button type="button" class="menu__item" onClick={onModel}>
           <Icon name="chip" />
@@ -186,10 +243,14 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const working = chat.status === 'working' || chat.status === 'waiting';
   const files = useAttachments();
   const hasDraft = !!text.trim() || files.items.length > 0;
-  const canSend = hasDraft && !sending && !offline && !files.busy;
-  // Одна кнопка справа: пока Claude работает и поле пустое — это «Стоп»,
-  // как только что-то набрано — «Отправить» (сообщение встанет в очередь).
+  const preferSteer = chat.canSteer && chat.messageMode === 'steer';
+  const steering = working && preferSteer;
+  const canSend = hasDraft && !sending && !offline && !files.busy && (!steering || !!chat.steerTarget);
+
+  // Одна кнопка справа: пока агент работает и поле пустое — это «Стоп»,
+  // как только что-то набрано — «Отправить».
   const showStop = working && !hasDraft && !files.busy;
+  const sendLabel = steering ? 'Скорректировать' : working ? 'Поставить в очередь' : 'Отправить';
 
   useEffect(() => {
     if (text) localStorage.setItem(draftKey(chat.id), text);
@@ -214,7 +275,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
     setSending(true);
     setError('');
     try {
-      await actions.send(chat.id, value, files.uploads);
+      await actions.send(chat.id, value, files.uploads, steering ? chat.steerTarget : undefined);
       onSent?.();
       setText(''); // очищаем только после того, как ноутбук принял
       files.clear();
@@ -248,17 +309,18 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
       )}
       <AttachmentStrip items={files.items} busy={files.busy} onRemove={files.remove} />
       {offline && text && <p class="composer__note">Черновик сохранён на телефоне</p>}
-      {working && hasDraft && (
-        <p class="composer__note">Встанет в очередь · очисти поле для «Стоп»</p>
+      {steering && !chat.steerTarget && hasDraft && (
+        <p class="composer__note">Ход недоступен. Дождитесь начала работы или выберите очередь в меню ⋮.</p>
       )}
       <div class="composer__row">
         <div class="composer__field">
-          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline} count={files.items.length} />
+          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline || sending} count={files.items.length} />
           <textarea
             ref={ref}
             class="composer__input"
             rows={1}
-            placeholder={working ? 'В очередь…' : 'Следующая задача…'}
+            disabled={sending}
+            placeholder={steering ? 'Скорректировать…' : working ? 'В очередь…' : 'Следующая задача…'}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
             onPaste={(e) => {
@@ -281,8 +343,8 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
         <button
           type="button"
           class={showStop ? 'composer__send composer__send--stop' : 'composer__send'}
-          aria-label={showStop ? (stopping ? 'Останавливаем' : 'Стоп') : working ? 'Отправить в очередь' : 'Отправить'}
-          title={showStop ? 'Стоп' : 'Отправить'}
+          aria-label={showStop ? (stopping ? 'Останавливаем' : 'Стоп') : sendLabel}
+          title={showStop ? 'Стоп' : sendLabel}
           disabled={showStop ? stopping || offline : !canSend}
           onClick={showStop ? stop : send}
         >
@@ -306,7 +368,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
 export function ChatScreen({ id }: { id: string }) {
   const chat = useApp((s) => s.chats[id]);
   const entries = useApp((s) => s.entries[id]);
-  const streaming = useApp((s) => s.streaming[id] ?? '');
+  const streaming = useApp((s) => s.streaming[id]);
   const activity = useApp((s) => s.activity[id] ?? null);
   const conn = useApp((s) => s.conn);
   const projectName = useApp((s) => s.projects.find((p) => p.id === chat?.projectId)?.name ?? chat?.projectId ?? '');

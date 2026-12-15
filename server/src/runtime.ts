@@ -46,7 +46,7 @@ export type AgentInfo = {
 };
 
 export type ServerEvent =
-  | { type: 'delta'; chatId: string; text: string }
+  | { type: 'delta'; chatId: string; text: string; startedAfterSeq?: number }
   | { type: 'activity'; chatId: string; status: string | null };
 
 /** Открытая сессия движка для одного чата. */
@@ -168,11 +168,33 @@ export class Runtime {
     return this.store.create({ projectId, engine: engine.id, title: title?.trim() || DEFAULT_TITLE, permissionMode });
   }
 
-  async send(chatId: string, text: string, images: OutgoingImage[] = []): Promise<void> {
+  steering(chat: Chat) {
+    return {
+      canSteer: !!this.engineOf(chat).canSteer,
+      steerTarget: this.live.get(chat.id)?.session.steerTarget,
+    };
+  }
+
+  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string): Promise<void> {
     const chat = this.chat(chatId);
     if (chat.archived) throw new HttpError(409, 'Чат в архиве — сначала верни его из архива');
 
     let live = this.live.get(chatId);
+    const busy = chat.status === 'working' || chat.status === 'waiting';
+    if (target !== undefined) {
+      // Не запускать новый ход и не перенаправлять уточнение в очередь при гонке с завершением.
+      if (!this.engineOf(chat).canSteer || !live?.session.steer) {
+        throw new HttpError(409, 'Уточнение недоступно. Проверьте ход или выберите очередь');
+      }
+      if (!busy || live.closing || live.interrupted || live.session.steerTarget !== target) {
+        throw new HttpError(409, 'Ход уже сменился. Отправьте сообщение отдельно');
+      }
+      const saved = images.map((img) => this.media.save(img.data, img.type));
+      const accepted = await live.session.steer(target, text, images);
+      if (!accepted) throw new HttpError(409, 'Ход недоступен. Повторите позже или выберите очередь');
+      this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...(saved.length ? { images: saved } : {}) });
+      return;
+    }
     if (live?.closing) {
       await live.session.done.catch(() => undefined);
       live = this.live.get(chatId);
@@ -182,7 +204,9 @@ export class Runtime {
     if (chat.status !== 'working' && chat.status !== 'waiting') live.interrupted = false;
 
     const ids = images.map((img) => this.media.save(img.data, img.type));
-    this.store.append(chatId, { kind: 'user', text, ...(ids.length ? { images: ids } : {}) });
+    this.store.append(chatId, {
+      kind: 'user', text, ...(busy ? { delivery: 'queue' as const } : {}), ...(ids.length ? { images: ids } : {}),
+    });
     if (chat.title === DEFAULT_TITLE) {
       const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? 'Картинка' : '');
       this.store.update(chatId, { title: title || DEFAULT_TITLE });
@@ -465,6 +489,8 @@ export class Runtime {
     const chatId = chat.id;
     const live: Live = { closing: false } as Live;
 
+    // seq задаёт порядок записи в журнал, ответ начинается раньше, при первой дельте.
+    let startedAfterSeq: number | undefined;
     const events: SessionEvents = {
       started: (info) =>
         this.store.update(chatId, {
@@ -474,8 +500,17 @@ export class Runtime {
           ...(info.apiKeySource ? { apiKeySource: info.apiKeySource } : {}),
           ...(info.auth ? { auth: info.auth } : {}),
         }),
-      entry: (entry) => this.store.append(chatId, entry),
-      delta: (text) => this.emit({ type: 'delta', chatId, text }),
+      entry: (entry) => {
+        if (entry.kind === 'assistant' && startedAfterSeq !== undefined) {
+          this.store.append(chatId, { ...entry, startedAfterSeq });
+        } else this.store.append(chatId, entry);
+        if (entry.kind === 'assistant' || entry.kind === 'error' || entry.kind === 'result') startedAfterSeq = undefined;
+      },
+      delta: (text) => {
+        if (!text) return;
+        startedAfterSeq ??= chat.lastSeq;
+        this.emit({ type: 'delta', chatId, text, startedAfterSeq });
+      },
       activity: (status) => this.emit({ type: 'activity', chatId, status }),
       model: (model) => {
         if (model !== this.store.get(chatId)?.model) this.store.update(chatId, { model });
@@ -486,6 +521,7 @@ export class Runtime {
         return Promise.resolve({ decision: 'deny', always: false });
       },
       turnEnd: (r, queued) => {
+        startedAfterSeq = undefined;
         if (this.live.get(chatId) !== live) return;
         const stopped = !!live.interrupted;
         live.interrupted = false;

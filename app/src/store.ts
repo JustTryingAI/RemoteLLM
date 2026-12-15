@@ -9,7 +9,7 @@ export type State = {
   /** Лента чата — загружается, когда чат открыли. */
   entries: Record<string, StoredEntry[] | undefined>;
   /** Текст ответа, который агент набирает прямо сейчас. */
-  streaming: Record<string, string>;
+  streaming: Record<string, { text: string; startedAfterSeq?: number } | undefined>;
   /** Служебная активность, например «compacting». */
   activity: Record<string, string | null>;
   loaded: boolean;
@@ -152,7 +152,10 @@ function handleEvent(ev: ServerEvent): void {
       return;
     }
     case 'delta':
-      set((s) => ({ streaming: { ...s.streaming, [ev.chatId]: (s.streaming[ev.chatId] ?? '') + ev.text } }));
+      set((s) => ({ streaming: { ...s.streaming, [ev.chatId]: {
+        text: (s.streaming[ev.chatId]?.text ?? '') + ev.text,
+        startedAfterSeq: ev.startedAfterSeq ?? s.streaming[ev.chatId]?.startedAfterSeq,
+      } } }));
       return;
     case 'activity':
       set((s) => ({ activity: { ...s.activity, [ev.chatId]: ev.status } }));
@@ -162,7 +165,7 @@ function handleEvent(ev: ServerEvent): void {
 
 function clearStreaming(chatId: string): void {
   if (!state.streaming[chatId]) return;
-  set((s) => ({ streaming: { ...s.streaming, [chatId]: '' } }));
+  set((s) => ({ streaming: { ...s.streaming, [chatId]: undefined } }));
 }
 
 function putChat(chat: Chat): Chat {
@@ -173,7 +176,7 @@ function putChat(chat: Chat): Chat {
 /** Изменить чат на сервере; в демо-режиме — только локально. */
 async function patchChat(
   chatId: string,
-  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'archived' | 'unread'>,
+  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'messageMode' | 'archived' | 'unread'>,
 ): Promise<Chat> {
   if (state.demo) return putChat({ ...state.chats[chatId], ...patch });
   return putChat(await api.patchChat(chatId, patch));
@@ -202,7 +205,9 @@ export const actions = {
   markRead: async (chatId: string) => {
     if (state.chats[chatId]?.unread) await patchChat(chatId, { unread: false });
   },
-  send: (chatId: string, text: string, images: ImageUpload[] = []) => api.send(chatId, text, images),
+  setMessageMode: (id: string, messageMode: 'queue' | 'steer') => patchChat(id, { messageMode }),
+  send: (chatId: string, text: string, images: ImageUpload[] = [], target?: string) =>
+    api.send(chatId, text, images, target),
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),

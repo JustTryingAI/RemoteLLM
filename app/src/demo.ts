@@ -129,7 +129,7 @@ export function startDemo(): void {
     projects,
     chats: Object.fromEntries(chats.map((c) => [c.id, c])),
     entries,
-    streaming: { anim: 'Собираю веб-версию, чтобы проверить удар в браузере' },
+    streaming: { anim: { text: 'Собираю веб-версию, чтобы проверить удар в браузере' } },
     activity: {},
     demoModels: [
       { value: 'default', displayName: 'Default (recommended)', description: 'Opus 5.5 · For complex work and everyday tasks', resolvedModel: 'claude-opus-5-5', effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },

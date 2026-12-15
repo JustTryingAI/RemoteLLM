@@ -60,6 +60,7 @@ export const api = {
     patch: Partial<{
       title: string;
       permissionMode: PermissionMode;
+      messageMode: 'queue' | 'steer';
       /** '' — модель по умолчанию. */
       model: string;
       /** '' — усилие по умолчанию. */
@@ -69,8 +70,8 @@ export const api = {
     }>,
   ) => request<Chat>('PATCH', `/api/chats/${id}`, patch),
   entries: (id: string, after = 0) => request<StoredEntry[]>('GET', `/api/chats/${id}/entries?after=${after}`),
-  send: (id: string, text: string, images: ImageUpload[] = []) =>
-    request<{ ok: true }>('POST', `/api/chats/${id}/messages`, images.length ? { text, images } : { text }),
+  send: (id: string, text: string, images: ImageUpload[] = [], steerTarget?: string) =>
+    request<{ ok: true }>('POST', `/api/chats/${id}/messages`, { text, images: images.length ? images : undefined, steerTarget }),
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
   models: (chatId?: string) => request<ModelInfo[]>('GET', chatId ? `/api/models?chatId=${encodeURIComponent(chatId)}` : '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
