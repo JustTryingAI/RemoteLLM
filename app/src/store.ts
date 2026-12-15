@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, Socket, token, type ConnState } from './api';
+import { api, ApiError, Socket, token, type ConnState } from './api';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
@@ -181,7 +181,27 @@ async function patchChat(
 
 // --- Действия ------------------------------------------------------------------
 
+function forgetPermission(chatId: string, requestId: string) {
+  const chat = state.chats[chatId];
+  if (chat?.pendingPermissions.includes(requestId)) {
+    putChat({ ...chat, pendingPermissions: chat.pendingPermissions.filter(id => id !== requestId) });
+  }
+}
+
+async function checkPermission(chatId: string, requestId: string) {
+  if (state.demo) return true;
+  const before = state.chats[chatId];
+  const fresh = await api.chat(chatId);
+  if (fresh.pendingPermissions.includes(requestId)) return true;
+  // За время запроса по WebSocket могла прийти уже следующая карточка.
+  if (before && state.chats[chatId] === before) putChat(fresh);
+  else forgetPermission(chatId, requestId);
+  void syncEntries(chatId).catch(() => {});
+  return false;
+}
+
 export const actions = {
+  checkPermission,
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {
@@ -206,8 +226,15 @@ export const actions = {
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),
-  answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) =>
-    api.answer(chatId, requestId, decision, always, message, answers),
+  answer: async (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) => {
+    try {
+      await api.answer(chatId, requestId, decision, always, message, answers);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
+    }
+    forgetPermission(chatId, requestId);
+    void checkPermission(chatId, requestId).catch(() => {});
+  },
   createChat: async (
     projectId: string,
     mode: PermissionMode,

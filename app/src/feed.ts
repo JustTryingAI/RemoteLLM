@@ -115,5 +115,7 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
 export function pendingPermissions(entries: StoredEntry[] | undefined, ids: string[]): E<'permission'>[] {
   if (!entries || !ids.length) return [];
   const want = new Set(ids);
+  // Событие ответа может прийти раньше обновления списка запросов чата.
+  for (const e of entries) if (e.kind === 'permission_answer') want.delete(e.requestId);
   return entries.filter((e): e is E<'permission'> => e.kind === 'permission' && want.has(e.requestId));
 }

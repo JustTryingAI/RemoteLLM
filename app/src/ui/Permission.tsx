@@ -6,6 +6,7 @@ type PermEntry = Extract<StoredEntry, { kind: 'permission' }>;
 type Step = 'start' | 'confirm' | 'deny' | 'always';
 
 type CardProps = {
+  onCheck: () => Promise<boolean>;
   /** Как называть агента: «Комментарий для Claude». */
   agent?: Agent;
   perm: PermEntry;
@@ -215,6 +216,8 @@ function ApprovalCard(props: CardProps) {
   const [comment, setComment] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [notice, setNotice] = useState('');
   const [readToEnd, setReadToEnd] = useState(true);
   const detailRef = useRef<HTMLPreElement>(null);
 
@@ -236,13 +239,33 @@ function ApprovalCard(props: CardProps) {
     };
   }, [step, perm.requestId]);
 
+  useEffect(() => {
+    if (props.offline) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void props.onCheck().catch(() => {});
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [perm.requestId, props.offline]);
+
+  async function checkStatus() {
+    setChecking(true);
+    setNotice('');
+    try {
+      if (await props.onCheck()) setNotice('Сервер всё ещё ждёт решения.');
+    } catch {
+      setNotice('Не удалось проверить статус. Попробуйте ещё раз.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function decide(decision: 'allow' | 'deny', always = false) {
     setSending(true);
     setError('');
     try {
       await props.onDecide(decision, always, decision === 'deny' ? comment.trim() || undefined : undefined);
     } catch (err) {
-      setError(decideError(err));
+      setError('Не удалось подтвердить доставку решения. Проверьте статус запроса.');
       setSending(false);
     }
   }
@@ -349,6 +372,10 @@ function ApprovalCard(props: CardProps) {
         </>
       )}
 
+      <button type="button" class="btn btn--ghost btn--small" disabled={checking || props.offline} onClick={checkStatus}>
+        {checking ? 'Проверяем…' : 'Проверить статус'}
+      </button>
+      {notice && <p class="perm__note">{notice}</p>}
       {props.offline && <p class="perm__note">Дождитесь связи с ноутбуком.</p>}
       {error && (
         <p class="form-error" role="alert">

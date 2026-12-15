@@ -495,6 +495,7 @@ export function ChatScreen({ id }: { id: string }) {
             key={perms[0].requestId}
             perm={perms[0]}
             agent={agent}
+            onCheck={() => actions.checkPermission(chat.id, perms[0].requestId)}
             index={0}
             total={perms.length}
             offline={offline}
