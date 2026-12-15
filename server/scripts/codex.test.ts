@@ -41,11 +41,12 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   const deltas: string[] = [];
   const ends: (TurnResult & { queued?: boolean })[] = [];
   const ids: string[] = [];
+  const targetsAtStart: (string | undefined)[] = [];
   const contexts: Parameters<SessionEvents['context']>[0][] = [];
   const s = p.engine.start({
     cwd: process.cwd(), sessionId: 'old', resume, fullAuto, fullAccess, permissionMode: 'default', effort: 'medium',
     events: {
-      started: (info) => ids.push(info.sessionId),
+      started: (info) => { ids.push(info.sessionId); targetsAtStart.push(s.steerTarget); },
       entry: (e) => history.push(e),
       delta: (text) => deltas.push(text),
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
@@ -76,7 +77,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   function event(method: string, params: object, id?: number) {
     p.send({ method, id, params: { threadId, ...params } });
   }
-  return { ...p, s, history, deltas, ends, ids, contexts, open, start, event };
+  return { ...p, s, history, deltas, ends, ids, targetsAtStart, contexts, open, start, event };
 }
 
 const timeout = { timeout: 5000 };
@@ -306,6 +307,8 @@ test('steer targets one active turn and never enters the queue', timeout, async 
   const key = p.s.steerTarget!;
   await p.open();
   await p.start('a');
+  assert.ok(key);
+  assert.deepEqual(p.targetsAtStart, [key]);
   // Дождаться обработки ответа turn/start через следующее уведомление.
   p.event('item/agentMessage/delta', { turnId: 'a', delta: 'ready' });
   for (let i = 0; i < 100 && !p.deltas.length; i++) await new Promise(resolve => setTimeout(resolve, 10));

@@ -94,11 +94,6 @@ class CodexSession implements EngineSession {
     if (!this.thread || this.active || this.closing) return;
     const next = this.queue.shift();
     if (!next) return;
-    // До первого сообщения Codex может ещё не записать новый диалог на диск.
-    if (!this.announced) {
-      this.opts.events.started({ sessionId: this.thread.thread.id, model: this.thread.model });
-      this.announced = true;
-    }
     const model = this.opts.model ?? this.thread.model;
     const effort = this.opts.effort ?? this.thread.reasoningEffort;
     const active: Active = {
@@ -106,6 +101,11 @@ class CodexSession implements EngineSession {
       items: new Items(this.opts.events, this.context, this.opts.cwd),
     };
     this.active = active;
+    // started публикует чат на телефоне. К этому моменту steerTarget уже должен указывать на первый ход.
+    if (!this.announced) {
+      this.opts.events.started({ sessionId: this.thread.thread.id, model: this.thread.model });
+      this.announced = true;
+    }
     const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const input = turnInput(next.text, next.images);
     // Codex запоминает переопределения между ходами. Явно передаём выбранные настройки на каждый ход.
