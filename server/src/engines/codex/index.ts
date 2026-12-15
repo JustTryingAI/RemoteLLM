@@ -194,7 +194,7 @@ class CodexSession implements EngineSession {
     } else if (method === 'turn/completed' && turn) {
       this.finish(turn.status, turn.error?.message);
     } else if (method === 'item/agentMessage/delta' && typeof p.delta === 'string') {
-      this.opts.events.delta(p.delta);
+      a.items.delta(typeof p.itemId === 'string' ? p.itemId : undefined, p.delta);
     } else if (method === 'item/started' || method === 'item/completed') {
       a.items.update(p.item as Item, method === 'item/completed');
     }
@@ -258,6 +258,7 @@ class CodexSession implements EngineSession {
   }
 
   private cleanup(): void {
+    this.active?.items.flushDraft();
     clearTimeout(this.stopTimer);
     for (const controller of this.requests.values()) controller.abort();
     this.requests.clear();

@@ -33,7 +33,7 @@ export function codexCommand(env: NodeJS.ProcessEnv = process.env, platform: str
 export type Launch = (cwd: string) => ChildProcessWithoutNullStreams;
 /** command — codexPath из config.json. Без него ищем при каждом запуске: Codex могли поставить позже. */
 export const launcher = (command?: string): Launch => (cwd) =>
-  spawn(command || codexCommand(), ['app-server', '--listen', 'stdio://'], {
+  spawn(command || codexCommand(), ['app-server', '--listen', 'stdio://', '-c', 'features.instant_interrupt=false'], {
     cwd, windowsHide: true, stdio: 'pipe',
   });
 export const launch: Launch = launcher();

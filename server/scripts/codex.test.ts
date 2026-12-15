@@ -434,3 +434,57 @@ test('codexPath из config.json: свой путь к CLI и подсказка
   assert.match(err.message, /codexPath/);
   assert.ok(!err.message.includes(missing), 'путь с именем пользователя не уходит в чат');
 });
+test('steer preserves unfinished messages across item changes and turn end', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  await p.open();
+  await p.start('a');
+  const delta = (itemId: string, delta: string) => p.event('item/agentMessage/delta', {turnId: 'a', itemId, delta});
+  const complete = (id: string, text: string) => p.event('item/completed', {turnId: 'a', item: {type: 'agentMessage', id, text}});
+  delta('one', 'часть ');
+  delta('one', '1');
+  await until(() => p.deltas.length === 2);
+  const ack = p.s.steer(p.s.steerTarget!, 'change', []);
+  const request = await p.next('turn/steer');
+  p.send({id: request.id, result: {turnId: 'a'}});
+  assert.equal(await ack, true);
+  p.event('item/started', {turnId: 'a', item: {type: 'agentMessage', id: 'two'}});
+  delta('two', 'часть 2');
+  delta('three', 'ответ');
+  complete('three', 'ответ целиком');
+  complete('three', 'ответ целиком');
+  delta('four', 'хвост');
+  p.event('turn/completed', {turn: {id: 'a', status: 'completed'}});
+  await until(() => p.ends.length === 1);
+  assert.deepEqual(p.history, ['часть 1', 'часть 2', 'ответ целиком', 'хвост'].map((text, i) =>
+    ({kind: 'assistant', text: i === 2 ? text : '**Ответ прерван**\n\n' + text})));
+});
+
+test('steer disables instant interruption only for the RemoteLLM CLI process',
+  { skip: !process.env.TEST_CODEX_STEER, timeout: 15000 }, async t => {
+    const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { launch, Rpc } = await import('../src/engines/codex/rpc.js');
+    const dir = mkdtempSync(join(tmpdir(), 'remote-steer-'));
+    const file = join(dir, 'config.toml');
+    const original = '[features]\ninstant_interrupt = true\n';
+    writeFileSync(file, original);
+    const before = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = dir;
+    try {
+      const rpc = new Rpc(launch(dir), () => {});
+      t.after(async () => {
+        rpc.close(1000);
+        await rpc.done;
+        rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
+      });
+      await rpc.initialize();
+      const { config } = await rpc.call<{ config: { features: Record<string, boolean> } }>('config/read', { cwd: dir });
+      assert.equal(config.features.instant_interrupt, false);
+      assert.equal(readFileSync(file, 'utf8'), original);
+    } finally {
+      if (before === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = before;
+    }
+  });

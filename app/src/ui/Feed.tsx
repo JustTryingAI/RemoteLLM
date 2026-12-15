@@ -365,7 +365,7 @@ export function Feed(props: {
               <>
                 {item.entry.delivery && (
                   <span class="feed__delivery">
-                    {item.entry.delivery === 'steer' ? 'Передано в текущий ход' : 'Отправлено в очередь'}
+                    {item.entry.delivery === 'steer' ? 'Уточнение к текущей задаче' : 'Отправлено в очередь'}
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
