@@ -4,6 +4,8 @@ export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dont
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
 export type Project = { id: string; name: string; path: string };
+export type ImageScope = 'current' | 'projects' | 'all';
+export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: ImageScope };
 
 /** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
 export type Agent = {
@@ -154,6 +156,7 @@ export type StoredEntry = Entry & { seq: number; at: string };
 export type SessionInfo = { sessionId: string; title: string; lastModified: number; chatId: string | null };
 
 export type ServerEvent =
+  | ({ type: 'toolSettings' } & ToolSettings)
   | { type: 'hello'; serverTime: string }
   | { type: 'chat'; chat: Chat }
   | { type: 'entry'; chatId: string; entry: StoredEntry }

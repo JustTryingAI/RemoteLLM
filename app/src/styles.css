@@ -788,10 +788,14 @@ a { color: inherit; }
 .viewer__bar { display: flex; align-items: center; gap: var(--space-1); padding: calc(var(--space-2) + var(--safe-top, 0px)) var(--space-2) var(--space-2) var(--space-4); }
 .viewer__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); opacity: .85; }
 .viewer__btn { color: #fff; }
-.viewer__stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; cursor: zoom-in; }
-.viewer__stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.viewer__stage--zoom { overflow: auto; place-items: start; cursor: zoom-out; }
-.viewer__stage--zoom img { max-width: none; max-height: none; }
+.viewer__stage { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; cursor: zoom-in; touch-action: none; user-select: none; }
+.viewer__stage img { max-width: 100%; max-height: 100%; pointer-events: none; }
+.viewer__stage--zoom { cursor: zoom-out; }
+.tool-image { display: grid; gap: var(--space-2); }
+.tool-image__label { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--text-sm); }
+.tool-image .thumbs { max-width: 100%; }
+.tool-image .thumb { width: min(230px, 60vw); height: 148px; }
+.tool-image .thumb img { object-fit: contain; background: var(--surface-raised); }
 .viewer__hint { margin: 0; padding: var(--space-2) var(--space-4) calc(var(--space-3) + var(--safe-bottom)); text-align: center; font-size: var(--text-xs); opacity: .6; }
 
 /* --- Модель и контекст ------------------------------------------------------- */

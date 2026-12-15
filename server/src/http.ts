@@ -7,7 +7,7 @@ import { errorText, HttpError } from './errors.js';
 import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } from './media.js';
 import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
-import type { Chat, Store } from './store.js';
+import { isImageScope, type Chat, type Store } from './store.js';
 import { refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
@@ -143,6 +143,17 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         return hooks(params[0], {
           key: reqString(b.key, 'key', 4096), hash: reqString(b.hash, 'hash'), enabled: b.enabled,
         });
+      },
+    },
+    { method: 'GET', pattern: /^\/api\/settings\/tools$/, handler: () => store.toolSettings() },
+    {
+      method: 'PATCH', pattern: /^\/api\/settings\/tools$/,
+      handler: ({ body }) => {
+        const { codexImagePreviews: value, codexImageScope: scope } = obj(body);
+        if (scope !== undefined && !isImageScope(scope)) throw new HttpError(400, 'Неизвестная область просмотра');
+        if ((value !== undefined || scope === undefined) && typeof value !== 'boolean')
+          throw new HttpError(400, 'codexImagePreviews: boolean');
+        return runtime.setToolPreviews(value, scope);
       },
     },
     {

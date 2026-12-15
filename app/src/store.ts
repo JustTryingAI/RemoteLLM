@@ -1,9 +1,12 @@
 import { notifySound, unlockOnInteraction } from './sounds';
+import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, Socket, token, type ConnState } from './api';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
+  codexImagePreviews?: boolean;
+  codexImageScope?: ImageScope;
   conn: ConnState;
   projects: Project[];
   chats: Record<string, Chat>;
@@ -102,17 +105,19 @@ export function logout(): void {
 }
 
 async function loadAll(): Promise<void> {
-  const [projects, chats, agent] = await Promise.all([
+  const [projects, chats, agent, settings] = await Promise.all([
     api.projects(),
     api.chats(),
     api.agent().catch(() => FALLBACK_AGENT),
+    api.toolSettings().catch(() => undefined),
   ]);
   set((s) => {
     // Архивные чаты, которые уже были в памяти (открыт архив), не теряем.
     const next: Record<string, Chat> = {};
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
     for (const c of chats) next[c.id] = c;
-    return { projects, chats: next, agent, loaded: true };
+    return { projects, chats: next, agent, loaded: true, codexImagePreviews: settings?.codexImagePreviews,
+      codexImageScope: settings?.codexImageScope };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
 }
@@ -139,6 +144,9 @@ async function syncEntries(chatId: string): Promise<void> {
 
 function handleEvent(ev: ServerEvent): void {
   switch (ev.type) {
+    case 'toolSettings':
+      set({ codexImagePreviews: ev.codexImagePreviews, codexImageScope: ev.codexImageScope });
+      return;
     case 'hello':
       void loadAll();
       return;
@@ -213,6 +221,10 @@ async function checkPermission(chatId: string, requestId: string) {
 export const actions = {
   checkPermission,
   setConfirmations: (id: string, confirmations: NonNullable<Chat['confirmations']>) => patchChat(id, { confirmations }),
+  setToolPreviews: async (value: Partial<ToolSettings>) => {
+    const settings = await api.setToolPreviews(value);
+    set({ codexImagePreviews: settings.codexImagePreviews, codexImageScope: settings.codexImageScope });
+  },
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {

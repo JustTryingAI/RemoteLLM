@@ -85,25 +85,95 @@ export function ImageStrip(props: { items: ImageItem[]; hideMissing?: boolean; a
   );
 }
 
-/** Картинка на весь экран. Нажатие — вписать / в натуральную величину. */
+type Point = { x: number; y: number };
+const clamp = (n: number, max: number) => Math.min(max, Math.max(-max, n));
+
+/** Масштабируем относительно середины щипка. После отпускания одного пальца остаётся панорамирование. */
 export function ImageViewer(props: { src: string; alt: string; onClose: () => void }) {
   const close = useBackClose(props.onClose);
+  const stage = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const fingers = useRef(new Map<number, Point>());
+  const view = useRef({ scale: 1, x: 0, y: 0 });
+  const tap = useRef<Point | null>(null);
   const [zoom, setZoom] = useState(false);
+
+  function transform(scale: number, x: number, y: number) {
+    const box = stage.current!, img = image.current!;
+    const dx = Math.max(0, (img.offsetWidth * scale - box.clientWidth) / 2);
+    const dy = Math.max(0, (img.offsetHeight * scale - box.clientHeight) / 2);
+    view.current = { scale, x: clamp(x, dx), y: clamp(y, dy) };
+    img.style.transform = `translate3d(${view.current.x}px,${view.current.y}px,0) scale(${scale})`;
+    setZoom(scale > 1);
+  }
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(() => {
+      const { scale, x, y } = view.current;
+      if (stage.current && image.current) transform(scale, x, y);
+    });
+    obs.observe(stage.current!);
+    return () => obs.disconnect();
+  }, []);
+
+  function down(e: PointerEvent) {
+    const points = fingers.current;
+    if (e.button !== 0 || points.size >= 2) return;
+    const point = { x: e.clientX, y: e.clientY };
+    points.set(e.pointerId, point);
+    tap.current = points.size === 1 ? point : null;
+    stage.current!.setPointerCapture(e.pointerId);
+  }
+  function move(e: PointerEvent) {
+    const points = fingers.current;
+    const old = points.get(e.pointerId);
+    if (!old) return;
+    const next = { x: e.clientX, y: e.clientY };
+    const other = [...points.values()].find(p => p !== old);
+    points.set(e.pointerId, next);
+    const { scale, x, y } = view.current;
+    if (!other) {
+      if (tap.current && Math.hypot(next.x - tap.current.x, next.y - tap.current.y) > 5) tap.current = null;
+      if (scale > 1) transform(scale, x + next.x - old.x, y + next.y - old.y);
+      return;
+    }
+    const before = Math.hypot(old.x - other.x, old.y - other.y);
+    if (before < 1) return;
+    const after = Math.hypot(next.x - other.x, next.y - other.y);
+    const target = Math.max(1, Math.min(8, scale * after / before));
+    const box = stage.current!.getBoundingClientRect();
+    const cx = (old.x + other.x - box.width) / 2 - box.left;
+    const cy = (old.y + other.y - box.height) / 2 - box.top;
+    transform(target, cx + (next.x - old.x) / 2 + (x - cx) * target / scale,
+      cy + (next.y - old.y) / 2 + (y - cy) * target / scale);
+  }
+  function end(e: PointerEvent) {
+    if (!fingers.current.delete(e.pointerId)) return;
+    if (e.type === 'pointerup' && tap.current && !fingers.current.size) {
+      const rect = stage.current!.getBoundingClientRect();
+      if (view.current.scale > 1) transform(1, 0, 0);
+      else transform(2, rect.left + rect.width / 2 - e.clientX, rect.top + rect.height / 2 - e.clientY);
+    }
+    tap.current = null;
+  }
+
   return (
     <div class="viewer" role="dialog" aria-modal="true" aria-label={baseName(props.alt) || 'Картинка'}>
       <div class="viewer__bar">
+        <button type="button" class="icon-btn viewer__btn" onClick={close} aria-label="Назад" title="Назад"
+          onTouchEnd={e => { if (!e.touches.length) { e.preventDefault(); close(); } }}>
+          <Icon name="back" />
+        </button>
         <span class="viewer__title">{baseName(props.alt)}</span>
         <a class="icon-btn viewer__btn" href={props.src} download={baseName(props.alt) || 'image'} aria-label="Сохранить картинку" title="Сохранить">
           <Icon name="download" />
         </a>
-        <button type="button" class="icon-btn viewer__btn" onClick={close} aria-label="Закрыть" title="Закрыть">
-          <Icon name="x" />
-        </button>
       </div>
-      <div class={`viewer__stage${zoom ? ' viewer__stage--zoom' : ''}`} onClick={() => setZoom(!zoom)}>
-        <img src={props.src} alt={props.alt} />
+      <div ref={stage} class={`viewer__stage${zoom ? ' viewer__stage--zoom' : ''}`}
+        onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
+        <img ref={image} src={props.src} alt={props.alt} draggable={false} />
       </div>
-      <p class="viewer__hint">{zoom ? 'Нажмите, чтобы вписать в экран' : 'Нажмите, чтобы увеличить'}</p>
+      <p class="viewer__hint">{zoom ? 'Перемещайте одним пальцем · тап для сброса' : 'Разведите пальцы или нажмите для увеличения'}</p>
     </div>
   );
 }
