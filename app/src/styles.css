@@ -476,6 +476,37 @@ a { color: inherit; }
 .chat-head__sub > span { flex: none; }
 .chat-head__sub > .chat-head__project { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
+.context-dial {
+  display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 50%;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-soft);
+}
+.context-dial[aria-expanded="true"] { opacity: 0; }
+.context-ring {
+  display: grid; place-items: center; position: relative; width: 44px; height: 44px;
+  font-size: 12px; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums;
+}
+.context-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.context-ring { --ring-gold: #dab300; --ring-red: #d32b32; }
+[data-theme="dark"] .context-ring { --ring-gold: #f5ce38; --ring-red: #ff4049; }
+.context-ring__arc {
+  stroke: var(--accent);
+  stroke: color-mix(in oklch shorter hue, var(--from), var(--to) var(--mix));
+  transition: stroke 650ms ease-in-out, stroke-dasharray 450ms ease-out;
+}
+.context-card {
+  position: fixed; inset: auto max(var(--space-3), (100vw - 616px) / 2) auto auto;
+  margin: 0; border: none; padding: 0; width: min(348px, 100vw - 24px);
+  max-height: calc(100dvh - var(--safe-top) - 24px); overflow: auto;
+  color: var(--text); background: var(--surface); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+.context-card::backdrop { background: var(--overlay); }
+.context-card__body { display: grid; gap: var(--space-4); padding: var(--space-4); }
+.context-card__head { display: flex; gap: var(--space-3); align-items: center; }
+.context-card .context-ring { flex: none; width: 72px; height: 72px; font-size: var(--text-lg); }
+.context-card__detail { min-width: 0; overflow-wrap: anywhere; }
+.context-card .sheet__note { margin-top: var(--space-3); font-variant-numeric: tabular-nums; }
+
 .chat-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--chat-bg); }
 .feed { padding: var(--space-3) var(--space-3) var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); }
 .feed__empty { padding-top: var(--space-8); }

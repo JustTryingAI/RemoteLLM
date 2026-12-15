@@ -1,3 +1,4 @@
+import { ContextDial } from './ContextDial';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -446,6 +447,10 @@ export function ChatScreen({ id }: { id: string }) {
             </span>
           </span>
         </button>
+        {agent.id === 'codex' && (
+          <ContextDial key={chat.id} chat={chat} offline={offline} open={sheet === 'context'}
+            onOpen={() => setSheet('context')} onClose={() => setSheet('none')} />
+        )}
         <IconButton icon="more" label="Меню чата" size={24} onClick={() => setSheet('menu')} />
       </header>
       <OfflineBanner conn={conn} onRetry={reconnect} />
@@ -538,7 +543,7 @@ export function ChatScreen({ id }: { id: string }) {
           onClose={() => setSheet('none')}
         />
       )}
-      {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
+      {sheet === 'context' && agent.id !== 'codex' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
       {sheet === 'mode' && (
         <ModeSheet
           agent={agent}
