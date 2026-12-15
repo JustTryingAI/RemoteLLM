@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Agent, AskQuestion, StoredEntry } from '../types';
 import { Icon } from './common';
 
@@ -6,6 +6,8 @@ type PermEntry = Extract<StoredEntry, { kind: 'permission' }>;
 type Step = 'start' | 'confirm' | 'deny' | 'always';
 
 type CardProps = {
+  onCheck: () => Promise<boolean>;
+  confirmations?: { double: boolean; scroll: boolean };
   /** Как называть агента: «Комментарий для Claude». */
   agent?: Agent;
   perm: PermEntry;
@@ -205,22 +207,28 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
 }
 
 /**
- * Карточка разрешения. Первое нажатие никогда не отправляет решение:
+ * Карточка разрешения. По умолчанию первое нажатие не отправляет решение:
  * «Разрешить» → подтверждение с той же командой → «Подтвердить разрешение»
- * в другом ряду (DESIGN.md → «Карточка разрешения»).
+ * в другом ряду (DESIGN.md → «Карточка разрешения»). Для команд терминала
+ * проект может выключить второй шаг и обязательную прокрутку (CommandSettings).
  */
 function ApprovalCard(props: CardProps) {
   const { perm } = props;
+  const command = /^(Shell|Bash|PowerShell)$/i.test(perm.toolName);
+  const double = !command || props.confirmations?.double !== false;
+  const scroll = !command || props.confirmations?.scroll !== false;
   const [step, setStep] = useState<Step>('start');
   const [comment, setComment] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [notice, setNotice] = useState('');
   const [readToEnd, setReadToEnd] = useState(true);
   const detailRef = useRef<HTMLPreElement>(null);
 
   // Длинную команду на шаге подтверждения нужно дочитать до конца.
   useLayoutEffect(() => {
-    if (step !== 'confirm') return;
+    if (!scroll || step !== (double ? 'confirm' : 'start')) return;
     const el = detailRef.current;
     if (!el) return;
     const check = () => setReadToEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 4);
@@ -234,7 +242,27 @@ function ApprovalCard(props: CardProps) {
       if (observer) observer.disconnect();
       else window.removeEventListener('resize', check);
     };
-  }, [step, perm.requestId]);
+  }, [step, perm.requestId, double, scroll]);
+
+  useEffect(() => {
+    if (props.offline) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void props.onCheck().catch(() => {});
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [perm.requestId, props.offline]);
+
+  async function checkStatus() {
+    setChecking(true);
+    setNotice('');
+    try {
+      if (await props.onCheck()) setNotice('Сервер всё ещё ждёт решения.');
+    } catch {
+      setNotice('Не удалось проверить статус. Попробуйте ещё раз.');
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function decide(decision: 'allow' | 'deny', always = false) {
     setSending(true);
@@ -242,12 +270,13 @@ function ApprovalCard(props: CardProps) {
     try {
       await props.onDecide(decision, always, decision === 'deny' ? comment.trim() || undefined : undefined);
     } catch (err) {
-      setError(decideError(err));
+      setError('Не удалось подтвердить доставку решения. Проверьте статус запроса.');
       setSending(false);
     }
   }
 
   const disabled = sending || props.offline;
+  const needsScroll = scroll && !readToEnd;
   const detail = (
     <pre class="perm__detail" ref={detailRef} tabIndex={0} aria-label="Подробности запроса">
       {perm.detail}
@@ -272,12 +301,14 @@ function ApprovalCard(props: CardProps) {
       {step === 'start' && (
         <>
           {detail}
+          {!double && needsScroll && <p class="perm__note">Прокрутите, чтобы прочитать всю команду</p>}
           <div class="perm__row">
             <button type="button" class="btn btn--danger" disabled={disabled} onClick={() => setStep('deny')}>
               Запретить
             </button>
-            <button type="button" class="btn btn--primary" disabled={disabled} onClick={() => setStep('confirm')}>
-              Разрешить
+            <button type="button" class="btn btn--primary" disabled={disabled || (!double && needsScroll)}
+              onClick={() => double ? setStep('confirm') : void decide('allow')}>
+              {double ? 'Разрешить' : 'Разрешить один раз'}
             </button>
           </div>
           {perm.canAlways && perm.always && (
@@ -292,15 +323,15 @@ function ApprovalCard(props: CardProps) {
         <>
           <p class="perm__question">Разрешить это один раз?</p>
           {detail}
-          {!readToEnd && <p class="perm__note">Прокрутите, чтобы прочитать всю команду</p>}
+          {needsScroll && <p class="perm__note">Прокрутите, чтобы прочитать всю команду</p>}
           <button type="button" class="btn btn--block" disabled={sending} onClick={() => setStep('start')}>
             Назад
           </button>
           <button
             type="button"
             class="btn btn--primary btn--block"
-            disabled={disabled || !readToEnd}
-            aria-disabled={!readToEnd}
+            disabled={disabled || needsScroll}
+            aria-disabled={needsScroll}
             onClick={() => decide('allow')}
           >
             {sending ? 'Отправляем решение…' : 'Подтвердить разрешение'}
@@ -349,6 +380,13 @@ function ApprovalCard(props: CardProps) {
         </>
       )}
 
+      {/* Карточка сама проверяет статус раз в 10 секунд. Кнопка нужна, когда решение не удалось отправить. */}
+      {(error || notice) && (
+        <button type="button" class="btn btn--ghost btn--small" disabled={checking || props.offline} onClick={checkStatus}>
+          {checking ? 'Проверяем…' : 'Проверить статус'}
+        </button>
+      )}
+      {notice && <p class="perm__note">{notice}</p>}
       {props.offline && <p class="perm__note">Дождитесь связи с ноутбуком.</p>}
       {error && (
         <p class="form-error" role="alert">

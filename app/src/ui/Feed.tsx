@@ -10,6 +10,9 @@ import { Icon, toolIcon } from './common';
 import { imagePaths, ImageStrip } from './Images';
 
 const KIND: Record<string, string> = {
+  Hook: 'Хук',
+  ImageView: 'Просмотр изображения',
+  ImageGeneration: 'Генерация изображения',
   Bash: 'Команда',
   PowerShell: 'Команда',
   Read: 'Чтение',
@@ -89,6 +92,15 @@ const mediaItems = (ids: string[] | undefined) => (ids ?? []).map((id) => ({ url
 const isQuestion = (a: Action) => !!a.permission?.questions?.length;
 
 function actionState(a: Action): { cls: string; text: string; icon?: string } {
+  if (a.hook) {
+    switch (a.hook.status) {
+      case 'running': return { cls: 'run', text: 'Выполняется' };
+      case 'failed': return { cls: 'error', text: 'Ошибка', icon: 'alert' };
+      case 'blocked': return { cls: 'deny', text: 'Блокировка', icon: 'x' };
+      case 'stopped': return { cls: 'deny', text: 'Остановлен', icon: 'stop' };
+      case 'completed': return { cls: 'ok', text: a.hook.durationMs == null ? 'Готово' : a.hook.durationMs + ' мс', icon: 'check' };
+    }
+  }
   if (a.outcome === 'deny') return isQuestion(a) ? { cls: 'deny', text: 'Без ответа', icon: 'x' } : { cls: 'deny', text: 'Запрещено', icon: 'x' };
   if (a.outcome === 'cancelled' && !a.result) return { cls: 'deny', text: 'Отменено', icon: 'x' };
   if (a.permission && !a.outcome) return { cls: 'wait', text: isQuestion(a) ? 'Ждёт ответа' : 'Ждёт решения', icon: 'alert' };
@@ -134,6 +146,13 @@ function ActionItem({ action }: { action: Action }) {
           <ImageStrip items={mediaItems(result.images)} />
         </div>
       ) : null}
+
+      {open && action.hook && (
+        <div class="output">
+          <div class="output__label">Событие · {action.hook.event}</div>
+          <pre>{action.use.summary}{action.hook.durationMs != null && ' · ' + action.hook.durationMs + ' мс'}</pre>
+        </div>
+      )}
 
       {action.permission && isQuestion(action) && action.outcome === 'allow' && action.answers ? (
         <dl class="action__answers">
@@ -185,18 +204,19 @@ function ActionItem({ action }: { action: Action }) {
 
 function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; onToggle: () => void }) {
   const { actions, open, onToggle } = props;
-  const running = actions.some((a) => !a.result && !a.outcome);
+  const hooks = !!actions[0].hook;
+  const running = actions.some(a => a.hook ? a.hook.status === 'running' : !a.result && !a.outcome);
   const waiting = actions.some((a) => a.permission && !a.outcome);
   const asking = actions.some((a) => a.permission && !a.outcome && isQuestion(a));
   // «Живая» группа — последняя в ленте, пока Claude работает. Строку текущего действия
   // держим и в паузах между вызовами: иначе она пропадает и появляется на каждом
   // инструменте, и лента дёргается. Сворачиваем один раз — когда пошёл текст или ход кончился.
-  const busy = running || waiting || props.live;
-  const denied = actions.filter((a) => a.outcome === 'deny').length;
-  const errors = actions.filter((a) => a.result?.isError && a.outcome !== 'deny').length;
+  const busy = running || waiting || (!hooks && props.live);
+  const denied = actions.filter(a => a.outcome === 'deny' || a.hook?.status === 'blocked').length;
+  const errors = actions.filter(a => a.hook?.status === 'failed' || (a.result?.isError && a.outcome !== 'deny')).length;
   const first = actions[0];
   const single = actions.length === 1;
-  const base = single
+  const base = hooks ? countLabel(actions.length, 'хук', 'хука', 'хуков') : single
     ? `${KIND[first.use.name] ?? first.use.name}`
     : countLabel(actions.length, 'действие', 'действия', 'действий');
   const label =
@@ -212,7 +232,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
               ? isQuestion(first) ? ' · без ответа' : ' · запрещено'
               : ` · ${countLabel(denied, 'запрет', 'запрета', 'запретов')}`
             : '');
-  const last = actions[actions.length - 1];
+  const last = actions.find(a => a.hook?.status === 'running') ?? actions[actions.length - 1];
 
   return (
     <div class={`actions${open ? ' actions--open' : ''}${single ? ' actions--single' : ''}`}>
@@ -226,7 +246,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
         {busy ? (
           <span class="spinner" style={{ width: 16, height: 16 }} />
         ) : (
-          <Icon name={errors ? 'alert' : denied ? 'x' : single ? toolIcon(first.use.name) : 'gear'} size={18} />
+          <Icon name={hooks ? 'hook' : errors ? 'alert' : denied ? 'x' : single ? toolIcon(first.use.name) : 'gear'} size={18} />
         )}
         <span>{label}</span>
         <Icon name="down" size={18} />
@@ -353,12 +373,15 @@ export function Feed(props: {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
   useEffect(limitSelectAllToMessage, [props.chatId]);
-  const items: FeedItem[] = buildFeed(props.entries);
+  const previews = useApp(s => s.codexImagePreviews);
+  // Пока настройка не загрузилась, показываем картинки, как по умолчанию на сервере.
+  const items: FeedItem[] = buildFeed(props.entries, agent.id === 'codex' ? previews !== false : undefined);
   const lastUser = [...props.entries].reverse().find((e) => e.kind === 'user') as Extract<StoredEntry, { kind: 'user' }> | undefined;
   const lastItem = items[items.length - 1];
   // Последняя группа действий, пока Claude работает и ещё не пишет текст, сама
   // показывает крутилку — отдельное «Claude пишет…» под ней не нужно.
-  const liveGroup = props.working && !props.streaming && lastItem?.type === 'actions';
+  const liveGroup = props.working && !props.streaming && lastItem?.type === 'actions' &&
+    (!lastItem.actions[0].hook || lastItem.actions.some(a => a.hook?.status === 'running'));
   // «Пишет…» — только если пауза затянулась: короткие паузы между вызовами
   // не должны вставлять и тут же убирать пузырь.
   const showTyping = useSettled(props.working && !props.waiting && !props.streaming && !liveGroup, 600);
@@ -372,7 +395,8 @@ export function Feed(props: {
     });
 
   // «Продолжить» — только под последней записью, когда ход оборван и Claude сейчас не работает.
-  const lastEntry = lastItem && lastItem.type !== 'actions' ? lastItem.entry : undefined;
+  const tail = lastItem?.type === 'actions' && lastItem.actions[0].hook ? items[items.length - 2] : lastItem;
+  const lastEntry = tail && tail.type !== 'actions' ? tail.entry : undefined;
   const canContinue =
     !!props.onContinue &&
     !props.working &&
@@ -393,6 +417,17 @@ export function Feed(props: {
         if (item !== pending) prevDay = day;
         let body;
         switch (item.type) {
+          case 'toolImages':
+            body = item.entry.images?.map(id => (
+              <div class="bubble bubble--claude tool-image" key={id}>
+                <span class="tool-image__label">
+                  <Icon name={item.generated ? 'image' : 'eye'} size={16} />
+                  {item.generated ? 'Codex создал изображение' : 'Codex · просмотр изображения'}
+                </span>
+                <ImageStrip items={[{ url: mediaUrl(id), alt: id }]} />
+              </div>
+            ));
+            break;
           case 'user':
             body = /^\/compact\b/.test(item.entry.text.trim()) ? (
               <div class="pill-note">

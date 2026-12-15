@@ -1,5 +1,7 @@
 import { ChatTitle } from './ChatTitle';
 import { ProjectHooks } from './ProjectHooks';
+import { ContextDial } from './ContextDial';
+import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -7,7 +9,7 @@ import { cost } from '../format';
 import { back } from '../router';
 import { actions, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
-import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
+import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge, dismissSheet } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
@@ -30,7 +32,7 @@ function ChatMenu({
   onContext: () => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks'>('menu');
+  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks' | 'commands'>('menu');
   const project = useApp(s => s.projects.find(p => p.id === chat.projectId)?.name ?? chat.projectId);
   const [models, setModels] = useState<ModelInfo[]>();
   useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
@@ -98,6 +100,7 @@ function ChatMenu({
     );
 
   if (view === 'hooks') return <ProjectHooks id={chat.id} project={project} onClose={onClose} />;
+  if (view === 'commands') return <CommandSettings chat={chat} onClose={onClose} />;
   if (view === 'rename')
     return (
       <Sheet title="Переименовать" onClose={onClose}>
@@ -162,6 +165,13 @@ function ChatMenu({
             <span class="menu__value">{chat.canSteer && mode === 'steer' ? 'Скорректировать' : 'Поставить в очередь'}</span>
           </span>
           {chat.canSteer && <Icon name="chevron" />}
+        </button>
+        <button type="button" class="menu__item" onClick={() => setView('commands')}>
+          <Icon name="terminal" />
+          <span class="menu__text">Подтверждение команд
+            <span class="menu__value">{chat.confirmations?.double === false ? 'Одно нажатие' : 'Два нажатия'}</span>
+          </span>
+          <Icon name="chevron" />
         </button>
         {chat.agent?.id === 'codex' && (
           <button type="button" class="menu__item" onClick={() => setView('hooks')}>
@@ -519,6 +529,10 @@ export function ChatScreen({ id }: { id: string }) {
             </span>
           </span>
         </button>
+        {agent.id === 'codex' && (
+          <ContextDial key={chat.id} chat={chat} offline={offline} open={sheet === 'context'}
+            onOpen={() => setSheet('context')} onClose={() => setSheet('none')} />
+        )}
         <IconButton icon="more" label="Меню чата" size={24} onClick={() => setSheet('menu')} />
       </header>
       <OfflineBanner conn={conn} onRetry={reconnect} />
@@ -568,6 +582,8 @@ export function ChatScreen({ id }: { id: string }) {
             key={perms[0].requestId}
             perm={perms[0]}
             agent={agent}
+            onCheck={() => actions.checkPermission(chat.id, perms[0].requestId)}
+            confirmations={chat.confirmations}
             index={0}
             total={perms.length}
             offline={offline}
@@ -594,7 +610,7 @@ export function ChatScreen({ id }: { id: string }) {
           onMode={() => setSheet('mode')}
           onModel={() => setSheet('model')}
           onContext={() => setSheet('context')}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
       {sheet === 'model' && (
@@ -608,10 +624,10 @@ export function ChatScreen({ id }: { id: string }) {
             await actions.setModel(chat.id, m, e);
             rememberModel(agent.id, m, e);
           }}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
-      {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
+      {sheet === 'context' && agent.id !== 'codex' && <ContextSheet chat={chat} offline={offline} onClose={() => dismissSheet(() => setSheet('none'))} />}
       {sheet === 'mode' && (
         <ModeSheet
           agent={agent}
@@ -627,11 +643,11 @@ export function ChatScreen({ id }: { id: string }) {
             await actions.setMode(chat.id, m);
             rememberMode(agent, m);
           }}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
       {sheet === 'title' && (
-        <Sheet title="Название чата" onClose={() => setSheet('none')}>
+        <Sheet title="Название чата" onClose={() => dismissSheet(() => setSheet('none'))}>
           <p style={{ margin: 0 }}>{chat.title}</p>
           <p class="sheet__note">
             {projectName} · режим: {chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}

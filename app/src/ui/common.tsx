@@ -7,6 +7,9 @@ import type { Agent, ChatStatus, PermissionMode } from '../types';
 // --- Иконки (inline SVG, без внешних ресурсов) ---------------------------------
 
 const PATHS: Record<string, string> = {
+  bell: 'M6 10a6 6 0 0 1 12 0c0 5 2 5 2 7H4c0-2 2-2 2-7M10 20q2 3 4 0M12 2v2',
+  speaker: 'M4 9h4l5-4v14l-5-4H4zM16 9q3 3 0 6M19 6q6 6 0 12',
+  hook: 'M17.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M15 7.5V16a5 5 0 0 1-10 0v-4l3.5 3.5',
   back: 'M15 18l-6-6 6-6',
   plus: 'M12 5v14M5 12h14',
   send: 'M5 12h13M13 6l6 6-6 6',
@@ -59,12 +62,15 @@ export function Icon({ name, size = 20 }: { name: keyof typeof PATHS | string; s
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d={PATHS[name] ?? PATHS.tool} />
+      <path d={PATHS[name] ?? PATHS.tool} transform={name === 'hook' ? 'rotate(-20 12 12) translate(24 0) scale(-1 1)' : undefined} />
     </svg>
   );
 }
 
 export function toolIcon(name: string): string {
+  if (name === 'Hook') return 'hook';
+  if (name === 'ImageView') return 'eye';
+  if (name === 'ImageGeneration') return 'image';
   if (name === 'Bash' || name === 'PowerShell') return 'terminal';
   if (name === 'Read' || name === 'NotebookRead') return 'file';
   if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit' || name === 'MultiEdit') return 'edit';
@@ -244,17 +250,70 @@ export function useBackClose(onClose: () => void): () => void {
   return () => closeRef.current();
 }
 
+// Решение зависит от конечного смещения, даже если палец уже пересекал порог.
+const DISMISS_FRACTION = 0.30;
+
+/** Убираем лист после анимации, в том числе при «Применить» и «Отмена». */
+export function dismissSheet(done: () => void) {
+  const sheet = document.querySelector<HTMLElement>('.sheet-backdrop > .sheet');
+  if (!sheet || !sheet.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+  if (sheet.dataset.closing) return;
+  sheet.dataset.closing = 'true';
+  const timing = { duration: 190, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' } as const;
+  const from = getComputedStyle(sheet).transform;
+  const exit = sheet.animate([{ transform: from }, { transform: 'translateY(100%)' }], timing);
+  const backdrop = sheet.parentElement!;
+  backdrop.animate([{ opacity: getComputedStyle(backdrop).opacity }, { opacity: 0 }], timing);
+  exit.onfinish = () => { if (sheet.isConnected) done(); };
+}
+
 export function Sheet(props: { title: string; onClose: () => void; children: ComponentChildren }) {
   const close = useBackClose(props.onClose);
+  const panel = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; start: number; height: number } | null>(null);
+
+  function begin(e: PointerEvent) {
+    const sheet = panel.current!;
+    if (!e.isPrimary || e.button !== 0 || drag.current || sheet.dataset.closing ||
+        (e.target as Element).closest('button')) return;
+    const transform = getComputedStyle(sheet).transform;
+    const offset = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42;
+    drag.current = { id: e.pointerId, start: e.clientY - offset, height: sheet.offsetHeight };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    sheet.style.animation = 'none';
+    sheet.dataset.dragging = 'true';
+    move(e);
+  }
+
+  function move(e: PointerEvent) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dy = Math.max(0, e.clientY - d.start);
+    panel.current!.style.transform = `translateY(${dy}px)`;
+  }
+
+  function finish(e: PointerEvent) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    const sheet = panel.current!;
+    delete sheet.dataset.dragging;
+    if (e.type === 'pointerup' && e.clientY - d.start > d.height * DISMISS_FRACTION) close();
+    else sheet.style.transform = '';
+  }
+
   return (
     <div class="sheet-backdrop" onClick={close}>
-      <div class="sheet" role="dialog" aria-modal="true" aria-label={props.title} onClick={(e) => e.stopPropagation()}>
-        <div class="sheet__grip" aria-hidden="true" />
-        <div class="sheet__head">
-          <h2 class="sheet__title">{props.title}</h2>
-          <button type="button" class="btn btn--ghost btn--small" onClick={close}>
-            Закрыть
-          </button>
+      <div ref={panel} class="sheet" role="dialog" aria-modal="true" aria-label={props.title} onClick={(e) => e.stopPropagation()}>
+        <div class="sheet__handle" onPointerDown={begin} onPointerMove={move}
+          onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+          <div class="sheet__grip" aria-hidden="true" />
+          <div class="sheet__head">
+            <h2 class="sheet__title">{props.title}</h2>
+            <button type="button" class="btn btn--ghost btn--small" onClick={close}>
+              Закрыть
+            </button>
+          </div>
         </div>
         <div class="sheet__body">{props.children}</div>
       </div>

@@ -1,8 +1,12 @@
+import { notifySound, unlockOnInteraction } from './sounds';
+import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, Socket, token, type ConnState } from './api';
+import { api, ApiError, Socket, token, type ConnState } from './api';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
+  codexImagePreviews?: boolean;
+  codexImageScope?: ImageScope;
   conn: ConnState;
   projects: Project[];
   chats: Record<string, Chat>;
@@ -81,6 +85,8 @@ const socket = new Socket(handleEvent, (conn) => set({ conn }));
 
 export function boot(): void {
   if (!token.get()) return;
+  window.addEventListener('pointerup', unlockOnInteraction, true);
+  window.addEventListener('keydown', unlockOnInteraction, true);
   socket.start();
 }
 
@@ -91,23 +97,27 @@ export function reconnect(): void {
 }
 
 export function logout(): void {
+  window.removeEventListener('pointerup', unlockOnInteraction, true);
+  window.removeEventListener('keydown', unlockOnInteraction, true);
   socket.stop();
   token.clear();
   set({ conn: 'offline', chats: {}, entries: {}, streaming: {}, activity: {}, loaded: false });
 }
 
 async function loadAll(): Promise<void> {
-  const [projects, chats, agent] = await Promise.all([
+  const [projects, chats, agent, settings] = await Promise.all([
     api.projects(),
     api.chats(),
     api.agent().catch(() => FALLBACK_AGENT),
+    api.toolSettings().catch(() => undefined),
   ]);
   set((s) => {
     // Архивные чаты, которые уже были в памяти (открыт архив), не теряем.
     const next: Record<string, Chat> = {};
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
     for (const c of chats) next[c.id] = c;
-    return { projects, chats: next, agent, loaded: true };
+    return { projects, chats: next, agent, loaded: true, codexImagePreviews: settings?.codexImagePreviews,
+      codexImageScope: settings?.codexImageScope };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
 }
@@ -134,6 +144,9 @@ async function syncEntries(chatId: string): Promise<void> {
 
 function handleEvent(ev: ServerEvent): void {
   switch (ev.type) {
+    case 'toolSettings':
+      set({ codexImagePreviews: ev.codexImagePreviews, codexImageScope: ev.codexImageScope });
+      return;
     case 'hello':
       void loadAll();
       return;
@@ -143,6 +156,8 @@ function handleEvent(ev: ServerEvent): void {
       return;
     case 'entry': {
       const { chatId, entry } = ev;
+      const chat = state.chats[chatId];
+      if (chat && !chat.archived) notifySound(chatId, entry);
       if (entry.kind === 'assistant' || entry.kind === 'result' || entry.kind === 'error') clearStreaming(chatId);
       const cur = state.entries[chatId];
       if (!cur) return; // чат не открыт — загрузится при открытии
@@ -176,7 +191,7 @@ function putChat(chat: Chat): Chat {
 /** Изменить чат на сервере; в демо-режиме — только локально. */
 async function patchChat(
   chatId: string,
-  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'messageMode' | 'archived' | 'unread'>,
+  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'messageMode' | 'confirmations' | 'archived' | 'unread'>,
 ): Promise<Chat> {
   if (state.demo) return putChat({ ...state.chats[chatId], ...patch });
   return putChat(await api.patchChat(chatId, patch));
@@ -184,7 +199,32 @@ async function patchChat(
 
 // --- Действия ------------------------------------------------------------------
 
+function forgetPermission(chatId: string, requestId: string) {
+  const chat = state.chats[chatId];
+  if (chat?.pendingPermissions.includes(requestId)) {
+    putChat({ ...chat, pendingPermissions: chat.pendingPermissions.filter(id => id !== requestId) });
+  }
+}
+
+async function checkPermission(chatId: string, requestId: string) {
+  if (state.demo) return true;
+  const before = state.chats[chatId];
+  const fresh = await api.chat(chatId);
+  if (fresh.pendingPermissions.includes(requestId)) return true;
+  // За время запроса по WebSocket могла прийти уже следующая карточка.
+  if (before && state.chats[chatId] === before) putChat(fresh);
+  else forgetPermission(chatId, requestId);
+  void syncEntries(chatId).catch(() => {});
+  return false;
+}
+
 export const actions = {
+  checkPermission,
+  setConfirmations: (id: string, confirmations: NonNullable<Chat['confirmations']>) => patchChat(id, { confirmations }),
+  setToolPreviews: async (value: Partial<ToolSettings>) => {
+    const settings = await api.setToolPreviews(value);
+    set({ codexImagePreviews: settings.codexImagePreviews, codexImageScope: settings.codexImageScope });
+  },
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {
@@ -211,8 +251,15 @@ export const actions = {
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),
-  answer: (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) =>
-    api.answer(chatId, requestId, decision, always, message, answers),
+  answer: async (chatId: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) => {
+    try {
+      await api.answer(chatId, requestId, decision, always, message, answers);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
+    }
+    forgetPermission(chatId, requestId);
+    void checkPermission(chatId, requestId).catch(() => {});
+  },
   createChat: async (
     projectId: string,
     mode: PermissionMode,

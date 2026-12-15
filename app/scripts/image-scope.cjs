@@ -1,0 +1,92 @@
+// Build app and server, then run with playwright-core and local Chrome.
+const { chromium } = require('playwright-core')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { once } = require('node:events')
+const { createServer } = require('node:http')
+
+async function run() {
+  const { loadConfig } = await import('../../server/dist/src/config.js')
+  const { Store } = await import('../../server/dist/src/store.js')
+  const { Media } = await import('../../server/dist/src/media.js')
+  const { Runtime } = await import('../../server/dist/src/runtime.js')
+  const { createApi } = await import('../../server/dist/src/http.js')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-ui-'))
+  const project = path.join(root, 'Example')
+  const dir = project
+  fs.mkdirSync(dir, { recursive: true })
+  const cfg = loadConfig(path.join(root, 'config.json'))
+  cfg.engine = 'codex'
+  cfg.projects = cfg.configuredProjects = [{ id: 'demo', name: 'Example', path: project }]
+  cfg.autoProjectRoots = []
+  cfg.dataDir = path.join(root, 'data')
+  const store = new Store(cfg.dataDir, { onChat() {}, onEntry() {} })
+  const media = new Media(cfg.dataDir)
+  const runtime = new Runtime(cfg, store, media, () => {})
+  const api = createApi(cfg, store, runtime, media)
+  const server = createServer(api)
+  const { WebSocketServer } = require('../../server/node_modules/ws')
+  const sockets = new WebSocketServer({ server })
+  sockets.on('connection', socket => socket.once('message', raw => {
+    if (JSON.parse(raw).token === cfg.token) socket.send(JSON.stringify({ type: 'hello' }))
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const url = 'http://127.0.0.1:' + server.address().port
+
+
+  const browser = await chromium.launch({channel:'chrome'})
+  try {
+    for (const width of [320,390,1280]) {
+      const page = await browser.newPage({viewport:{width,height:780},hasTouch:true})
+      page.setDefaultTimeout(5000)
+      const errors = []
+      page.on('pageerror', e => errors.push(e.message))
+      await page.addInitScript(tok => localStorage.setItem('remotellm.token',tok), cfg.token)
+      const scope = page.getByRole('combobox')
+      const toggle = page.getByRole('switch')
+      async function open() {
+        await page.goto(url + '/')
+        await page.getByRole('button',{name:'Ещё',exact:true}).tap()
+        await page.getByRole('button',{name:'Настройки',exact:true}).tap()
+        await scope.waitFor()
+      }
+      async function change(action) {
+        const [response] = await Promise.all([
+          page.waitForResponse(r => r.url().endsWith('/api/settings/tools') && r.request().method()==='PATCH'),
+          action()
+        ])
+        assert.equal(response.status(),200)
+        await page.waitForFunction(()=>!document.querySelector('[role=switch]').disabled)
+      }
+      await open()
+      assert.equal(await scope.inputValue(),'current')
+      await change(()=>scope.selectOption('projects'))
+      assert.equal(store.toolSettings().codexImageScope,'projects')
+      await change(()=>scope.selectOption('all'))
+      await page.getByText(/даже из личных папок/).waitFor()
+      assert.equal(store.toolSettings().codexImageScope,'all')
+      assert.ok(await page.locator('.sheet__body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+      await change(()=>toggle.tap())
+      assert.ok(await scope.isDisabled())
+      await page.reload()
+      await open()
+      assert.ok(await scope.isDisabled())
+      assert.equal(await scope.inputValue(),'all')
+      await change(()=>toggle.tap())
+      await change(()=>scope.selectOption('current'))
+      assert.equal(store.toolSettings().codexImageScope,'current')
+      assert.deepEqual(errors,[])
+      await page.close()
+      console.log(width,'three scopes, warning, disabled state, reload and reset OK')
+    }
+  } finally {
+    await browser.close()
+    runtime.shutdown()
+    server.close()
+    fs.rmSync(root,{recursive:true,force:true})
+  }
+}
+run().catch(e=>{console.error(e);process.exitCode=1})

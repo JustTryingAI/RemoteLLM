@@ -4,6 +4,8 @@ export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dont
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
 export type Project = { id: string; name: string; path: string };
+export type ImageScope = 'current' | 'projects' | 'all';
+export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: ImageScope };
 
 /** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
 export type Agent = {
@@ -28,6 +30,7 @@ export type Chat = {
   messageMode?: 'queue' | 'steer';
   canSteer?: boolean;
   steerTarget?: string;
+  confirmations?: { double: boolean; scroll: boolean };
   id: string;
   projectId: string;
   title: string;
@@ -61,7 +64,10 @@ export type Chat = {
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+export type ContextSummary = {
+  percentage: number; totalTokens: number; maxTokens: number; at: string;
+  model?: string; effort?: string; modelWindow?: number; compactAt?: number;
+};
 
 export type ModelInfo = {
   value: string;
@@ -106,6 +112,7 @@ export type AskQuestion = {
 };
 
 export type Entry =
+  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
   | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
@@ -149,6 +156,7 @@ export type StoredEntry = Entry & { seq: number; at: string };
 export type SessionInfo = { sessionId: string; title: string; lastModified: number; chatId: string | null };
 
 export type ServerEvent =
+  | ({ type: 'toolSettings' } & ToolSettings)
   | { type: 'hello'; serverTime: string }
   | { type: 'chat'; chat: Chat }
   | { type: 'entry'; chatId: string; entry: StoredEntry }

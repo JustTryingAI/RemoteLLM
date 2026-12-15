@@ -247,5 +247,5 @@ export type EngineContext = {
   anyProjectDir: () => string | undefined;
   /** Сохранить картинку из ответа агента в медиатеку; вернёт id для записи в ленте. */
   saveImage: (data: Buffer) => string | undefined;
-  saveImageFile?: (cwd: string, file: string) => string | undefined;
+  saveImageFile?: (cwd: string, file: string, source: 'view' | 'generated') => string | undefined;
 };

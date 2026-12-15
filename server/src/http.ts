@@ -7,7 +7,7 @@ import { errorText, HttpError } from './errors.js';
 import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } from './media.js';
 import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
-import type { Chat, Store } from './store.js';
+import { isImageScope, type Chat, type Store } from './store.js';
 import { refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
@@ -145,6 +145,17 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         });
       },
     },
+    { method: 'GET', pattern: /^\/api\/settings\/tools$/, handler: () => store.toolSettings() },
+    {
+      method: 'PATCH', pattern: /^\/api\/settings\/tools$/,
+      handler: ({ body }) => {
+        const { codexImagePreviews: value, codexImageScope: scope } = obj(body);
+        if (scope !== undefined && !isImageScope(scope)) throw new HttpError(400, 'Неизвестная область просмотра');
+        if ((value !== undefined || scope === undefined) && typeof value !== 'boolean')
+          throw new HttpError(400, 'codexImagePreviews: boolean');
+        return runtime.setToolPreviews(value, scope);
+      },
+    },
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,
@@ -210,6 +221,13 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
             throw new HttpError(409, 'Движок не поддерживает уточнения');
           }
           store.setProjectMessageMode(chat.projectId, b.messageMode);
+        }
+        if (b.confirmations !== undefined) {
+          const prefs = obj(b.confirmations);
+          if (typeof prefs.double !== 'boolean' || typeof prefs.scroll !== 'boolean') {
+            throw new HttpError(400, 'Укажите оба параметра подтверждения команд');
+          }
+          store.setConfirmations(chat.projectId, { double: prefs.double, scroll: prefs.scroll });
         }
         const title = optString(b.title, 'title');
         if (title !== undefined) store.update(id, { title: title.trim() || 'Без названия' });
