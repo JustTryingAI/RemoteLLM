@@ -106,6 +106,7 @@ export type AskQuestion = {
 };
 
 export type Entry =
+  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
   | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }

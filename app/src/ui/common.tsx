@@ -9,6 +9,7 @@ import type { Agent, ChatStatus, PermissionMode } from '../types';
 const PATHS: Record<string, string> = {
   bell: 'M6 10a6 6 0 0 1 12 0c0 5 2 5 2 7H4c0-2 2-2 2-7M10 20q2 3 4 0M12 2v2',
   speaker: 'M4 9h4l5-4v14l-5-4H4zM16 9q3 3 0 6M19 6q6 6 0 12',
+  hook: 'M17.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M15 7.5V16a5 5 0 0 1-10 0v-4l3.5 3.5',
   back: 'M15 18l-6-6 6-6',
   plus: 'M12 5v14M5 12h14',
   send: 'M5 12h13M13 6l6 6-6 6',
@@ -61,12 +62,13 @@ export function Icon({ name, size = 20 }: { name: keyof typeof PATHS | string; s
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d={PATHS[name] ?? PATHS.tool} />
+      <path d={PATHS[name] ?? PATHS.tool} transform={name === 'hook' ? 'rotate(-20 12 12) translate(24 0) scale(-1 1)' : undefined} />
     </svg>
   );
 }
 
 export function toolIcon(name: string): string {
+  if (name === 'Hook') return 'hook';
   if (name === 'Bash' || name === 'PowerShell') return 'terminal';
   if (name === 'Read' || name === 'NotebookRead') return 'file';
   if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit' || name === 'MultiEdit') return 'edit';
