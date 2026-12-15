@@ -1,3 +1,4 @@
+import { isFanfare, playFanfare, type Fanfare } from './fanfares';
 import { playHero } from './hero';
 import type { StoredEntry } from './types';
 
@@ -8,7 +9,14 @@ export const EVENTS = {
 };
 export const SOUNDS = {
   glass: 'Стекло', chime: 'Перезвон', bell: 'Колокольчик', pop: 'Щелчок',
-  alert: 'Сигнал', triple: 'Тройной писк', fanfare: 'Та-дааа!', hero: 'Hero', off: 'Без звука',
+  alert: 'Сигнал', triple: 'Тройной писк',
+  fanfare: 'Фанфары 8 бит',
+  parade: 'Фанфары Парад',
+  velvet: 'Фанфары Бархат',
+  crystal: 'Фанфары Хрусталь',
+  marimba: 'Фанфары Маримба',
+  radiance: 'Фанфары Сияние',
+  hero: 'Герой', off: 'Без звука',
 };
 type Event = keyof typeof EVENTS;
 type Sound = keyof typeof SOUNDS;
@@ -40,7 +48,7 @@ export function saveSounds(settings: SoundSettings) {
 }
 
 // Частота, задержка и длительность. Звуки синтезируются на устройстве.
-const notes: Record<Exclude<Sound, 'off' | 'hero'>, number[][]> = {
+const notes: Record<Exclude<Sound, 'off' | 'hero' | Fanfare>, number[][]> = {
   glass: [[1046, 0, .35], [1568, .045, .48]],
   chime: [[660, 0, .23], [988, .14, .42]],
   bell: [[784, 0, .8]],
@@ -73,6 +81,10 @@ export function playSound({ sound, volume }: Setting) {
   const now = audio.currentTime;
   if (sound === 'hero') {
     playHero(audio, output, now);
+    return true;
+  }
+  if (isFanfare(sound)) {
+    playFanfare(audio, output, sound);
     return true;
   }
   for (const [frequency, delay, duration] of notes[sound]) {
