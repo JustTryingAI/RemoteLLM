@@ -10,6 +10,8 @@ import { Icon, toolIcon } from './common';
 import { imagePaths, ImageStrip } from './Images';
 
 const KIND: Record<string, string> = {
+  ImageView: 'Просмотр изображения',
+  ImageGeneration: 'Генерация изображения',
   Bash: 'Команда',
   PowerShell: 'Команда',
   Read: 'Чтение',
@@ -319,7 +321,8 @@ export function Feed(props: {
 }) {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
-  const items: FeedItem[] = buildFeed(props.entries);
+  const previews = useApp(s => s.codexImagePreviews);
+  const items: FeedItem[] = buildFeed(props.entries, agent.id === 'codex' ? previews === true : undefined);
   const lastUser = [...props.entries].reverse().find((e) => e.kind === 'user') as Extract<StoredEntry, { kind: 'user' }> | undefined;
   const lastItem = items[items.length - 1];
   // Последняя группа действий, пока Claude работает и ещё не пишет текст, сама
@@ -355,6 +358,17 @@ export function Feed(props: {
         prevDay = day;
         let body;
         switch (item.type) {
+          case 'toolImages':
+            body = item.entry.images?.map(id => (
+              <div class="bubble bubble--claude tool-image" key={id}>
+                <span class="tool-image__label">
+                  <Icon name={item.generated ? 'image' : 'eye'} size={16} />
+                  {item.generated ? 'Codex создал изображение' : 'Codex · просмотр изображения'}
+                </span>
+                <ImageStrip items={[{ url: mediaUrl(id), alt: id }]} />
+              </div>
+            ));
+            break;
           case 'user':
             body = /^\/compact\b/.test(item.entry.text.trim()) ? (
               <div class="pill-note">

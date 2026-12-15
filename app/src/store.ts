@@ -3,6 +3,7 @@ import { api, Socket, token, type ConnState } from './api';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
+  codexImagePreviews?: boolean;
   conn: ConnState;
   projects: Project[];
   chats: Record<string, Chat>;
@@ -97,17 +98,18 @@ export function logout(): void {
 }
 
 async function loadAll(): Promise<void> {
-  const [projects, chats, agent] = await Promise.all([
+  const [projects, chats, agent, settings] = await Promise.all([
     api.projects(),
     api.chats(),
     api.agent().catch(() => FALLBACK_AGENT),
+    api.toolSettings().catch(() => undefined),
   ]);
   set((s) => {
     // Архивные чаты, которые уже были в памяти (открыт архив), не теряем.
     const next: Record<string, Chat> = {};
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
     for (const c of chats) next[c.id] = c;
-    return { projects, chats: next, agent, loaded: true };
+    return { projects, chats: next, agent, loaded: true, codexImagePreviews: settings?.codexImagePreviews };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
 }
@@ -134,6 +136,9 @@ async function syncEntries(chatId: string): Promise<void> {
 
 function handleEvent(ev: ServerEvent): void {
   switch (ev.type) {
+    case 'toolSettings':
+      set({ codexImagePreviews: ev.codexImagePreviews });
+      return;
     case 'hello':
       void loadAll();
       return;
@@ -182,6 +187,10 @@ async function patchChat(
 // --- Действия ------------------------------------------------------------------
 
 export const actions = {
+  setToolPreviews: async (value: boolean) => {
+    const settings = await api.setToolPreviews(value);
+    set({ codexImagePreviews: settings.codexImagePreviews });
+  },
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {

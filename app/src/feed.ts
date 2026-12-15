@@ -13,6 +13,7 @@ export type Action = {
 };
 
 export type FeedItem =
+  | { type: 'toolImages'; entry: E<'tool_result'>; generated: boolean }
   | { type: 'user'; entry: E<'user'> }
   | { type: 'assistant'; entry: E<'assistant'> }
   | { type: 'actions'; key: number; actions: Action[] }
@@ -23,7 +24,7 @@ export type FeedItem =
  * Лента → элементы для показа. Подряд идущие действия собираются в одну группу,
  * результат и разрешение прикрепляются к своему действию.
  */
-export function buildFeed(entries: StoredEntry[]): FeedItem[] {
+export function buildFeed(entries: StoredEntry[], codexPreviews?: boolean): FeedItem[] {
   const out: FeedItem[] = [];
   const byToolUse = new Map<string, Action>();
   const byRequest = new Map<string, Action>();
@@ -67,7 +68,14 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
       }
       case 'tool_result': {
         const action = byToolUse.get(e.toolUseId);
-        if (action) action.result = e;
+        if (codexPreviews !== undefined && e.images?.length) {
+          if (action) action.result = { ...e, images: undefined };
+          const generated = action?.use.name === 'ImageGeneration';
+          if (generated || codexPreviews) {
+            group = null;
+            out.push({ type: 'toolImages', entry: e, generated });
+          }
+        } else if (action) action.result = e;
         break;
       }
       case 'permission': {

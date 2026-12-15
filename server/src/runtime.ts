@@ -46,6 +46,7 @@ export type AgentInfo = {
 };
 
 export type ServerEvent =
+  | { type: 'toolSettings'; codexImagePreviews: boolean }
   | { type: 'delta'; chatId: string; text: string }
   | { type: 'activity'; chatId: string; status: string | null };
 
@@ -149,6 +150,12 @@ export class Runtime {
     const c = this.store.get(id);
     if (!c) throw new HttpError(404, 'Чат не найден');
     return c;
+  }
+
+  setToolPreviews(enabled: boolean) {
+    const settings = this.store.setToolPreviews(enabled);
+    this.emit({ type: 'toolSettings', ...settings });
+    return settings;
   }
 
   isLive(chatId: string): boolean {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { relTime } from '../format';
 import { byRecentUse } from '../projects';
 import { go, href } from '../router';
-import { logout, reconnect, useApp } from '../store';
+import { actions, logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, Project } from '../types';
 import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet } from './common';
@@ -61,15 +61,57 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: 'system', label: 'Как в системе' },
 ];
 
+function ToolSettings({ onClose }: { onClose: () => void }) {
+  const previews = useApp(s => s.codexImagePreviews);
+  const online = useApp(s => s.conn === 'online');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function toggle() {
+    setBusy(true);
+    setError('');
+    try {
+      await actions.setToolPreviews(!previews);
+    } catch {
+      setError('Не удалось сохранить настройку. Проверьте соединение.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet title="Настройки" onClose={onClose}>
+      <div class="group">
+        <span class="group__title">Инструменты · Codex</span>
+        <button type="button" class={previews ? 'choice choice--on' : 'choice'} role="switch"
+          aria-checked={!!previews} disabled={busy || !online || previews === undefined} onClick={toggle}>
+          <span class="choice__body">
+            <span class="choice__title">Показывать изображения, которые смотрит агент</span>
+            <span class="choice__hint">Миниатюры в ленте всех чатов и проектов на этом сервере</span>
+          </span>
+        </button>
+        <p class="sheet__note">Скрытие не удаляет файлы из истории. Вложения и результаты генерации остаются видны.</p>
+        {previews === undefined && <p class="sheet__note">Настройка недоступна на этом сервере.</p>}
+        {error && <p role="alert" class="form-error">{error}</p>}
+      </div>
+    </Sheet>
+  );
+}
+
 function MoreSheet({ onClose }: { onClose: () => void }) {
+  const [settings, setSettings] = useState(false);
   const [theme, setThemeState] = useState(themeChoice());
   const [pair, setPair] = useState(false);
   const [folders, setFolders] = useState(false);
   if (pair) return <PairSheet onClose={onClose} />;
   if (folders) return <FoldersSheet onClose={onClose} />;
+  if (settings) return <ToolSettings onClose={onClose} />;
   return (
     <Sheet title="Ещё" onClose={onClose}>
       <div class="menu">
+        <button type="button" class="menu__item" onClick={() => setSettings(true)}>
+          <Icon name="gear" />
+          <span class="menu__text">Настройки</span>
+          <Icon name="chevron" />
+        </button>
         <button type="button" class="menu__item" onClick={() => setPair(true)}>
           <Icon name="qr" />
           <span class="menu__text">

@@ -48,6 +48,9 @@ async function request<T>(method: string, path: string, body?: unknown, tok = to
 }
 
 export const api = {
+  toolSettings: () => request<{ codexImagePreviews: boolean }>('GET', '/api/settings/tools'),
+  setToolPreviews: (codexImagePreviews: boolean) =>
+    request<{ codexImagePreviews: boolean }>('PATCH', '/api/settings/tools', { codexImagePreviews }),
   /** Проверить токен, не сохраняя его. */
   check: (tok: string) => request<Project[]>('GET', '/api/projects', undefined, tok),
   projects: () => request<Project[]>('GET', '/api/projects'),

@@ -110,11 +110,15 @@ function plainText(md: string): string {
 }
 
 export class Store {
+  private readonly toolsFile: string;
+  private previews = true;
   private chats = new Map<string, Chat>();
   private readonly chatsFile: string;
   private readonly entriesDir: string;
 
   constructor(dataDir: string, private readonly listeners: Listeners) {
+    this.toolsFile = path.join(dataDir, 'tool-settings.json');
+    if (existsSync(this.toolsFile)) this.previews = JSON.parse(readFileSync(this.toolsFile, 'utf8')).codexImagePreviews !== false;
     this.chatsFile = path.join(dataDir, 'chats.json');
     this.entriesDir = path.join(dataDir, 'entries');
     mkdirSync(this.entriesDir, { recursive: true });
@@ -133,6 +137,16 @@ export class Store {
         this.update(chat.id, { status: 'idle', nextSettings: undefined });
       }
     }
+  }
+
+  toolSettings() { return { codexImagePreviews: this.previews }; }
+
+  setToolPreviews(enabled: boolean) {
+    const tmp = this.toolsFile + '.tmp';
+    writeFileSync(tmp, JSON.stringify({ codexImagePreviews: enabled }), 'utf8');
+    renameSync(tmp, this.toolsFile);
+    this.previews = enabled;
+    return this.toolSettings();
   }
 
   list(includeArchived: boolean): Chat[] {

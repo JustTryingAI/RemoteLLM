@@ -65,6 +65,8 @@ export function Icon({ name, size = 20 }: { name: keyof typeof PATHS | string; s
 }
 
 export function toolIcon(name: string): string {
+  if (name === 'ImageView') return 'eye';
+  if (name === 'ImageGeneration') return 'image';
   if (name === 'Bash' || name === 'PowerShell') return 'terminal';
   if (name === 'Read' || name === 'NotebookRead') return 'file';
   if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit' || name === 'MultiEdit') return 'edit';

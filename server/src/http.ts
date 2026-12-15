@@ -118,6 +118,15 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
   const view = (c: Chat) => chatView(c, runtime);
 
   const routes: Route[] = [
+    { method: 'GET', pattern: /^\/api\/settings\/tools$/, handler: () => store.toolSettings() },
+    {
+      method: 'PATCH', pattern: /^\/api\/settings\/tools$/,
+      handler: ({ body }) => {
+        const value = obj(body).codexImagePreviews;
+        if (typeof value !== 'boolean') throw new HttpError(400, 'codexImagePreviews: boolean');
+        return runtime.setToolPreviews(value);
+      },
+    },
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,

@@ -146,6 +146,7 @@ export type StoredEntry = Entry & { seq: number; at: string };
 export type SessionInfo = { sessionId: string; title: string; lastModified: number; chatId: string | null };
 
 export type ServerEvent =
+  | { type: 'toolSettings'; codexImagePreviews: boolean }
   | { type: 'hello'; serverTime: string }
   | { type: 'chat'; chat: Chat }
   | { type: 'entry'; chatId: string; entry: StoredEntry }
