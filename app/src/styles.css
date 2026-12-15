@@ -604,6 +604,11 @@ a { color: inherit; }
 .prose h1, .prose h2, .prose h3, .prose h4 { margin: var(--space-3) 0 var(--space-2); line-height: 1.3; font-size: var(--text-lg); }
 .prose h1 { font-size: var(--text-xl); }
 .prose a { color: var(--accent); }
+.prose img { max-width: 100%; height: auto; vertical-align: middle; }
+.inline-image {
+  max-width: 100%; padding: 0; border: 0; background: transparent;
+  cursor: zoom-in; vertical-align: middle; line-height: 0;
+}
 .prose code {
   font-family: var(--font-mono); font-size: var(--text-sm); background: var(--code-bg); color: var(--code-text);
   padding: 1px 6px; border-radius: 6px;
