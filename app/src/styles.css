@@ -58,6 +58,8 @@
   --status-waiting-bg: #fdf0dc;
   --status-error: #c8423d;
   --status-error-bg: #fdeceb;
+  --status-online: #64ec9b;
+  --status-online-ring: rgb(25 113 69 / 22%);
   --code-bg: #eef2f6;
   --code-text: #2b3a4a;
   --overlay: rgb(30 42 54 / 40%);
@@ -90,6 +92,8 @@
   --status-waiting-bg: #3a2c17;
   --status-error: #f07a74;
   --status-error-bg: #3b2122;
+  --status-online: #64ec9b;
+  --status-online-ring: rgb(25 113 69 / 22%);
   --code-bg: #0f171f;
   --code-text: #d5e1ec;
   --overlay: rgb(0 0 0 / 60%);
@@ -195,8 +199,8 @@ a { color: inherit; }
 .conn { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .conn__dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .conn--online .conn__dot {
-  background: #64ec9b;
-  box-shadow: 0 0 0 2px rgb(25 113 69 / 22%);
+  background: var(--status-online);
+  box-shadow: 0 0 0 2px var(--status-online-ring);
   animation: connection-breathe 6s ease-in-out infinite;
 }
 @keyframes connection-breathe {
