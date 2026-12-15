@@ -470,7 +470,12 @@ a { color: inherit; }
 }
 .chat-head__titles { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); background: none; border: 0; text-align: left; padding: 0; }
 .chat-head__text { min-width: 0; display: grid; }
-.chat-head__title { font-size: var(--text-lg); line-height: 23px; font-weight: var(--weight-bold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head__title { display: flex; min-width: 0; font-size: var(--text-lg); line-height: 23px; font-weight: var(--weight-bold); white-space: nowrap; }
+.chat-title { display: block; min-width: 0; overflow: hidden; }
+.chat-title__line { display: block; width: max-content; }
+.chat-title[data-moving] {
+  mask-image: linear-gradient(to right, transparent, black var(--fade), black calc(100% - var(--fade)), transparent);
+}
 .chat-head__sub { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--text-secondary); white-space: nowrap; overflow: hidden; }
 .chat-head__sub .status { font-size: var(--text-sm); flex: none; }
 .chat-head__sub > span { flex: none; }
