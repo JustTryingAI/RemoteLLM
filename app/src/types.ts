@@ -61,7 +61,10 @@ export type Chat = {
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-export type ContextSummary = { percentage: number; totalTokens: number; maxTokens: number; at: string };
+export type ContextSummary = {
+  percentage: number; totalTokens: number; maxTokens: number; at: string;
+  model?: string; effort?: string; modelWindow?: number; compactAt?: number;
+};
 
 export type ModelInfo = {
   value: string;
