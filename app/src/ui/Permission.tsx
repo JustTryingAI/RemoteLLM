@@ -372,9 +372,12 @@ function ApprovalCard(props: CardProps) {
         </>
       )}
 
-      <button type="button" class="btn btn--ghost btn--small" disabled={checking || props.offline} onClick={checkStatus}>
-        {checking ? 'Проверяем…' : 'Проверить статус'}
-      </button>
+      {/* Карточка сама проверяет статус раз в 10 секунд. Кнопка нужна, когда решение не удалось отправить. */}
+      {(error || notice) && (
+        <button type="button" class="btn btn--ghost btn--small" disabled={checking || props.offline} onClick={checkStatus}>
+          {checking ? 'Проверяем…' : 'Проверить статус'}
+        </button>
+      )}
       {notice && <p class="perm__note">{notice}</p>}
       {props.offline && <p class="perm__note">Дождитесь связи с ноутбуком.</p>}
       {error && (
