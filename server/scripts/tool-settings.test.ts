@@ -35,11 +35,22 @@ test('global image preference persists independently of chat', async t => {
   const change = (codexImagePreviews: unknown) =>
     fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ codexImagePreviews }) });
   assert.equal((await fetch(url)).status, 401);
-  assert.deepEqual(await (await fetch(url, { headers })).json(), { codexImagePreviews: true });
+  assert.deepEqual(await (await fetch(url, { headers })).json(), { codexImagePreviews: true, codexImageScope: 'current' });
   assert.equal((await change('true')).status, 400);
   assert.equal((await change(false)).status, 200);
-  assert.deepEqual(new Store(dir, listeners).toolSettings(), { codexImagePreviews: false });
-  assert.deepEqual(sent, [{ type: 'toolSettings', codexImagePreviews: false }]);
+  assert.deepEqual(new Store(dir, listeners).toolSettings(), { codexImagePreviews: false, codexImageScope: 'current' });
+  assert.deepEqual(sent, [{ type: 'toolSettings', codexImagePreviews: false, codexImageScope: 'current' }]);
   assert.equal((await change(true)).status, 200);
-  assert.deepEqual(new Store(dir, listeners).toolSettings(), { codexImagePreviews: true });
+  assert.deepEqual(new Store(dir, listeners).toolSettings(), { codexImagePreviews: true, codexImageScope: 'current' });
+  const scope = (codexImageScope: unknown, auth = headers) =>
+    fetch(url, { method: 'PATCH', headers: auth, body: JSON.stringify({ codexImageScope }) });
+  assert.equal((await scope('all', { ...headers, authorization: '' })).status, 401);
+  assert.equal((await scope('invalid')).status, 400);
+  for (const value of ['projects', 'all', 'current']) {
+    assert.equal((await scope(value)).status, 200);
+    assert.deepEqual(sent.at(-1), { type: 'toolSettings', codexImagePreviews: true, codexImageScope: value });
+    await change(false);
+    assert.deepEqual(new Store(dir, listeners).toolSettings(), { codexImagePreviews: false, codexImageScope: value });
+    await change(true);
+  }
 });

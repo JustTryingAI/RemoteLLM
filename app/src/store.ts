@@ -1,9 +1,11 @@
+import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, Socket, token, type ConnState } from './api';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
   codexImagePreviews?: boolean;
+  codexImageScope?: ImageScope;
   conn: ConnState;
   projects: Project[];
   chats: Record<string, Chat>;
@@ -109,7 +111,8 @@ async function loadAll(): Promise<void> {
     const next: Record<string, Chat> = {};
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
     for (const c of chats) next[c.id] = c;
-    return { projects, chats: next, agent, loaded: true, codexImagePreviews: settings?.codexImagePreviews };
+    return { projects, chats: next, agent, loaded: true, codexImagePreviews: settings?.codexImagePreviews,
+      codexImageScope: settings?.codexImageScope };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
 }
@@ -137,7 +140,7 @@ async function syncEntries(chatId: string): Promise<void> {
 function handleEvent(ev: ServerEvent): void {
   switch (ev.type) {
     case 'toolSettings':
-      set({ codexImagePreviews: ev.codexImagePreviews });
+      set({ codexImagePreviews: ev.codexImagePreviews, codexImageScope: ev.codexImageScope });
       return;
     case 'hello':
       void loadAll();
@@ -187,9 +190,9 @@ async function patchChat(
 // --- Действия ------------------------------------------------------------------
 
 export const actions = {
-  setToolPreviews: async (value: boolean) => {
+  setToolPreviews: async (value: Partial<ToolSettings>) => {
     const settings = await api.setToolPreviews(value);
-    set({ codexImagePreviews: settings.codexImagePreviews });
+    set({ codexImagePreviews: settings.codexImagePreviews, codexImageScope: settings.codexImageScope });
   },
   openChat: async (chatId: string) => {
     if (state.demo) return;

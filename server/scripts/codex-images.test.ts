@@ -53,3 +53,66 @@ test('Codex: просмотр, генерация, файлы и вложенн�
   rmSync(path.join(project, 'example.png'));
   assert.deepEqual(media.read(expected).data, png);
 });
+
+test('only successful Codex imageView expands the preview roots, never paths from the browser', async t => {
+  const { ENGINES } = await import('../src/engines/index.js');
+  const { loadConfig } = await import('../src/config.js');
+  const { Runtime } = await import('../src/runtime.js');
+  const { Store } = await import('../src/store.js');
+  const root = mkdtempSync(path.join(tmpdir(), 'remote-view-'));
+  const config = loadConfig(path.join(root, 'config.json'));
+  const current = path.join(root, 'current');
+  const other = path.join(root, 'other');
+  mkdirSync(current);
+  mkdirSync(other);
+  config.engine = 'codex';
+  config.defaultPermissionMode = 'default';
+  config.autoProjectRoots = [];
+  config.projects = [current, other].map((dir, i) => ({ id: 'p' + i, name: 'p' + i, path: dir }));
+  config.configuredProjects = config.projects;
+  config.imageRoots = [];
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  const outside = path.join(root, 'outside.png');
+  const sibling = path.join(other, 'other.png');
+  for (const file of [outside, sibling, path.join(current, 'local.png')]) writeFileSync(file, png);
+  writeFileSync(path.join(root, 'fake.png'), 'Not an image');
+  const store = new Store(root, { onChat() {}, onEntry() {} });
+  const media = new Media(root);
+  const original = ENGINES.codex;
+  let context!: import('../src/engine.js').EngineContext;
+  ENGINES.codex = (ctx, cfg) => { context = ctx; return original(ctx, cfg); };
+  t.after(() => {
+    ENGINES.codex = original;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const runtime = new Runtime(config, store, media, () => {});
+  const chat = runtime.createChat('p0');
+  const history: Entry[] = [];
+  const items = new Items({ entry(e: Entry) { history.push(e); } } as SessionEvents, context, current);
+  function view(file: string, type = 'imageView', status = 'completed') {
+    const id = String(history.length);
+    items.update({ id, type, status, path: file, savedPath: file }, true);
+    const result = history.at(-1);
+    assert.ok(result?.kind === 'tool_result');
+    return result.images?.[0];
+  }
+  assert.ok(view('local.png'));
+  assert.equal(view(sibling), undefined);
+  assert.equal(view(outside), undefined);
+  runtime.setToolPreviews(true, 'projects');
+  assert.ok(view(sibling));
+  assert.equal(view(outside), undefined);
+  runtime.setToolPreviews(true, 'all');
+  assert.equal(view(outside, 'imageView', 'failed'), undefined);
+  assert.equal(view(outside, 'imageGeneration'), undefined);
+  assert.equal(view(path.join(root, 'fake.png')), undefined);
+  const id = view(outside);
+  assert.ok(id);
+  assert.deepEqual(media.read(id).data, png);
+  assert.throws(() => runtime.imageFile(chat.id, outside), {status: 403});
+  runtime.setToolPreviews(false);
+  assert.equal(view(outside), undefined);
+  runtime.setToolPreviews(true, 'current');
+  assert.equal(view(outside), undefined);
+  runtime.shutdown();
+});

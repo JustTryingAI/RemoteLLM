@@ -6,6 +6,11 @@ import type { AskQuestion, ContextSummary, EffortLevel, PermissionMode } from '.
 /** idle — ждёт тебя, working — агент работает, waiting — нужен ответ на запрос разрешения. */
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
+export type ImageScope = 'current' | 'projects' | 'all';
+export function isImageScope(value: unknown): value is ImageScope {
+  return value === 'current' || value === 'projects' || value === 'all';
+}
+
 export type Chat = {
   nextSettings?: {
     mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
@@ -112,13 +117,18 @@ function plainText(md: string): string {
 export class Store {
   private readonly toolsFile: string;
   private previews = true;
+  private imageScope: ImageScope = 'current';
   private chats = new Map<string, Chat>();
   private readonly chatsFile: string;
   private readonly entriesDir: string;
 
   constructor(dataDir: string, private readonly listeners: Listeners) {
     this.toolsFile = path.join(dataDir, 'tool-settings.json');
-    if (existsSync(this.toolsFile)) this.previews = JSON.parse(readFileSync(this.toolsFile, 'utf8')).codexImagePreviews !== false;
+    if (existsSync(this.toolsFile)) {
+      const settings = JSON.parse(readFileSync(this.toolsFile, 'utf8'));
+      this.previews = settings.codexImagePreviews !== false;
+      if (isImageScope(settings.codexImageScope)) this.imageScope = settings.codexImageScope;
+    }
     this.chatsFile = path.join(dataDir, 'chats.json');
     this.entriesDir = path.join(dataDir, 'entries');
     mkdirSync(this.entriesDir, { recursive: true });
@@ -139,13 +149,14 @@ export class Store {
     }
   }
 
-  toolSettings() { return { codexImagePreviews: this.previews }; }
+  toolSettings() { return { codexImagePreviews: this.previews, codexImageScope: this.imageScope }; }
 
-  setToolPreviews(enabled: boolean) {
+  setToolPreviews(enabled = this.previews, scope = this.imageScope) {
     const tmp = this.toolsFile + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ codexImagePreviews: enabled }), 'utf8');
+    writeFileSync(tmp, JSON.stringify({ codexImagePreviews: enabled, codexImageScope: scope }), 'utf8');
     renameSync(tmp, this.toolsFile);
     this.previews = enabled;
+    this.imageScope = scope;
     return this.toolSettings();
   }
 

@@ -12,6 +12,7 @@ import type {
   ServerEvent,
   SessionInfo,
   StoredEntry,
+  ToolSettings,
 } from './types';
 
 const TOKEN_KEY = 'remotellm.token';
@@ -48,9 +49,9 @@ async function request<T>(method: string, path: string, body?: unknown, tok = to
 }
 
 export const api = {
-  toolSettings: () => request<{ codexImagePreviews: boolean }>('GET', '/api/settings/tools'),
-  setToolPreviews: (codexImagePreviews: boolean) =>
-    request<{ codexImagePreviews: boolean }>('PATCH', '/api/settings/tools', { codexImagePreviews }),
+  toolSettings: () => request<ToolSettings>('GET', '/api/settings/tools'),
+  setToolPreviews: (settings: Partial<ToolSettings>) =>
+    request<ToolSettings>('PATCH', '/api/settings/tools', settings),
   /** Проверить токен, не сохраняя его. */
   check: (tok: string) => request<Project[]>('GET', '/api/projects', undefined, tok),
   projects: () => request<Project[]>('GET', '/api/projects'),

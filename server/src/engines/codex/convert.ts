@@ -97,7 +97,7 @@ export class Items {
       const file = item.type === 'imageView' ? item.path : item.type === 'imageGeneration' ? item.savedPath : undefined;
       if (file) {
         try {
-          const id = this.ctx.saveImageFile?.(this.cwd, file);
+          const id = this.ctx.saveImageFile?.(this.cwd, file, item.type === 'imageView' ? 'view' : 'generated');
           if (id) ids.add(id);
         } catch { /* Файл уже удалён или лежит вне разрешённых папок. */ }
       }

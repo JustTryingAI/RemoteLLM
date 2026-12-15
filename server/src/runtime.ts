@@ -20,9 +20,9 @@ import {
 } from './engine.js';
 import { ENGINES } from './engines/index.js';
 import { errorText, HttpError } from './errors.js';
-import { readImageFile, sniffImage, type ImageFile, type Media } from './media.js';
+import { readImageFile, readViewedImage, sniffImage, type ImageFile, type Media } from './media.js';
 import { refreshProjects, registerDirSource } from './projects.js';
-import type { Chat, Store } from './store.js';
+import type { Chat, ImageScope, Store } from './store.js';
 
 export type { ModelView, OutgoingImage } from './engine.js';
 
@@ -46,7 +46,7 @@ export type AgentInfo = {
 };
 
 export type ServerEvent =
-  | { type: 'toolSettings'; codexImagePreviews: boolean }
+  | ({ type: 'toolSettings' } & ReturnType<Store['toolSettings']>)
   | { type: 'delta'; chatId: string; text: string }
   | { type: 'activity'; chatId: string; status: string | null };
 
@@ -105,8 +105,13 @@ export class Runtime {
         const type = sniffImage(data);
         return type ? this.media.save(data, type) : undefined;
       },
-      saveImageFile: (cwd, file) => {
-        const image = readImageFile(file, cwd, [cwd, ...this.cfg.imageRoots]);
+      saveImageFile: (cwd, file, source) => {
+        const settings = this.store.toolSettings();
+        const scope = source === 'view' && id === 'codex' && settings.codexImagePreviews
+          ? settings.codexImageScope : 'current';
+        const roots = [cwd, ...this.cfg.imageRoots];
+        if (scope === 'projects') roots.push(...this.cfg.projects.map(p => p.path));
+        const image = scope === 'all' ? readViewedImage(file, cwd) : readImageFile(file, cwd, roots);
         return this.media.save(image.data, image.type);
       },
     }, this.cfg);
@@ -152,8 +157,8 @@ export class Runtime {
     return c;
   }
 
-  setToolPreviews(enabled: boolean) {
-    const settings = this.store.setToolPreviews(enabled);
+  setToolPreviews(enabled?: boolean, scope?: ImageScope) {
+    const settings = this.store.setToolPreviews(enabled, scope);
     this.emit({ type: 'toolSettings', ...settings });
     return settings;
   }
