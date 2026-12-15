@@ -1,3 +1,4 @@
+import { MessageBody } from './MessageBody';
 import { Fragment } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useMemo, useState } from 'preact/hooks';
@@ -64,7 +65,7 @@ async function copy(text: string): Promise<void> {
 const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string; cursor?: boolean }) {
   return (
     <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
-      <div class="prose" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
+      <MessageBody html={markdownHtml(text)} />
       {cursor && <span class="stream__cursor" aria-hidden="true" />}
     </div>
   );

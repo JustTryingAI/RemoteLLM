@@ -1,0 +1,116 @@
+import { render } from 'preact';
+import { createPortal } from 'preact/compat';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { Icon } from './common';
+import './messageBlocks.css';
+
+type Block = { element: HTMLElement; content: HTMLElement; frame: HTMLElement; chat: HTMLElement };
+
+function Controls({ element, content, frame, chat }: Block) {
+  const code = element.tagName === 'PRE';
+  const label = code ? 'Копировать блок' : 'Копировать цитату';
+  const [feedback, setFeedback] = useState<{ bottom: boolean; ok: boolean }>();
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const [limit, setLimit] = useState(0);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    function measure() {
+      const line = parseFloat(getComputedStyle(content).lineHeight);
+      const preview = line * Math.max(4, Math.min(10, Math.round(chat.clientHeight / (4 * line))));
+      // Не прячем пару строк ради кнопки той же высоты.
+      const long = content.offsetHeight > preview + 2 * line;
+      setLimit(long ? preview : 0);
+      if (!long) setOpen(false);
+      frame.style.height = (long && !open ? preview : content.offsetHeight) + 'px';
+      frame.classList.toggle('folded', long && !open);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(chat);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [open]);
+
+  function toggle() {
+    setOpen(!open);
+    const offset = element.getBoundingClientRect().top - chat.getBoundingClientRect().top;
+    if (open && offset < 0) {
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      chat.scrollBy({ top: offset - 8, behavior: reduced ? 'instant' : 'smooth' });
+    }
+  }
+
+  async function copy(bottom: boolean) {
+    // Читаем всё содержимое, включая часть под градиентом, без элементов управления.
+    const text = code ? (content.textContent ?? '').replace(/\n$/, '') : content.innerText.trim();
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch { /* Буфер недоступен. */ }
+    window.clearTimeout(timer.current);
+    setFeedback({ bottom, ok });
+    timer.current = window.setTimeout(() => setFeedback(undefined), ok ? 1600 : 3000);
+  }
+
+  function copyButton(bottom: boolean) {
+    const active = feedback?.bottom === bottom;
+    return <button type="button" class={'block-copy' + (bottom ? ' bottom' : '')}
+      title={label} aria-label={label + (bottom ? ' (снизу)' : ' (сверху)')}
+      data-feedback={active || undefined} onClick={() => copy(bottom)}>
+      <Icon name="copy" size={19} />
+      <Icon name={active && !feedback?.ok ? 'alert' : 'check'} size={19} />
+    </button>;
+  }
+
+  const action = open ? 'Свернуть' : 'Развернуть';
+  return <>
+    {copyButton(false)}
+    {limit > 0 && <button type="button" class="block-toggle" aria-expanded={open}
+      aria-label={action} data-label={action} onClick={toggle}><Icon name="chevron" size={15} /></button>}
+    {limit > 0 && open && copyButton(true)}
+    {feedback && createPortal(<span class="block-notice" role="status">
+      {feedback.ok ? (code ? 'Блок скопирован' : 'Цитата скопирована') : 'Не удалось скопировать'}
+    </span>, document.body)}
+  </>;
+}
+
+// Markdown уже отрисован. Сохраняем исходные узлы ссылок, списков и кода.
+export function MessageBody({ html }: { html: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const chat = root.current!.closest<HTMLElement>('.scroll');
+    if (!chat) return;
+    const blocks = root.current!.querySelectorAll<HTMLElement>('blockquote, pre');
+    const dispose = Array.from(blocks, element => {
+      const code = element.querySelector<HTMLElement>(':scope > code');
+      const language = code?.className.match(/(?:^|\s)language-([\w+#.-]+)/)?.[1];
+      if (code && language && !/^(text|txt|plaintext)$/i.test(language)) {
+        element.dataset.language = language;
+        // Подсветка необязательна, например при чтении без сети.
+        void import('./highlight').then(m => m.highlight(code, language)).catch(() => {});
+      }
+      const content = code || document.createElement('div');
+      if (!code) content.append(...element.childNodes);
+      const frame = document.createElement(code ? 'span' : 'div');
+      frame.className = 'block-frame';
+      frame.append(content);
+      const host = document.createElement('span');
+      host.className = 'block-tools';
+      element.append(frame, host);
+      element.classList.add('message-block');
+      render(<Controls element={element} frame={frame} content={content} chat={chat} />, host);
+      return () => {
+        render(null, host);
+        host.remove();
+        if (code) frame.replaceWith(code);
+        else frame.replaceWith(...content.childNodes);
+        element.classList.remove('message-block');
+      };
+    });
+    return () => dispose.forEach(cleanup => cleanup());
+  }, [html]);
+  return <div ref={root} class="prose" dangerouslySetInnerHTML={{ __html: html }} />;
+}
