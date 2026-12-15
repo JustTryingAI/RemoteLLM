@@ -56,13 +56,15 @@ async function test(browser, width) {
     assert.equal(await row.locator('time').innerText(),'14:0'+i)
     const [bubble,time,copy]=await Promise.all(['.bubble','time','.message-copy'].map(s=>row.locator(s).boundingBox()))
     const mid=r=>r.y+r.height/2
-    assert.ok(Math.abs(mid(bubble)-mid(time))<1)
+    assert.ok(Math.abs(time.x+time.width/2-copy.x-copy.width/2)<1, 'same axis')
+    assert.ok(time.y>=bubble.y-1 && mid(time)<=mid(bubble)+1)
+    if (bubble.height>=82) assert.ok(Math.abs(mid(bubble)-mid(time))<1)
+    assert.ok(time.y+time.height<=copy.y, 'clock above copy button')
     assert.ok(Math.abs(bubble.y+bubble.height-copy.y-copy.height)<1)
     for(const box of [copy,time]){
       assert.ok(i%2 ? box.x>=bubble.x+bubble.width-1 : box.x+box.width<=bubble.x+1)
       assert.ok(box.x>=0 && box.x+box.width<=width)
     }
-    assert.ok(time.x+time.width<=copy.x+1 || copy.x+copy.width<=time.x+1 || time.y+time.height<=copy.y)
     if(width<768) await button.tap()
     else if(i===2) await button.press('Enter')
     else await button.click()
