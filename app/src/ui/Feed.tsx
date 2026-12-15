@@ -307,6 +307,39 @@ function useSettled(on: boolean, ms: number): boolean {
   return on && settled;
 }
 
+// В Chrome на Android системная панель привязана к нативному диапазону.
+// Ограничиваем «Выбрать всё» до команды браузера, не пересоздавая выделение.
+function limitSelectAllToMessage() {
+  let message: Element | null = null;
+  let screen: Element | null = null;
+  function reset() {
+    message?.removeAttribute('data-message-selection');
+    screen?.removeAttribute('data-selecting-message');
+    message = screen = null;
+  }
+  function onSelection() {
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return reset();
+    const node = sel.getRangeAt(0).commonAncestorContainer;
+    const parent = node instanceof Element ? node : node.parentElement;
+    const target = parent?.closest('.chat-body .bubble--me, .chat-body .bubble--claude .prose');
+    if (target === message) return;
+    reset();
+    if (!target) return;
+    message = target;
+    screen = message.closest('.screen');
+    message.setAttribute('data-message-selection', '');
+    screen?.setAttribute('data-selecting-message', '');
+  }
+  document.addEventListener('selectionchange', onSelection);
+  document.addEventListener('pointerdown', reset, true);
+  return () => {
+    document.removeEventListener('selectionchange', onSelection);
+    document.removeEventListener('pointerdown', reset, true);
+    reset();
+  };
+}
+
 export function Feed(props: {
   chatId: string;
   entries: StoredEntry[];
@@ -319,6 +352,7 @@ export function Feed(props: {
 }) {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
+  useEffect(limitSelectAllToMessage, [props.chatId]);
   const items: FeedItem[] = buildFeed(props.entries);
   const lastUser = [...props.entries].reverse().find((e) => e.kind === 'user') as Extract<StoredEntry, { kind: 'user' }> | undefined;
   const lastItem = items[items.length - 1];

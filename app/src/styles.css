@@ -493,6 +493,8 @@ a { color: inherit; }
 .pill-note--error { background: var(--status-error-bg); color: var(--status-error); }
 .pill-note .icon { flex: none; }
 
+.screen[data-selecting-message] { -webkit-user-select: none; user-select: none; }
+.screen [data-message-selection] { -webkit-user-select: text; user-select: text; }
 .bubble {
   max-width: 88%; padding: 10px var(--space-4); border-radius: var(--radius-bubble);
   overflow-wrap: anywhere; line-height: 22px; box-shadow: var(--shadow-soft);
