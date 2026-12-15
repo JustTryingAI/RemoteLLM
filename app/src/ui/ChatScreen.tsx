@@ -1,3 +1,4 @@
+import { ChatTitle } from './ChatTitle';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -437,7 +438,7 @@ export function ChatScreen({ id }: { id: string }) {
           <span class="chat-head__text">
             <span class="chat-head__title">
               {chat.fullAuto && <span class="status--waiting">{AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title} · </span>}
-              {chat.title}
+              <ChatTitle title={chat.title} />
             </span>
             <span class="chat-head__sub" aria-live="polite">
               <span class="chat-head__project">{projectName}</span>
