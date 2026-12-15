@@ -1,3 +1,4 @@
+import { SoundSheet } from './SoundSheet';
 import { useEffect, useState } from 'preact/hooks';
 import { relTime } from '../format';
 import { byRecentUse } from '../projects';
@@ -61,15 +62,38 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: 'system', label: 'Как в системе' },
 ];
 
+function ToolSettings({ onClose }: { onClose: () => void }) {
+  const [sounds, setSounds] = useState(false);
+  if (sounds) return <SoundSheet onClose={onClose} />;
+  return (
+    <Sheet title="Настройки" onClose={onClose}>
+      <div class="menu">
+        <button type="button" class="menu__item" onClick={() => setSounds(true)}>
+          <Icon name="bell" />
+          <span class="menu__text">Звуковые оповещения</span>
+          <Icon name="chevron" />
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 function MoreSheet({ onClose }: { onClose: () => void }) {
+  const [settings, setSettings] = useState(false);
   const [theme, setThemeState] = useState(themeChoice());
   const [pair, setPair] = useState(false);
   const [folders, setFolders] = useState(false);
+  if (settings) return <ToolSettings onClose={onClose} />;
   if (pair) return <PairSheet onClose={onClose} />;
   if (folders) return <FoldersSheet onClose={onClose} />;
   return (
     <Sheet title="Ещё" onClose={onClose}>
       <div class="menu">
+        <button type="button" class="menu__item" onClick={() => setSettings(true)}>
+          <Icon name="gear" />
+          <span class="menu__text">Настройки</span>
+          <Icon name="chevron" />
+        </button>
         <button type="button" class="menu__item" onClick={() => setPair(true)}>
           <Icon name="qr" />
           <span class="menu__text">

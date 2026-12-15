@@ -7,6 +7,8 @@ import type { Agent, ChatStatus, PermissionMode } from '../types';
 // --- Иконки (inline SVG, без внешних ресурсов) ---------------------------------
 
 const PATHS: Record<string, string> = {
+  bell: 'M6 10a6 6 0 0 1 12 0c0 5 2 5 2 7H4c0-2 2-2 2-7M10 20q2 3 4 0M12 2v2',
+  speaker: 'M4 9h4l5-4v14l-5-4H4zM16 9q3 3 0 6M19 6q6 6 0 12',
   back: 'M15 18l-6-6 6-6',
   plus: 'M12 5v14M5 12h14',
   send: 'M5 12h13M13 6l6 6-6 6',

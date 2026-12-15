@@ -1,3 +1,4 @@
+import { notifySound, unlockOnInteraction } from './sounds';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, Socket, token, type ConnState } from './api';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
@@ -81,6 +82,8 @@ const socket = new Socket(handleEvent, (conn) => set({ conn }));
 
 export function boot(): void {
   if (!token.get()) return;
+  window.addEventListener('pointerup', unlockOnInteraction, true);
+  window.addEventListener('keydown', unlockOnInteraction, true);
   socket.start();
 }
 
@@ -91,6 +94,8 @@ export function reconnect(): void {
 }
 
 export function logout(): void {
+  window.removeEventListener('pointerup', unlockOnInteraction, true);
+  window.removeEventListener('keydown', unlockOnInteraction, true);
   socket.stop();
   token.clear();
   set({ conn: 'offline', chats: {}, entries: {}, streaming: {}, activity: {}, loaded: false });
@@ -143,6 +148,8 @@ function handleEvent(ev: ServerEvent): void {
       return;
     case 'entry': {
       const { chatId, entry } = ev;
+      const chat = state.chats[chatId];
+      if (chat?.agent?.id === 'codex' && !chat.archived) notifySound(chatId, entry);
       if (entry.kind === 'assistant' || entry.kind === 'result' || entry.kind === 'error') clearStreaming(chatId);
       const cur = state.entries[chatId];
       if (!cur) return; // чат не открыт — загрузится при открытии
