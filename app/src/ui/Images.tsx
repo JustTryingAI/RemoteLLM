@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, imageBlobUrl } from '../api';
 import type { Attachment } from '../attachments';
 import { MAX_ATTACHMENTS } from '../attachments';
-import { Icon, useBackClose } from './common';
+import { Icon, reserveBackEntry, useBackClose } from './common';
 
 export type ImageItem = { url: string; alt: string };
 
@@ -74,7 +74,10 @@ export function ImageStrip(props: { items: ImageItem[]; hideMissing?: boolean; a
     <>
       <div class={`thumbs${props.align === 'end' ? ' thumbs--end' : ''}`}>
         {props.items.map((it) => (
-          <Thumb key={it.url} item={it} hideMissing={props.hideMissing} onOpen={(src) => setOpen({ src, alt: it.alt })} />
+          <Thumb key={it.url} item={it} hideMissing={props.hideMissing} onOpen={(src) => {
+            reserveBackEntry();
+            setOpen({ src, alt: it.alt });
+          }} />
         ))}
       </div>
       {open && <ImageViewer src={open.src} alt={open.alt} onClose={() => setOpen(null)} />}
