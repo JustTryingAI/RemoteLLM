@@ -240,17 +240,70 @@ export function useBackClose(onClose: () => void): () => void {
   return () => closeRef.current();
 }
 
+// Решение зависит от конечного смещения, даже если палец уже пересекал порог.
+const DISMISS_FRACTION = 0.30;
+
+/** Убираем лист после анимации, в том числе при «Применить» и «Отмена». */
+export function dismissSheet(done: () => void) {
+  const sheet = document.querySelector<HTMLElement>('.sheet-backdrop > .sheet');
+  if (!sheet || !sheet.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+  if (sheet.dataset.closing) return;
+  sheet.dataset.closing = 'true';
+  const timing = { duration: 190, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' } as const;
+  const from = getComputedStyle(sheet).transform;
+  const exit = sheet.animate([{ transform: from }, { transform: 'translateY(100%)' }], timing);
+  const backdrop = sheet.parentElement!;
+  backdrop.animate([{ opacity: getComputedStyle(backdrop).opacity }, { opacity: 0 }], timing);
+  exit.onfinish = () => { if (sheet.isConnected) done(); };
+}
+
 export function Sheet(props: { title: string; onClose: () => void; children: ComponentChildren }) {
   const close = useBackClose(props.onClose);
+  const panel = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; start: number; height: number } | null>(null);
+
+  function begin(e: PointerEvent) {
+    const sheet = panel.current!;
+    if (!e.isPrimary || e.button !== 0 || drag.current || sheet.dataset.closing ||
+        (e.target as Element).closest('button')) return;
+    const transform = getComputedStyle(sheet).transform;
+    const offset = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42;
+    drag.current = { id: e.pointerId, start: e.clientY - offset, height: sheet.offsetHeight };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    sheet.style.animation = 'none';
+    sheet.dataset.dragging = 'true';
+    move(e);
+  }
+
+  function move(e: PointerEvent) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dy = Math.max(0, e.clientY - d.start);
+    panel.current!.style.transform = `translateY(${dy}px)`;
+  }
+
+  function finish(e: PointerEvent) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    const sheet = panel.current!;
+    delete sheet.dataset.dragging;
+    if (e.type === 'pointerup' && e.clientY - d.start > d.height * DISMISS_FRACTION) close();
+    else sheet.style.transform = '';
+  }
+
   return (
     <div class="sheet-backdrop" onClick={close}>
-      <div class="sheet" role="dialog" aria-modal="true" aria-label={props.title} onClick={(e) => e.stopPropagation()}>
-        <div class="sheet__grip" aria-hidden="true" />
-        <div class="sheet__head">
-          <h2 class="sheet__title">{props.title}</h2>
-          <button type="button" class="btn btn--ghost btn--small" onClick={close}>
-            Закрыть
-          </button>
+      <div ref={panel} class="sheet" role="dialog" aria-modal="true" aria-label={props.title} onClick={(e) => e.stopPropagation()}>
+        <div class="sheet__handle" onPointerDown={begin} onPointerMove={move}
+          onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+          <div class="sheet__grip" aria-hidden="true" />
+          <div class="sheet__head">
+            <h2 class="sheet__title">{props.title}</h2>
+            <button type="button" class="btn btn--ghost btn--small" onClick={close}>
+              Закрыть
+            </button>
+          </div>
         </div>
         <div class="sheet__body">{props.children}</div>
       </div>
