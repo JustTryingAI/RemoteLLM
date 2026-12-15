@@ -368,7 +368,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
 export function ChatScreen({ id }: { id: string }) {
   const chat = useApp((s) => s.chats[id]);
   const entries = useApp((s) => s.entries[id]);
-  const streaming = useApp((s) => s.streaming[id] ?? '');
+  const streaming = useApp((s) => s.streaming[id]);
   const activity = useApp((s) => s.activity[id] ?? null);
   const conn = useApp((s) => s.conn);
   const projectName = useApp((s) => s.projects.find((p) => p.id === chat?.projectId)?.name ?? chat?.projectId ?? '');

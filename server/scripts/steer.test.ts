@@ -83,6 +83,17 @@ test('project mode survives reload, steer is scoped to one turn and never answer
   assert.deepEqual(runtime.pendingFor(a.id), pending);
   assert.equal(runtime.chat(a.id).status, 'waiting');
   assert.deepEqual(store.entries(a.id).flatMap(e => e.kind === 'user' ? [e.delivery] : []), [undefined, 'queue', 'steer']);
+  const start = a.lastSeq;
+  events.delta('one');
+  assert.equal((await send('during', 'second')).status, 202);
+  events.delta(' two');
+  events.entry({ kind: 'assistant', text: 'one two' });
+  const next = a.lastSeq;
+  events.delta('next');
+  events.entry({ kind: 'assistant', text: 'next' });
+  events.entry({ kind: 'assistant', text: 'no stream' });
+  assert.deepEqual(store.entries(a.id).flatMap(e => e.kind === 'assistant' ? [e.startedAfterSeq] : []),
+    [start, next, undefined]);
   Object.assign(runtime.engine('fixture'), { canSteer: false });
   assert.equal((await patch('steer')).status, 409);
   assert.equal((await send('unsupported', 'second')).status, 409);

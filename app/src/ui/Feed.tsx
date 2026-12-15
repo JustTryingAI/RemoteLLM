@@ -2,7 +2,7 @@ import { Fragment } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
-import { buildFeed, type Action, type FeedItem } from '../feed';
+import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, countLabel, duration, renderMarkdown } from '../format';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
@@ -310,7 +310,7 @@ function useSettled(on: boolean, ms: number): boolean {
 export function Feed(props: {
   chatId: string;
   entries: StoredEntry[];
-  streaming: string;
+  streaming?: { text: string; startedAfterSeq?: number };
   working: boolean;
   waiting: boolean;
   onRetry?: (text: string) => void;
@@ -345,14 +345,18 @@ export function Feed(props: {
     !!lastEntry &&
     ((lastEntry.kind === 'system' && INTERRUPTED_RE.test(lastEntry.text)) || (lastEntry.kind === 'result' && !!lastEntry.stopped));
 
+  const pending: FeedItem | undefined = props.streaming ? {
+    type: 'assistant', entry: { kind: 'assistant', seq: -1, at: '', ...props.streaming },
+  } : undefined;
+  if (pending) placeReply(items, pending);
   let prevDay = '';
   return (
     <div class="feed">
       {items.map((item) => {
         const at = itemAt(item);
         const day = new Date(at).toDateString();
-        const datePill = day !== prevDay ? <div class="pill-note">{dayLabel(at)}</div> : null;
-        prevDay = day;
+        const datePill = item !== pending && day !== prevDay ? <div class="pill-note">{dayLabel(at)}</div> : null;
+        if (item !== pending) prevDay = day;
         let body;
         switch (item.type) {
           case 'user':
@@ -374,7 +378,8 @@ export function Feed(props: {
             );
             break;
           case 'assistant':
-            body = <AssistantItem chatId={props.chatId} text={item.entry.text} />;
+            body = item === pending ? <ClaudeBubble text={item.entry.text} cursor />
+              : <AssistantItem chatId={props.chatId} text={item.entry.text} />;
             break;
           case 'actions':
             body = (
@@ -418,7 +423,6 @@ export function Feed(props: {
         );
       })}
 
-      {props.streaming && <ClaudeBubble text={props.streaming} cursor />}
       {showTyping && (
         <div class="bubble bubble--claude" aria-live="off">
           <span class="typing">

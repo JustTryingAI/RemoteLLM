@@ -9,7 +9,7 @@ export type State = {
   /** Лента чата — загружается, когда чат открыли. */
   entries: Record<string, StoredEntry[] | undefined>;
   /** Текст ответа, который агент набирает прямо сейчас. */
-  streaming: Record<string, string>;
+  streaming: Record<string, { text: string; startedAfterSeq?: number } | undefined>;
   /** Служебная активность, например «compacting». */
   activity: Record<string, string | null>;
   loaded: boolean;
@@ -152,7 +152,10 @@ function handleEvent(ev: ServerEvent): void {
       return;
     }
     case 'delta':
-      set((s) => ({ streaming: { ...s.streaming, [ev.chatId]: (s.streaming[ev.chatId] ?? '') + ev.text } }));
+      set((s) => ({ streaming: { ...s.streaming, [ev.chatId]: {
+        text: (s.streaming[ev.chatId]?.text ?? '') + ev.text,
+        startedAfterSeq: ev.startedAfterSeq ?? s.streaming[ev.chatId]?.startedAfterSeq,
+      } } }));
       return;
     case 'activity':
       set((s) => ({ activity: { ...s.activity, [ev.chatId]: ev.status } }));
@@ -162,7 +165,7 @@ function handleEvent(ev: ServerEvent): void {
 
 function clearStreaming(chatId: string): void {
   if (!state.streaming[chatId]) return;
-  set((s) => ({ streaming: { ...s.streaming, [chatId]: '' } }));
+  set((s) => ({ streaming: { ...s.streaming, [chatId]: undefined } }));
 }
 
 function putChat(chat: Chat): Chat {
