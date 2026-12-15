@@ -194,6 +194,15 @@ a { color: inherit; }
 
 .conn { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .conn__dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.conn--online .conn__dot {
+  background: #64ec9b;
+  box-shadow: 0 0 0 2px rgb(25 113 69 / 22%);
+  animation: connection-breathe 6s ease-in-out infinite;
+}
+@keyframes connection-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .76; }
+}
 .conn--connecting .conn__dot { background: transparent; border: 2px solid currentColor; border-right-color: transparent; animation: spin 1s linear infinite; }
 .conn--offline .conn__dot, .conn--unauthorized .conn__dot { background: var(--status-waiting-fill); }
 
