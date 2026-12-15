@@ -4,7 +4,7 @@ import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
 import { actions, useAgent, useApp } from '../store';
 import type { Agent, EffortLevel, ModelInfo, PermissionMode } from '../types';
-import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar } from './common';
+import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar, dismissSheet } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
 
@@ -226,7 +226,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
             setMode(picked);
             rememberMode(agent, picked);
           }}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
       {sheet === 'model' && (
@@ -239,7 +239,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
             setEffort(e);
             rememberModel(agent.id, m, e);
           }}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
     </main>

@@ -5,7 +5,7 @@ import { go, href } from '../router';
 import { logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, Project } from '../types';
-import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet } from './common';
+import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet } from './common';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 
@@ -269,7 +269,7 @@ export function ListScreen() {
           </div>
         </div>
       </section>
-      {more && <MoreSheet onClose={() => setMore(false)} />}
+      {more && <MoreSheet onClose={() => dismissSheet(() => setMore(false))} />}
     </main>
   );
 }

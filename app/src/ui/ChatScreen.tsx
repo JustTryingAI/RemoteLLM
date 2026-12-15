@@ -7,7 +7,7 @@ import { cost } from '../format';
 import { back } from '../router';
 import { actions, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
-import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge } from './common';
+import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge, dismissSheet } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
@@ -594,7 +594,7 @@ export function ChatScreen({ id }: { id: string }) {
           onMode={() => setSheet('mode')}
           onModel={() => setSheet('model')}
           onContext={() => setSheet('context')}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
       {sheet === 'model' && (
@@ -608,10 +608,10 @@ export function ChatScreen({ id }: { id: string }) {
             await actions.setModel(chat.id, m, e);
             rememberModel(agent.id, m, e);
           }}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
-      {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => setSheet('none')} />}
+      {sheet === 'context' && <ContextSheet chat={chat} offline={offline} onClose={() => dismissSheet(() => setSheet('none'))} />}
       {sheet === 'mode' && (
         <ModeSheet
           agent={agent}
@@ -627,11 +627,11 @@ export function ChatScreen({ id }: { id: string }) {
             await actions.setMode(chat.id, m);
             rememberMode(agent, m);
           }}
-          onClose={() => setSheet('none')}
+          onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
       {sheet === 'title' && (
-        <Sheet title="Название чата" onClose={() => setSheet('none')}>
+        <Sheet title="Название чата" onClose={() => dismissSheet(() => setSheet('none'))}>
           <p style={{ margin: 0 }}>{chat.title}</p>
           <p class="sheet__note">
             {projectName} · режим: {chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}
