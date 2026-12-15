@@ -375,15 +375,24 @@ a { color: inherit; }
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
 }
 .choice--on { border-color: var(--accent); background: var(--accent-soft); }
+.choice[role="radio"], .project-card[role="radio"], .session-row[role="radio"] {
+  transition: background-color var(--duration-normal) var(--ease), border-color var(--duration-normal) var(--ease);
+}
 .choice__radio {
   width: 22px; height: 22px; flex: none; margin-top: 1px; border-radius: 50%;
   border: 2px solid var(--border-strong); display: grid; place-items: center; background: var(--surface);
+  transition: border-color var(--duration-normal) var(--ease);
+}
+.choice__radio::after {
+  content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--accent);
+  transform: scale(0); opacity: 0;
+  transition: transform 200ms var(--ease), opacity var(--duration-fast) ease;
 }
 /* Несколько вариантов: квадратная отметка вместо круглой. */
 .choice__radio--check, .choice--on .choice__radio--check::after { border-radius: 4px; }
 .choice--compact { min-height: 0; }
 .choice--on .choice__radio, .choice__radio--on { border-color: var(--accent); }
-.choice--on .choice__radio::after, .choice__radio--on::after { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
+.choice--on .choice__radio::after, .choice__radio--on::after { transform: scale(1); opacity: 1; }
 .choice__body { display: grid; gap: 2px; }
 .choice__title { font-weight: var(--weight-medium); }
 .choice__hint { font-size: var(--text-sm); color: var(--text-secondary); line-height: 19px; }
