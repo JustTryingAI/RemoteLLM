@@ -183,7 +183,7 @@ function putChat(chat: Chat): Chat {
 /** Изменить чат на сервере; в демо-режиме — только локально. */
 async function patchChat(
   chatId: string,
-  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'messageMode' | 'archived' | 'unread'>,
+  patch: Pick<Parameters<typeof api.patchChat>[1], 'title' | 'permissionMode' | 'messageMode' | 'confirmations' | 'archived' | 'unread'>,
 ): Promise<Chat> {
   if (state.demo) return putChat({ ...state.chats[chatId], ...patch });
   return putChat(await api.patchChat(chatId, patch));
@@ -212,6 +212,7 @@ async function checkPermission(chatId: string, requestId: string) {
 
 export const actions = {
   checkPermission,
+  setConfirmations: (id: string, confirmations: NonNullable<Chat['confirmations']>) => patchChat(id, { confirmations }),
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {

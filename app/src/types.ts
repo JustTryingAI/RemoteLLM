@@ -28,6 +28,7 @@ export type Chat = {
   messageMode?: 'queue' | 'steer';
   canSteer?: boolean;
   steerTarget?: string;
+  confirmations?: { double: boolean; scroll: boolean };
   id: string;
   projectId: string;
   title: string;

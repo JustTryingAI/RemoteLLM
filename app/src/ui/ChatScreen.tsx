@@ -1,6 +1,7 @@
 import { ChatTitle } from './ChatTitle';
 import { ProjectHooks } from './ProjectHooks';
 import { ContextDial } from './ContextDial';
+import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -31,7 +32,7 @@ function ChatMenu({
   onContext: () => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks'>('menu');
+  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks' | 'commands'>('menu');
   const project = useApp(s => s.projects.find(p => p.id === chat.projectId)?.name ?? chat.projectId);
   const [models, setModels] = useState<ModelInfo[]>();
   useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
@@ -99,6 +100,7 @@ function ChatMenu({
     );
 
   if (view === 'hooks') return <ProjectHooks id={chat.id} project={project} onClose={onClose} />;
+  if (view === 'commands') return <CommandSettings chat={chat} onClose={onClose} />;
   if (view === 'rename')
     return (
       <Sheet title="Переименовать" onClose={onClose}>
@@ -163,6 +165,13 @@ function ChatMenu({
             <span class="menu__value">{chat.canSteer && mode === 'steer' ? 'Скорректировать' : 'Поставить в очередь'}</span>
           </span>
           {chat.canSteer && <Icon name="chevron" />}
+        </button>
+        <button type="button" class="menu__item" onClick={() => setView('commands')}>
+          <Icon name="terminal" />
+          <span class="menu__text">Подтверждение команд
+            <span class="menu__value">{chat.confirmations?.double === false ? 'Одно нажатие' : 'Два нажатия'}</span>
+          </span>
+          <Icon name="chevron" />
         </button>
         {chat.agent?.id === 'codex' && (
           <button type="button" class="menu__item" onClick={() => setView('hooks')}>
@@ -574,6 +583,7 @@ export function ChatScreen({ id }: { id: string }) {
             perm={perms[0]}
             agent={agent}
             onCheck={() => actions.checkPermission(chat.id, perms[0].requestId)}
+            confirmations={chat.confirmations}
             index={0}
             total={perms.length}
             offline={offline}

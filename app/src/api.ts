@@ -68,6 +68,7 @@ export const api = {
     id: string,
     patch: Partial<{
       title: string;
+      confirmations: NonNullable<Chat['confirmations']>;
       permissionMode: PermissionMode;
       messageMode: 'queue' | 'steer';
       /** '' — модель по умолчанию. */
