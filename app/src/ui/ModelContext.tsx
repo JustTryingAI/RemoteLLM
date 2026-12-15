@@ -60,10 +60,6 @@ function EffortSlider({ levels, value, model, disabled, onChange }: {
   const label = selected ? EFFORT_TEXT[selected] : 'По умолчанию';
   return (
     <div class="effort">
-      <svg class="effort__bolt" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M14 2 4 14h7l-1 8 10-12h-7z" />
-      </svg>
       <strong class="effort__value">{label}</strong>
       <span class="effort__model">{model}</span>
       <div class="effort__slider" style={{ '--progress': (index / levels.length) * 100 + '%' }}>
