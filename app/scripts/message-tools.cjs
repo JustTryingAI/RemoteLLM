@@ -56,6 +56,9 @@ async function test(browser, width) {
     assert.equal(await row.locator('time').innerText(),'14:0'+i)
     const [bubble,time,copy]=await Promise.all(['.bubble','time','.message-copy'].map(s=>row.locator(s).boundingBox()))
     const mid=r=>r.y+r.height/2
+    assert.equal(copy.width,copy.height,'round copy button')
+    assert.equal(await button.evaluate(el=>getComputedStyle(el).borderRadius),'50%')
+    if(width>=768) await button.hover()
     assert.ok(Math.abs(time.x+time.width/2-copy.x-copy.width/2)<1, 'same axis')
     assert.ok(time.y>=bubble.y-1 && mid(time)<=mid(bubble)+1)
     if (bubble.height>=82) assert.ok(Math.abs(mid(bubble)-mid(time))<1)
@@ -69,6 +72,8 @@ async function test(browser, width) {
     else if(i===2) await button.press('Enter')
     else await button.click()
     await row.locator('[data-state=success]').waitFor()
+    const done=await button.boundingBox()
+    assert.equal(done.width,done.height,'round success button')
     assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replaceAll('\r\n','\n'),texts[i])
   }
   assert.ok(await page.evaluate(()=>document.querySelector('.chat-body .scroll').scrollWidth<=document.querySelector('.chat-body .scroll').clientWidth))

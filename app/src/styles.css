@@ -612,9 +612,14 @@ a { color: inherit; }
 }
 .message-copy {
   position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
-  width: 40px; height: min(var(--copy), 100% - 16px);
+  aspect-ratio: 1; height: min(var(--copy), 100% - 16px);
   display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
   color: inherit; background: none;
+}
+/* Расширяем область нажатия, сохраняя круглый фон и место для времени. */
+.message-copy::before {
+  content: ""; position: absolute; inset-block: 0; left: 50%;
+  width: 44px; transform: translateX(-50%);
 }
 .message-copy:active { background: var(--surface-hover); }
 @media (hover: hover) {
