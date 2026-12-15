@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { HttpError } from '../../errors.js';
 import { Rpc, type Launch } from './rpc.js';
@@ -15,6 +17,13 @@ async function list(rpc: Rpc, cwd: string) {
   const files = [path.join(dir, 'hooks.json'), path.join(dir, 'config.toml')];
   const entry = result.data.find(row => path.resolve(row.cwd) === path.resolve(cwd));
   if (!entry) throw new HttpError(409, 'Codex не вернул данные проекта');
+  if (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(cwd)) {
+    const alternate = (cwd[0] === cwd[0].toUpperCase() ? cwd[0].toLowerCase() : cwd[0].toUpperCase());
+    const aliases = files.map(file => alternate + file.slice(1));
+    if (entry.hooks.some(h => h.source === 'project' && aliases.includes(path.resolve(h.sourcePath)))) {
+      throw new HttpError(409, 'Codex вернул другой регистр диска. Проверьте каталог сессии и обновите список.');
+    }
+  }
   return entry.hooks.filter(h => h.source === 'project' && !h.isManaged && h.trustStatus !== 'managed'
     && h.handlerType === 'command' && files.includes(path.resolve(h.sourcePath))
     && h.key.startsWith(h.sourcePath + ':') && !!h.currentHash).map(h => ({
@@ -59,4 +68,16 @@ export async function projectHooks(run: Launch, cwd: string, change?: HookChange
     rpc.close(0);
     await done;
   }
+}
+
+// Правки из интерфейса RemoteLLM, другого клиента Codex или редактора.
+// Не читаем пользовательский TOML и не переносим доверие между путями.
+export function hookConfigVersion(cwd: string): string {
+  const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+  return [home, path.join(cwd, '.codex')].flatMap(dir =>
+    ['config.toml', 'hooks.json'].map(name => {
+      const file = statSync(path.join(dir, name), { bigint: true, throwIfNoEntry: false });
+      return file ? `${file.ino}:${file.mtimeNs}:${file.ctimeNs}:${file.size}` : '-';
+    })
+  ).join('|');
 }

@@ -3,7 +3,7 @@ import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, Outg
 import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
-import { projectHooks, type HookChange } from './hooks.js';
+import { hookConfigVersion, projectHooks, type HookChange } from './hooks.js';
 import { compactAt, windowModels, type WindowConfig } from './window.js';
 
 type CodexOptions = SessionOptions & { fullAuto?: boolean; fullAccess?: boolean };
@@ -16,7 +16,7 @@ type Active = {
   running?: boolean;
   interruptSent?: boolean;
 };
-type Thread = { thread: { id: string }; model: string; reasoningEffort?: string };
+type Thread = { thread: { id: string; cwd?: string }; cwd?: string; model: string; reasoningEffort?: string };
 
 function turnInput(text: string, images: OutgoingImage[]) {
   return [
@@ -29,7 +29,11 @@ class CodexSession implements EngineSession {
   private catalog: Awaited<ReturnType<typeof windowModels>> = [];
   private windowConfig?: WindowConfig;
   private rpc: Rpc;
+  private hooksVersion: string;
   private thread?: Thread;
+  get cwd(): string {
+    return this.thread?.cwd ?? this.thread?.thread.cwd ?? this.opts.cwd;
+  }
   private earlyHooks: Message[] = [];
   private hookRuns = new Map<string, string[]>();
   private queue: Prompt[] = [];
@@ -41,6 +45,7 @@ class CodexSession implements EngineSession {
   readonly done: Promise<void>;
 
   constructor(private opts: CodexOptions, run: Launch, private context: EngineContext) {
+    this.hooksVersion = hookConfigVersion(opts.cwd);
     this.rpc = new Rpc(run(opts.cwd), (msg) => this.receive(msg));
     this.done = this.rpc.done.finally(() => this.cleanup());
     void this.open().catch((err) => this.rpc.fail(err));
@@ -106,21 +111,39 @@ class CodexSession implements EngineSession {
       this.opts.events.started({ sessionId: this.thread.thread.id, model: this.thread.model });
       this.announced = true;
     }
+    void this.startTurn(active, next).catch(err => {
+      if (this.active === active && !this.closing) this.finish('failed', errorText(err));
+    });
+  }
+
+  private async startTurn(active: Active, next: Prompt): Promise<void> {
+    const version = hookConfigVersion(this.cwd);
+    if (version !== this.hooksVersion) {
+      // hooks/list видит новую версию сразу, но открытый поток Codex хранит старые
+      // разрешения. Перечитываем их в том же процессе, не записывая правок.
+      const result = await this.rpc.call<{ status: string }>('config/batchWrite', {
+        edits: [], reloadUserConfig: true,
+      });
+      if (this.closing || this.active !== active) return;
+      if (active.stopping) return this.finish('interrupted');
+      if (result.status !== 'ok' || hookConfigVersion(this.cwd) !== version) {
+        throw new Error('Настройки Codex изменились во время обновления. Повторите отправку.');
+      }
+      this.hooksVersion = version;
+    }
+    const { model, effort } = active;
     const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const input = turnInput(next.text, next.images);
     // Codex запоминает переопределения между ходами. Явно передаём выбранные настройки на каждый ход.
     this.opts.events.model(model);
-    void this.rpc.call<{ turn: Turn }>('turn/start', {
-      threadId: this.thread.thread.id, input, model, effort,
+    const { turn } = await this.rpc.call<{ turn: Turn }>('turn/start', {
+      threadId: this.thread!.thread.id, input, model, effort,
       sandboxPolicy, approvalPolicy, approvalsReviewer,
-    }).then(({ turn }) => {
-      if (this.active !== active || this.closing) return;
-      if (!turn.id) throw new Error('Codex не вернул идентификатор хода');
-      // Остановить сразу нельзя: ход ещё не активен. «Стоп» уйдёт с первым событием хода (receive).
-      active.id ??= turn.id;
-    }).catch((err) => {
-      if (this.active === active && !this.closing) this.finish('failed', errorText(err));
     });
+    if (this.active !== active || this.closing) return;
+    if (!turn.id) throw new Error('Codex не вернул идентификатор хода');
+    // Остановить сразу нельзя: ход ещё не активен. «Стоп» уйдёт с первым событием хода.
+    active.id ??= turn.id;
   }
 
   private receive({ method, params: p, id }: Message): void {

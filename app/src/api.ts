@@ -47,7 +47,16 @@ async function request<T>(method: string, path: string, body?: unknown, tok = to
   return data as T;
 }
 
+export type ProjectHook = {
+  cwd?: string;
+  key: string; hash: string; title: string; event: string; command: string; matcher?: string;
+  enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>; description?: string;
+};
+
 export const api = {
+  hooks: (id: string) => request<ProjectHook[]>('GET', `/api/chats/${id}/hooks`),
+  setHook: (id: string, hook: ProjectHook, enabled: boolean) =>
+    request<ProjectHook[]>('POST', `/api/chats/${id}/hooks`, { key: hook.key, hash: hook.hash, enabled, confirmed: enabled }),
   /** Проверить токен, не сохраняя его. */
   check: (tok: string) => request<Project[]>('GET', '/api/projects', undefined, tok),
   projects: () => request<Project[]>('GET', '/api/projects'),

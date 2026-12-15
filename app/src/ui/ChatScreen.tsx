@@ -1,4 +1,5 @@
 import { ChatTitle } from './ChatTitle';
+import { ProjectHooks } from './ProjectHooks';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -29,7 +30,8 @@ function ChatMenu({
   onContext: () => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery'>('menu');
+  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks'>('menu');
+  const project = useApp(s => s.projects.find(p => p.id === chat.projectId)?.name ?? chat.projectId);
   const [models, setModels] = useState<ModelInfo[]>();
   useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
   const [title, setTitle] = useState(chat.title);
@@ -95,6 +97,7 @@ function ChatMenu({
       </Sheet>
     );
 
+  if (view === 'hooks') return <ProjectHooks id={chat.id} project={project} onClose={onClose} />;
   if (view === 'rename')
     return (
       <Sheet title="Переименовать" onClose={onClose}>
@@ -160,6 +163,13 @@ function ChatMenu({
           </span>
           {chat.canSteer && <Icon name="chevron" />}
         </button>
+        {chat.agent?.id === 'codex' && (
+          <button type="button" class="menu__item" onClick={() => setView('hooks')}>
+            <Icon name="gear" />
+            <span class="menu__text">Хуки проекта<span class="menu__value">{project}</span></span>
+            <Icon name="chevron" />
+          </button>
+        )}
         <button type="button" class="menu__item" onClick={onModel}>
           <Icon name="chip" />
           <span class="menu__text">

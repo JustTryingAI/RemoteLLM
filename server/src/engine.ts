@@ -168,6 +168,8 @@ export type SessionOptions = {
  * после простоя (idleCloseMinutes) — следующее сообщение откроет её снова с resume: true.
  */
 export interface EngineSession {
+  /** Рабочий каталог, подтверждённый движком для текущей сессии. */
+  readonly cwd?: string;
   /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
   configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
   /** Ключ меняется при смене хода. true означает, что движок принял уточнение именно для target. */
@@ -198,6 +200,10 @@ export type SessionSummary = { sessionId: string; title: string; lastModified: n
 
 export interface Engine {
   readonly canSteer?: boolean;
+  projectHooks?(cwd: string, change?: { key: string; hash: string; enabled: boolean }): Promise<{
+    key: string; hash: string; title: string; event: string; command: string; matcher?: string;
+    enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>;
+  }[]>;
   /** Как движок записан в config.json и в чате: 'claude', 'codex'. */
   readonly id: string;
   /** Имя продукта для людей: 'Claude Code'. */

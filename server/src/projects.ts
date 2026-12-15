@@ -15,6 +15,16 @@ export function registerDirSource(source: DirSource): void {
   lastScan = 0; // новый источник — пересмотреть при следующем обращении
 }
 
+/** У некоторых движков доверие к хукам зависит от регистра буквы диска. */
+export function engineCwd(project: Project, engine: string, platform = process.platform): string {
+  const cwd = project.path;
+  if (platform !== 'win32' || !/^[A-Za-z]:[\\/]/.test(cwd)) return cwd;
+  const mode = project.windowsDriveCase?.[engine];
+  if (mode === 'lower') return cwd[0].toLowerCase() + cwd.slice(1);
+  if (mode === 'upper') return cwd[0].toUpperCase() + cwd.slice(1);
+  return cwd;
+}
+
 const norm = (p: string) => p.toLowerCase().replace(/[\\/]+$/, '');
 const inside = (p: string, root: string) => norm(p).startsWith(norm(root) + path.sep.toLowerCase());
 
@@ -45,7 +55,13 @@ export function discoverProjects(roots: string[], configured: Project[], dirs: {
     if (ids.has(id)) id = `${id}-${rootIndex + 1}`;
     if (ids.has(id)) continue;
     ids.add(id);
-    found.push({ project: { id, name: rel.split(/[\\/]/).join('/'), path: full }, at: dir.at });
+    const project: Project = { id, name: rel.split(/[\\/]/).join('/'), path: full };
+    // Порядок источников истории и написание последнего cwd могут меняться между запусками.
+    const root = roots[rootIndex];
+    if (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(root)) {
+      project.windowsDriveCase = { codex: root[0] === root[0].toLowerCase() ? 'lower' : 'upper' };
+    }
+    found.push({ project, at: dir.at });
   }
   return found.sort((a, b) => b.at - a.at).map((x) => x.project);
 }

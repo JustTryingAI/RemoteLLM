@@ -21,7 +21,7 @@ import {
 import { ENGINES } from './engines/index.js';
 import { errorText, HttpError } from './errors.js';
 import { readImageFile, sniffImage, type ImageFile, type Media } from './media.js';
-import { refreshProjects, registerDirSource } from './projects.js';
+import { engineCwd, refreshProjects, registerDirSource } from './projects.js';
 import type { Chat, Store } from './store.js';
 
 export type { ModelView, OutgoingImage } from './engine.js';
@@ -99,7 +99,10 @@ export class Runtime {
     const make = ENGINES[id];
     if (!make) throw new HttpError(500, `Движок "${id}" не подключён (есть: ${Object.keys(ENGINES).join(', ')})`);
     engine = make({
-      anyProjectDir: () => this.cfg.projects[0]?.path,
+      anyProjectDir: () => {
+        const first = this.cfg.projects[0];
+        return first && engineCwd(first, id);
+      },
       saveImage: (data) => {
         const type = sniffImage(data);
         return type ? this.media.save(data, type) : undefined;
@@ -149,6 +152,18 @@ export class Runtime {
     const c = this.store.get(id);
     if (!c) throw new HttpError(404, 'Чат не найден');
     return c;
+  }
+
+  hookCwd(chat: Chat): string {
+    const engine = this.engineOf(chat).id;
+    const cwd = engineCwd(this.project(chat.projectId), engine);
+    const live = this.live.get(chat.id)?.session.cwd;
+    if (engine !== 'codex' || process.platform !== 'win32' || !live || live === cwd) return cwd;
+    // Допустимо только другое написание буквы того же диска. Путь из движка
+    // не должен давать доступ к настройкам постороннего проекта.
+    if (/^[A-Za-z]:[\\/]/.test(cwd) && live[0].toUpperCase() === cwd[0].toUpperCase()
+        && live.slice(1) === cwd.slice(1)) return live;
+    throw new HttpError(409, 'Каталог сессии Codex отличается от проекта. Проверьте путь проекта.');
   }
 
   isLive(chatId: string): boolean {
@@ -434,7 +449,7 @@ export class Runtime {
     const project = this.project(projectId);
     const engine = this.engine(this.cfg.engine);
     if (!engine.listSessions) return [];
-    const sessions = await engine.listSessions(project.path);
+    const sessions = await engine.listSessions(engineCwd(project, engine.id));
     return sessions.map((s) => ({ ...s, chatId: this.store.findBySession(s.sessionId)?.id ?? null }));
   }
 
@@ -445,7 +460,7 @@ export class Runtime {
 
     const engine = this.engine(this.cfg.engine);
     if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с ноутбука`);
-    const session = await engine.loadSession(project.path, sessionId, IMPORT_HISTORY_LIMIT);
+    const session = await engine.loadSession(engineCwd(project, engine.id), sessionId, IMPORT_HISTORY_LIMIT);
     if (!session) throw new HttpError(404, 'Сессия не найдена в этом проекте');
     // Пока грузилась история, эту же сессию мог импортировать другой запрос (двойное нажатие,
     // второе устройство). Хранилище синхронное, так что после этой проверки чат создаст только один.
@@ -554,7 +569,7 @@ export class Runtime {
     };
 
     live.session = engine.start({
-      cwd: project.path,
+      cwd: engineCwd(project, engine.id),
       sessionId: chat.sessionId,
       resume: chat.started,
       permissionMode: chat.permissionMode,
