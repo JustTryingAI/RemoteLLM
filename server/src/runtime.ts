@@ -154,6 +154,18 @@ export class Runtime {
     return c;
   }
 
+  hookCwd(chat: Chat): string {
+    const engine = this.engineOf(chat).id;
+    const cwd = engineCwd(this.project(chat.projectId), engine);
+    const live = this.live.get(chat.id)?.session.cwd;
+    if (engine !== 'codex' || process.platform !== 'win32' || !live || live === cwd) return cwd;
+    // Допустимо только другое написание буквы того же диска. Путь из движка
+    // не должен давать доступ к настройкам постороннего проекта.
+    if (/^[A-Za-z]:[\\/]/.test(cwd) && live[0].toUpperCase() === cwd[0].toUpperCase()
+        && live.slice(1) === cwd.slice(1)) return live;
+    throw new HttpError(409, 'Каталог сессии Codex отличается от проекта. Проверьте путь проекта.');
+  }
+
   isLive(chatId: string): boolean {
     const live = this.live.get(chatId);
     return !!live && !live.closing;

@@ -16,7 +16,7 @@ type Active = {
   running?: boolean;
   interruptSent?: boolean;
 };
-type Thread = { thread: { id: string }; model: string; reasoningEffort?: string };
+type Thread = { thread: { id: string; cwd?: string }; cwd?: string; model: string; reasoningEffort?: string };
 
 function turnInput(text: string, images: OutgoingImage[]) {
   return [
@@ -30,6 +30,9 @@ class CodexSession implements EngineSession {
   private windowConfig?: WindowConfig;
   private rpc: Rpc;
   private thread?: Thread;
+  get cwd(): string {
+    return this.thread?.cwd ?? this.thread?.thread.cwd ?? this.opts.cwd;
+  }
   private earlyHooks: Message[] = [];
   private hookRuns = new Map<string, string[]>();
   private queue: Prompt[] = [];

@@ -1,3 +1,4 @@
+import './projectHooks.css';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type ProjectHook } from '../api';
 import { Sheet } from './common';
@@ -19,28 +20,51 @@ const triggers: Record<string, string> = {
   interrupt: 'При прерывании хода',
 };
 
+const trusted = (hook: ProjectHook) => hook.enabled && hook.trusted;
+
+function TrustSwitch({ label, checked, disabled, change }: {
+  label: string; checked: boolean; disabled: boolean; change: (enable: boolean) => void;
+}) {
+  return (
+    <button class="hook-switch" type="button" role="switch" aria-label={label}
+      aria-checked={checked} disabled={disabled} onClick={() => change(!checked)} />
+  );
+}
+
 export function ProjectHooks({ id, project, onClose }: { id: string; project: string; onClose: () => void }) {
   const [hooks, setHooks] = useState<ProjectHook[]>([]);
-  const [details, setDetails] = useState<ProjectHook>();
-  const [review, setReview] = useState<ProjectHook>();
+  const [selected, select] = useState<string>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const details = hooks.find(h => h.key === selected);
+  const count = hooks.filter(trusted).length;
+  const disabled = busy || !!error;
 
-  async function load(hook?: ProjectHook, enabled = false) {
+  async function load(changes: ProjectHook[] = [], enable = false) {
     setBusy(true);
     setError('');
     try {
-      setHooks(await (hook ? api.setHook(id, hook, enabled) : api.hooks(id)));
-      setReview(undefined);
+      if (!changes.length) setHooks(await api.hooks(id));
+      // Записываем только версии из показанного списка. Сервер сверяет ключ и хеш
+      // перед каждой записью. При конфликте останавливаемся и показываем факт.
+      for (const hook of changes) {
+        const updated = await api.setHook(id, hook, enable);
+        setHooks(updated);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось получить состояние хуков');
-      setReview(undefined);
+      if (changes.length) {
+        try { setHooks(await api.hooks(id)); } catch { setHooks([]); }
+      }
     } finally {
       setBusy(false);
     }
   }
-  useEffect(() => { void load(); }, [id]);
+  useEffect(() => { select(undefined); setHooks([]); void load(); }, [id]);
 
+  const status = (h: ProjectHook) => trusted(h) ? 'Включён' : h.enabled ? 'Требует проверки' : 'Выключен';
+  const notice = error && <p class="form-error" role="alert">{error}</p>;
+  const refresh = <button type="button" class="btn" disabled={busy} onClick={() => void load()}>Обновить</button>;
   if (details) {
     const manifest = details.manifest ?? {
       eventName: details.event, matcher: details.matcher, type: 'command', command: details.command,
@@ -48,8 +72,7 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
     return (
       <Sheet title="Сведения о хуке" onClose={onClose}>
         <strong class="choice__title">{details.title}</strong>
-        <p class="sheet__note">{project} · {details.trusted && details.enabled ? 'Включён' :
-          details.enabled ? 'Требует проверки' : 'Выключен'}</p>
+        <p class="sheet__note hook-path">{project} · Codex · {details.cwd}</p>
         <div class="group">
           <span class="group__title">Что делает</span>
           <p class="sheet__note">{details.description || 'У этой версии нет описания. Команда приведена в манифесте.'}</p>
@@ -61,53 +84,52 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
         <div class="group">
           <span class="group__title">Манифест команды {details.source && '· ' + details.source}</span>
           <pre class="perm__detail" tabIndex={0}>{JSON.stringify(manifest, null, 2)}</pre>
-          <span class="choice__hint" style={{ overflowWrap: 'anywhere' }}>{details.hash}</span>
+          <span class="choice__hint hook-path">{details.hash}</span>
         </div>
-        <button type="button" class="btn" onClick={() => setDetails(undefined)}>К списку хуков</button>
+        {notice}
+        {error && refresh}
+        <div class="hook-row hook-trust">
+          <div><strong>Доверять команде</strong>
+            <span class="choice__hint" aria-live="polite">{busy ? 'Сохранение…' : status(details)} · со следующей сессии</span>
+          </div>
+          <TrustSwitch label="Доверять команде" disabled={disabled} checked={trusted(details)}
+            change={enable => void load([details], enable)} />
+        </div>
+        <button type="button" class="btn" onClick={() => select(undefined)}>К списку хуков</button>
       </Sheet>
     );
   }
 
-  if (review) return (
-    <Sheet title="Доверять команде?" onClose={onClose}>
-      <p class="sheet__note">{project} · {review.event}{review.matcher ? ' · ' + review.matcher : ''}</p>
-      <pre class="perm__detail">{review.command}</pre>
-      <p class="sheet__note">Codex сможет запускать эту команду автоматически во всех сессиях проекта. Проверьте и файлы, которые она вызывает.</p>
-      <div class="sheet__actions">
-        <button type="button" class="btn" disabled={busy} onClick={() => setReview(undefined)}>Назад</button>
-        <button type="button" class="btn btn--primary" disabled={busy} onClick={() => void load(review, true)}>
-          Доверять и включить
-        </button>
-      </div>
-    </Sheet>
-  );
-
   return (
     <Sheet title="Хуки проекта" onClose={onClose}>
-      <p class="sheet__note">{project} · Codex. Выключение отзывает доверие к команде. Изменения действуют с нового запуска сессии.</p>
-      {error && <p class="form-error" role="alert">{error}</p>}
+      <p class="sheet__note hook-path">{project} · Codex · {hooks[0]?.cwd}</p>
+      {!!hooks.length && <div class="hook-row hook-trust">
+        <div><strong>Доверить все</strong>
+          <span class="choice__hint" aria-live="polite">Включено {count} из {hooks.length}{busy && ' · Сохранение…'}</span>
+        </div>
+        <TrustSwitch label="Доверить все" checked={count === hooks.length} disabled={disabled}
+          change={enable => void load(hooks.filter(h => trusted(h) !== enable), enable)} />
+      </div>}
+      <p class="sheet__note">Включение разрешает Codex автоматически запускать команды этого проекта с новой сессии.
+        Выключение отзывает доверие. Перед включением проверьте команды и вызываемые файлы.</p>
+      {notice}
       {!hooks.length && !busy && !error && <p class="hint">В этом проекте нет доступных командных хуков.</p>}
-      {busy && <div class="skeleton" />}
-      <div class="choice-list">
-        {hooks.map(h => {
-          const on = h.enabled && h.trusted;
-          return (
-            <div class="group" key={h.key}>
-              <button type="button" role="switch" aria-checked={on}
-                class={on ? 'choice choice--on' : 'choice'} disabled={busy || !!error}
-                onClick={() => on ? void load(h, false) : setReview(h)}>
-                <span class="choice__body">
-                  <span class="choice__title">{h.title}</span>
-                  <span class="choice__hint">{h.event} · {on ? 'Включён' : h.enabled ? 'Требует проверки' : 'Выключен'}</span>
-                </span>
-              </button>
-              <button type="button" class="btn btn--ghost btn--small" aria-label={'Подробнее о хуке ' + h.title}
-                onClick={() => setDetails(h)}>Подробнее</button>
-            </div>
-          );
-        })}
-      </div>
-      <button type="button" class="btn" disabled={busy} onClick={() => void load()}>Обновить</button>
+      {busy && !hooks.length && <div class="skeleton" />}
+      {!!hooks.length && <div class="hook-list">
+        {hooks.map(h => (
+          <div class="hook-row" key={h.key}>
+            <button type="button" class="hook-info" aria-label={'Подробнее о хуке ' + h.title}
+              onClick={() => select(h.key)}>
+              <span class="choice__title">{h.title}</span>
+              <span class="choice__hint">{h.event} · {status(h)}</span>
+              <span class="choice__tag">Подробнее ›</span>
+            </button>
+            <TrustSwitch label={h.title} checked={trusted(h)} disabled={disabled}
+              change={enable => void load([h], enable)} />
+          </div>
+        ))}
+      </div>}
+      {refresh}
     </Sheet>
   );
 }

@@ -55,7 +55,13 @@ export function discoverProjects(roots: string[], configured: Project[], dirs: {
     if (ids.has(id)) id = `${id}-${rootIndex + 1}`;
     if (ids.has(id)) continue;
     ids.add(id);
-    found.push({ project: { id, name: rel.split(/[\\/]/).join('/'), path: full }, at: dir.at });
+    const project: Project = { id, name: rel.split(/[\\/]/).join('/'), path: full };
+    // Порядок источников истории и написание последнего cwd могут меняться между запусками.
+    const root = roots[rootIndex];
+    if (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(root)) {
+      project.windowsDriveCase = { codex: root[0] === root[0].toLowerCase() ? 'lower' : 'upper' };
+    }
+    found.push({ project, at: dir.at });
   }
   return found.sort((a, b) => b.at - a.at).map((x) => x.project);
 }

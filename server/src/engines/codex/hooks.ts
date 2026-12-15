@@ -15,6 +15,13 @@ async function list(rpc: Rpc, cwd: string) {
   const files = [path.join(dir, 'hooks.json'), path.join(dir, 'config.toml')];
   const entry = result.data.find(row => path.resolve(row.cwd) === path.resolve(cwd));
   if (!entry) throw new HttpError(409, 'Codex не вернул данные проекта');
+  if (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(cwd)) {
+    const alternate = (cwd[0] === cwd[0].toUpperCase() ? cwd[0].toLowerCase() : cwd[0].toUpperCase());
+    const aliases = files.map(file => alternate + file.slice(1));
+    if (entry.hooks.some(h => h.source === 'project' && aliases.includes(path.resolve(h.sourcePath)))) {
+      throw new HttpError(409, 'Codex вернул другой регистр диска. Проверьте каталог сессии и обновите список.');
+    }
+  }
   return entry.hooks.filter(h => h.source === 'project' && !h.isManaged && h.trustStatus !== 'managed'
     && h.handlerType === 'command' && files.includes(path.resolve(h.sourcePath))
     && h.key.startsWith(h.sourcePath + ':') && !!h.currentHash).map(h => ({

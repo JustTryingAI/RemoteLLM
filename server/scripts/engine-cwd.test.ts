@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { engineCwd } from '../src/projects.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { discoverProjects, engineCwd } from '../src/projects.js';
 import type { Project } from '../src/config.js';
 
 const project: Project = {
@@ -26,5 +28,21 @@ test('upper case preserves the rest of the path', () => {
 test('UNC, extended, relative and POSIX paths are unchanged', () => {
   for (const path of ['\\\\host\\share', '\\\\?\\D:\\Work', 'D:relative', '/Work']) {
     assert.equal(engineCwd({ ...project, path }, 'codex', 'win32'), path);
+  }
+});
+
+test('auto discovery keeps Codex drive stable when history changes case, leaves Claude alone', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const dir = mkdtempSync(path.resolve('drive-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const upper = dir[0].toUpperCase() + dir.slice(1);
+  const lower = dir[0].toLowerCase() + dir.slice(1);
+  for (const expected of [upper, lower]) {
+    for (const source of [lower, upper]) {
+      const [found] = discoverProjects([path.dirname(expected)], [], [{ path: source, at: 1 }]);
+      assert.equal(engineCwd(found, 'codex'), expected);
+      assert.equal(engineCwd(found, 'claude'), source);
+    }
   }
 });

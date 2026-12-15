@@ -48,6 +48,7 @@ async function request<T>(method: string, path: string, body?: unknown, tok = to
 }
 
 export type ProjectHook = {
+  cwd?: string;
   key: string; hash: string; title: string; event: string; command: string; matcher?: string;
   enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>; description?: string;
 };

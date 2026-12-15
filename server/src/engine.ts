@@ -168,6 +168,8 @@ export type SessionOptions = {
  * после простоя (idleCloseMinutes) — следующее сообщение откроет её снова с resume: true.
  */
 export interface EngineSession {
+  /** Рабочий каталог, подтверждённый движком для текущей сессии. */
+  readonly cwd?: string;
   /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
   configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
   /** Отправить сообщение. Ответ придёт через SessionEvents. */

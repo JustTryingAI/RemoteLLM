@@ -8,7 +8,7 @@ import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } f
 import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
 import type { Chat, Store } from './store.js';
-import { engineCwd, refreshProjects } from './projects.js';
+import { refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
 const MAX_BODY = 1_000_000;
@@ -122,8 +122,9 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     const engine = runtime.engine(runtime.agentOf(chat).id);
     if (!engine.projectHooks) throw new HttpError(409, 'Движок не поддерживает управление хуками');
     const project = runtime.project(chat.projectId);
-    const items = await engine.projectHooks(engineCwd(project, engine.id), change);
-    return items.map(h => ({ ...h, description: project.hookDescriptions?.[h.hash] }));
+    const cwd = runtime.hookCwd(chat);
+    const items = await engine.projectHooks(cwd, change);
+    return items.map(h => ({ ...h, cwd, description: project.hookDescriptions?.[h.hash] }));
   }
 
   const routes: Route[] = [
