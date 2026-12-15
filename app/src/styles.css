@@ -389,6 +389,28 @@ a { color: inherit; }
 .choice__hint { font-size: var(--text-sm); color: var(--text-secondary); line-height: 19px; }
 .choice__tag { font-size: var(--text-xs); color: var(--accent); font-weight: var(--weight-medium); }
 
+/* Дорожка и бегунок в одной ячейке. Работает и с обычным button[role=switch]. */
+.choice[role="switch"][aria-checked] {
+  display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center;
+  transition: background-color var(--duration-normal) var(--ease), border-color var(--duration-normal) var(--ease);
+}
+.choice[role="switch"] .choice__body { grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; }
+.choice[role="switch"][aria-checked]::before,
+.choice[role="switch"][aria-checked]::after {
+  content: ""; grid-area: 1 / 2; border-radius: var(--radius-pill); pointer-events: none;
+}
+.choice[role="switch"][aria-checked]::after {
+  width: 40px; height: 24px; background: var(--text-muted);
+  transition: background-color 220ms var(--ease);
+}
+.choice[role="switch"][aria-checked="true"]::after { background: var(--accent); }
+.choice[role="switch"][aria-checked]::before {
+  width: 16px; height: 16px; margin-left: 4px; z-index: 1; background: var(--surface);
+  box-shadow: var(--shadow-soft); transition: transform 220ms var(--ease);
+}
+.choice[role="switch"][aria-checked="true"]::before { transform: translateX(16px); }
+.choice[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 /* --- Формы и прочие экраны -------------------------------------------------------- */
 
 .form-screen__body { padding: var(--space-5) var(--space-4) calc(var(--space-6) + var(--safe-bottom)); display: grid; gap: var(--space-5); align-content: start; background: var(--bg); }
