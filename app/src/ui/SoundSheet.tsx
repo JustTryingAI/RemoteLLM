@@ -27,7 +27,7 @@ export function SoundSheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet title="Звуковые оповещения" onClose={onClose}>
-      <Switch label="Звуковые оповещения" hint="Для всех чатов Codex в этом браузере"
+      <Switch label="Звуковые оповещения" hint="Для всех чатов в этом браузере"
         checked={prefs.enabled} onChange={enabled => {
           update({ ...prefs, enabled });
           if (enabled) void activate();

@@ -149,7 +149,7 @@ function handleEvent(ev: ServerEvent): void {
     case 'entry': {
       const { chatId, entry } = ev;
       const chat = state.chats[chatId];
-      if (chat?.agent?.id === 'codex' && !chat.archived) notifySound(chatId, entry);
+      if (chat && !chat.archived) notifySound(chatId, entry);
       if (entry.kind === 'assistant' || entry.kind === 'result' || entry.kind === 'error') clearStreaming(chatId);
       const cur = state.entries[chatId];
       if (!cur) return; // чат не открыт — загрузится при открытии
