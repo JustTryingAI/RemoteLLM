@@ -221,14 +221,13 @@ export function ListScreen() {
   const active = Object.values(chats).filter((c) => !c.archived);
   const needsYou = (c: Chat) => c.status === 'waiting' || c.status === 'error';
   const rank = (c: Chat) => (c.status === 'waiting' ? 0 : c.status === 'error' ? 1 : 2);
-  const attentionCount = active.filter(needsYou).length;
-  const workingCount = active.filter((c) => c.status === 'working').length;
-
   const q = search?.trim().toLowerCase() ?? '';
-  const list = active
-    .filter((c) => (filter === 'attention' ? needsYou(c) : filter === 'working' ? c.status === 'working' : true))
+  const scope = active
     .filter((c) => !project || c.projectId === project)
-    .filter((c) => !q || c.title.toLowerCase().includes(q) || (c.lastPreview ?? '').toLowerCase().includes(q))
+    .filter((c) => !q || c.title.toLowerCase().includes(q) || (c.lastPreview ?? '').toLowerCase().includes(q));
+  const attention = scope.filter(needsYou);
+  const working = scope.filter((c) => c.status === 'working');
+  const list = (filter === 'attention' ? attention : filter === 'working' ? working : scope)
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
 
   const chip = (id: Filter, label: string, count?: number) => (
@@ -280,8 +279,8 @@ export function ListScreen() {
       <section class="home__sheet">
         <div class="chips">
           {chip('all', 'Все')}
-          {chip('attention', 'Ждут тебя', attentionCount)}
-          {chip('working', 'Работают', workingCount)}
+          {chip('attention', 'Ждут тебя', attention.length)}
+          {chip('working', 'Работают', working.length)}
           <span class="chips__search">
             <IconButton
               icon={search === null ? 'search' : 'x'}
