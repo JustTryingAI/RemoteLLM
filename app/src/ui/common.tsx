@@ -7,6 +7,7 @@ import type { Agent, ChatStatus, PermissionMode } from '../types';
 // --- Иконки (inline SVG, без внешних ресурсов) ---------------------------------
 
 const PATHS: Record<string, string> = {
+  hook: 'M17.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M15 7.5V16a5 5 0 0 1-10 0v-4l3.5 3.5',
   back: 'M15 18l-6-6 6-6',
   plus: 'M12 5v14M5 12h14',
   send: 'M5 12h13M13 6l6 6-6 6',
@@ -59,12 +60,13 @@ export function Icon({ name, size = 20 }: { name: keyof typeof PATHS | string; s
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d={PATHS[name] ?? PATHS.tool} />
+      <path d={PATHS[name] ?? PATHS.tool} transform={name === 'hook' ? 'rotate(-20 12 12) translate(24 0) scale(-1 1)' : undefined} />
     </svg>
   );
 }
 
 export function toolIcon(name: string): string {
+  if (name === 'Hook') return 'hook';
   if (name === 'Bash' || name === 'PowerShell') return 'terminal';
   if (name === 'Read' || name === 'NotebookRead') return 'file';
   if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit' || name === 'MultiEdit') return 'edit';

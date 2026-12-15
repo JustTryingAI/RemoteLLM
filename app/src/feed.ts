@@ -5,6 +5,7 @@ type E<K extends StoredEntry['kind']> = Extract<StoredEntry, { kind: K }>;
 /** Одно действие Claude: вызов инструмента, его результат и (если был) запрос разрешения. */
 export type Action = {
   use: E<'tool_use'>;
+  hook?: E<'hook'>;
   result?: E<'tool_result'>;
   permission?: E<'permission'>;
   outcome?: 'allow' | 'deny' | 'cancelled';
@@ -26,6 +27,7 @@ export type FeedItem =
 export function buildFeed(entries: StoredEntry[]): FeedItem[] {
   const out: FeedItem[] = [];
   const byToolUse = new Map<string, Action>();
+  const byHook = new Map<string, Action>();
   const byRequest = new Map<string, Action>();
   // Запрос или ответ, пришедшие раньше записи о вызове, ждут её здесь.
   const earlyPermission = new Map<string, E<'permission'>>();
@@ -49,9 +51,25 @@ export function buildFeed(entries: StoredEntry[]): FeedItem[] {
 
   for (const e of entries) {
     switch (e.kind) {
+      case 'hook': {
+        let action = byHook.get(e.runId);
+        if (!action) {
+          if (!group || !group.actions[0]?.hook) {
+            group = { type: 'actions', key: e.seq, actions: [] };
+            out.push(group);
+          }
+          action = { use: { kind: 'tool_use', seq: e.seq, at: e.at, name: 'Hook',
+            summary: e.title || e.event, toolUseId: e.runId } };
+          byHook.set(e.runId, action);
+          group.actions.push(action);
+        }
+        // Запрос разрешения по-прежнему относится к последнему инструменту.
+        action.hook = e;
+        break;
+      }
       case 'tool_use': {
         const action: Action = { use: e };
-        if (!group) {
+        if (!group || group.actions[0]?.hook) {
           group = { type: 'actions', key: e.seq, actions: [] };
           out.push(group);
         }
