@@ -13,6 +13,7 @@ import type {
   SessionInfo,
   StoredEntry,
   ToolSettings,
+  UsageLimits,
 } from './types';
 
 const TOKEN_KEY = 'remotellm.token';
@@ -32,11 +33,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, tok = token.get()): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, tok = token.get(), signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
       method,
+      signal,
       headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -88,6 +90,8 @@ export const api = {
   send: (id: string, text: string, images: ImageUpload[] = [], steerTarget?: string) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/messages`, { text, images: images.length ? images : undefined, steerTarget }),
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
+  limits: (id: string, signal: AbortSignal) =>
+    request<{ limits: UsageLimits | null }>('GET', `/api/chats/${id}/limits`, undefined, token.get(), signal),
   models: (chatId?: string) => request<ModelInfo[]>('GET', chatId ? `/api/models?chatId=${encodeURIComponent(chatId)}` : '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
   folders: () => request<FoldersInfo>('GET', '/api/folders'),

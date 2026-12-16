@@ -197,6 +197,11 @@ export interface EngineSession {
   readonly done: Promise<void>;
 }
 
+/** Окно лимита аккаунта: израсходовано в процентах, сброс — секунды Unix. */
+export type LimitWindow = { usedPercent: number; resetsAt: number };
+/** Лимиты аккаунта: окна, которые движок знает; at — когда получены (мс). */
+export type UsageLimits = { fiveHour?: LimitWindow; week?: LimitWindow; at: number };
+
 /** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
@@ -231,6 +236,11 @@ export interface Engine {
   start(options: SessionOptions): EngineSession;
   /** Модели, доступные этому входу. Обёртка кеширует список на час. */
   models(): Promise<ModelView[]>;
+  /**
+   * Расход лимитов аккаунта (общий для всех чатов движка). null — данных нет.
+   * Не бросает: источники лимитов экспериментальные и могут пропасть.
+   */
+  usageLimits?(): Promise<UsageLimits | null>;
 
   /** Сессии движка в папке проекта — в том числе начатые на компьютере (необязательно). */
   listSessions?(cwd: string): Promise<SessionSummary[]>;

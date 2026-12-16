@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { LimitsReader } from './limits.js';
 import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, OutgoingImage, PermissionMode, SessionOptions } from '../../engine.js';
 import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
@@ -323,6 +324,12 @@ class CodexSession implements EngineSession {
 }
 
 export class CodexEngine implements Engine {
+  private readonly limits = new LimitsReader();
+
+  usageLimits() {
+    return this.limits.read(this.run, this.ctx.anyProjectDir() ?? process.cwd());
+  }
+
   readonly id = 'codex';
   readonly canSteer = true;
   readonly canFullAuto = true;
