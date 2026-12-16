@@ -6,7 +6,7 @@ import { Sheet } from './common';
 
 /**
  * «Папки»: где можно открывать чаты. Только просмотр — менять их с телефона нельзя
- * намеренно: список правится в config.json на ноутбуке (см. server/README.md).
+ * намеренно: список правится в config.json на компьютере (см. server/README.md).
  */
 export function FoldersSheet({ onClose }: { onClose: () => void }) {
   const agent = useAgent();
@@ -15,8 +15,8 @@ export function FoldersSheet({ onClose }: { onClose: () => void }) {
   useEffect(
     () =>
       void api.folders().then(setInfo, (err) =>
-        // 404 — на ноутбуке ещё старая версия сервера без /api/folders.
-        setError(err instanceof ApiError && err.status === 404 ? 'Сервер устарел — перезапустите его на ноутбуке.' : String(err?.message ?? err)),
+        // 404 — на компьютере ещё старая версия сервера без /api/folders.
+        setError(err instanceof ApiError && err.status === 404 ? 'Сервер устарел — перезапустите его на компьютере.' : String(err?.message ?? err)),
       ),
     [],
   );
@@ -44,7 +44,7 @@ export function FoldersSheet({ onClose }: { onClose: () => void }) {
 
           <div class="menu__label">Ищем проекты внутри</div>
           {info.roots.length ? info.roots.map((r) => <div class="folders__row project-card__path">{r}</div>) : <p class="hint">Автопоиск выключен</p>}
-          <p class="hint">Папка внутри появляется здесь сама, когда вы хоть раз запустите в ней {agent.product} на ноутбуке.</p>
+          <p class="hint">Папка внутри появляется здесь сама, когда вы хоть раз запустите в ней {agent.product} на компьютере.</p>
 
           {own.length > 0 && <div class="menu__label">Добавлены вручную</div>}
           {own.map(row)}
@@ -54,7 +54,7 @@ export function FoldersSheet({ onClose }: { onClose: () => void }) {
 
           <div class="menu__sep" />
           <p class="hint">
-            Изменить список — в файле <code>{info.configFile}</code> на ноутбуке (поля <code>autoProjectRoots</code> и{' '}
+            Изменить список — в файле <code>{info.configFile}</code> на компьютере (поля <code>autoProjectRoots</code> и{' '}
             <code>projects</code>), затем перезапустить сервер.
           </p>
         </div>

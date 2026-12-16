@@ -7,7 +7,7 @@ export type Project = { id: string; name: string; path: string };
 export type ImageScope = 'current' | 'projects' | 'all';
 export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: ImageScope };
 
-/** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
+/** Агент (движок на компьютере): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
 export type Agent = {
   id: string; name: string; product: string;
   modes?: { id: PermissionMode; title: string; hint: string }[];

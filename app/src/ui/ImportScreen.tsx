@@ -46,7 +46,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
 
   return (
     <main class="screen">
-      <TopBar left={<IconButton icon="back" label="Назад" onClick={back} />} title="Сессии с ноутбука" />
+      <TopBar left={<IconButton icon="back" label="Назад" onClick={back} />} title="Сессии с компьютера" />
       <div class="scroll form-screen__body">
         <div class="project-picker rows" role="radiogroup" aria-label="Проект">
           <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
@@ -63,7 +63,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
             ))}
           </div>
         </div>
-        <p class="hint">Продолжите чат с историей {agent.product}. Не пишите в одну сессию одновременно отсюда и на ноутбуке.</p>
+        <p class="hint">Продолжите чат с историей {agent.product}. Не пишите в одну сессию одновременно отсюда и на компьютере.</p>
 
         {error && (
           <p class="form-error" role="alert">
@@ -79,7 +79,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
           </div>
         )}
         {sessions?.length === 0 && (
-          <Empty title="Сессий пока нет" text={`Запустите ${agent.product} в этом проекте на ноутбуке`}>
+          <Empty title="Сессий пока нет" text={`Запустите ${agent.product} в этом проекте на компьютере`}>
             <button class="btn" onClick={load}>
               Обновить
             </button>

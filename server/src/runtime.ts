@@ -456,7 +456,7 @@ export class Runtime {
     this.store.update(chatId, { archived });
   }
 
-  /** Сессии в папке проекта, начатые на ноутбуке (движком новых чатов). */
+  /** Сессии в папке проекта, начатые на компьютере (движком новых чатов). */
   async projectSessions(projectId: string) {
     const project = this.project(projectId);
     const engine = this.engine(this.cfg.engine);
@@ -471,7 +471,7 @@ export class Runtime {
     if (existing) return existing;
 
     const engine = this.engine(this.cfg.engine);
-    if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с ноутбука`);
+    if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с компьютера`);
     const session = await engine.loadSession(engineCwd(project, engine.id), sessionId, IMPORT_HISTORY_LIMIT);
     if (!session) throw new HttpError(404, 'Сессия не найдена в этом проекте');
     // Пока грузилась история, эту же сессию мог импортировать другой запрос (двойное нажатие,
@@ -490,7 +490,7 @@ export class Runtime {
     for (const e of session.entries) this.store.append(chat.id, e);
     this.store.append(chat.id, {
       kind: 'system',
-      text: 'Импортировано. Не пиши в эту сессию одновременно отсюда и с ноутбука.',
+      text: 'Импортировано. Не пиши в эту сессию одновременно отсюда и с компьютера.',
     });
     return chat;
   }

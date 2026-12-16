@@ -29,7 +29,7 @@ export type Config = {
   configuredProjects: Project[];
   /**
    * Корни, внутри которых проекты находятся сами: любая папка, где ты уже запускал
-   * агента на ноутбуке (кроме служебных worktree). Пустой список — только projects.
+   * агента на компьютере (кроме служебных worktree). Пустой список — только projects.
    */
   autoProjectRoots: string[];
   /** Движок новых чатов: 'claude' или 'codex' (см. engines/index.ts). Старые чаты остаются на своём. */

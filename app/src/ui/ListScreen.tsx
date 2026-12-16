@@ -315,7 +315,7 @@ export function ListScreen() {
               <ChatRow chat={c} project={byId.get(c.projectId)} now={now} />
             ))}
             {loaded && active.length === 0 && (
-              <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с ноутбука">
+              <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с компьютера">
                 <button class="btn btn--primary" onClick={() => go(project ? { name: 'new', projectId: project } : { name: 'new' })}>
                   Новый чат
                 </button>
@@ -330,7 +330,7 @@ export function ListScreen() {
               <Empty title="Ничего не нашлось" text={q ? 'Попробуйте другие слова' : 'В этом фильтре чатов нет'} />
             )}
             {!loaded && (
-              <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к ноутбуку' : 'Подключаемся к ноутбуку…'} />
+              <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к компьютеру' : 'Подключаемся к компьютеру…'} />
             )}
           </div>
         </div>

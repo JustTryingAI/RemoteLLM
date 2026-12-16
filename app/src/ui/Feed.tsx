@@ -228,7 +228,7 @@ function ActionItem({ action }: { action: Action }) {
               Копировать
             </button>
           </div>
-          {result.preview.length >= 1500 && <p class="perm__note">Показан фрагмент до 1500 символов. Полный вывод — на ноутбуке.</p>}
+          {result.preview.length >= 1500 && <p class="perm__note">Показан фрагмент до 1500 символов. Полный вывод — на компьютере.</p>}
         </div>
       )}
     </div>

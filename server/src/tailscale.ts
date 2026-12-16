@@ -1,13 +1,13 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
-/** Что известно про Tailscale на этом ноутбуке — чтобы показать телефону правильный адрес. */
+/** Что известно про Tailscale на этом компьютере — чтобы показать телефону правильный адрес. */
 export type TailscaleInfo = {
   /** missing — не установлен, stopped — установлен, но не подключён, running — работает. */
   state: 'missing' | 'stopped' | 'running';
-  /** Имя ноутбука в сети Tailscale, например laptop.tail1234.ts.net. */
+  /** Имя компьютера в сети Tailscale, например computer.tail1234.ts.net. */
   dnsName?: string;
-  /** Адрес, по которому `tailscale serve` отдаёт этот сервер, например https://laptop.tail1234.ts.net. */
+  /** Адрес, по которому `tailscale serve` отдаёт этот сервер, например https://computer.tail1234.ts.net. */
   serveUrl?: string;
 };
 

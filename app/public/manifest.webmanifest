@@ -1,7 +1,7 @@
 {
   "name": "RemoteLLM",
   "short_name": "RemoteLLM",
-  "description": "Чаты Claude Code на ноутбуке — с телефона",
+  "description": "Чаты Claude Code на компьютере — с телефона",
   "lang": "ru",
   "start_url": "/",
   "scope": "/",

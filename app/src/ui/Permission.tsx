@@ -20,7 +20,7 @@ type CardProps = {
 /** Ошибка отправки решения — понятным текстом. */
 function decideError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  return /не найден|обработан/i.test(msg) ? 'Запрос уже закрыт на ноутбуке' : 'Не удалось отправить решение. Запрос ещё открыт';
+  return /не найден|обработан/i.test(msg) ? 'Запрос уже закрыт на компьютере' : 'Не удалось отправить решение. Запрос ещё открыт';
 }
 
 /** Запрос от агента: вопрос с вариантами или разрешение на действие. */
@@ -196,7 +196,7 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
         </>
       )}
 
-      {props.offline && <p class="perm__note">Дождитесь связи с ноутбуком.</p>}
+      {props.offline && <p class="perm__note">Дождитесь связи с компьютером.</p>}
       {error && (
         <p class="form-error" role="alert">
           {error}
@@ -387,7 +387,7 @@ function ApprovalCard(props: CardProps) {
         </button>
       )}
       {notice && <p class="perm__note">{notice}</p>}
-      {props.offline && <p class="perm__note">Дождитесь связи с ноутбуком.</p>}
+      {props.offline && <p class="perm__note">Дождитесь связи с компьютером.</p>}
       {error && (
         <p class="form-error" role="alert">
           {error}

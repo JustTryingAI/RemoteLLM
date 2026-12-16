@@ -32,8 +32,8 @@ export function ConnectScreen({ rejected }: { rejected: boolean }) {
       location.reload();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403))
-        setTokenError('Токен не подошёл. Скопируйте новый токен на ноутбуке');
-      else setNetError('Не удалось связаться с ноутбуком. Проверьте адрес и подключение');
+        setTokenError('Токен не подошёл. Скопируйте новый токен на компьютере');
+      else setNetError('Не удалось связаться с компьютером. Проверьте адрес и подключение');
       setBusy(false);
     }
   }
@@ -44,8 +44,8 @@ export function ConnectScreen({ rejected }: { rejected: boolean }) {
         <div class="connect__logo" aria-hidden="true">
           <span>›_</span>
         </div>
-        <h1 class="connect__title">Ваш ноутбук. Под рукой.</h1>
-        <p class="connect__lead">Продолжайте работу ИИ-агента на ноутбуке — с телефона.</p>
+        <h1 class="connect__title">Ваш компьютер. Под&nbsp;рукой.</h1>
+        <p class="connect__lead">Продолжайте работу ИИ-агента на компьютере — с телефона.</p>
       </div>
       <form class="connect__card" onSubmit={connect} noValidate>
         <label class="field">

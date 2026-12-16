@@ -76,7 +76,7 @@ export function readViewedImage(requested: string, cwd: string): ImageFile {
 }
 
 /**
- * Картинка с диска ноутбука — только из папок проектов и папок с картинками из настроек
+ * Картинка с диска компьютера — только из папок проектов и папок с картинками из настроек
  * (например, куда Codex сохраняет сгенерированное). Только картинки, не больше 30 МБ.
  */
 export function readImageFile(requested: string, baseDir: string, roots: string[]): ImageFile {

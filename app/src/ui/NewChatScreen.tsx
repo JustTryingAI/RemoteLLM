@@ -189,7 +189,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           <a class="link-row" href={href({ name: 'import', projectId: project.id })}>
             <Icon name="link" />
             <span class="link-row__body">
-              <span class="link-row__title">Продолжить сессию с ноутбука</span>
+              <span class="link-row__title">Продолжить сессию с компьютера</span>
               <span class="link-row__hint">Чат с историей {agent.product} из {project.name}</span>
             </span>
             <Icon name="chevron" />
@@ -208,7 +208,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         >
           {busy ? 'Создаём…' : 'Создать чат и отправить'}
         </button>
-        {offline && <p class="hint">Нужна связь с ноутбуком.</p>}
+        {offline && <p class="hint">Нужна связь с компьютером.</p>}
       </form>
 
       {sheet === 'mode' && (

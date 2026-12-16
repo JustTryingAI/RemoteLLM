@@ -95,7 +95,7 @@ export function startDemo(): void {
         title: 'Claude хочет использовать Bash',
         detail: 'git push origin feature/gold-balance',
         canAlways: true,
-        always: { rule: 'Bash(git push:*)', scope: 'в этом проекте, только на этом ноутбуке' },
+        always: { rule: 'Bash(git push:*)', scope: 'в этом проекте, только на этом компьютере' },
       },
     ]),
     wall: feed(70, [

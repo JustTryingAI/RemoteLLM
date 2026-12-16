@@ -2,7 +2,7 @@
   "name": "remote-llm-app",
   "version": "0.1.0",
   "private": true,
-  "description": "PWA: пульт на телефоне для чатов Claude Code на ноутбуке",
+  "description": "PWA: пульт на телефоне для чатов Claude Code на компьютере",
   "type": "module",
   "scripts": {
     "dev": "vite",
