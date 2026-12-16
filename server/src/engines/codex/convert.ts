@@ -6,6 +6,7 @@ export type Model = {
   description: string;
   isDefault: boolean;
   hidden?: boolean;
+  serviceTiers?: { id: string }[];
   supportedReasoningEfforts: { reasoningEffort: string }[];
 };
 
@@ -15,6 +16,7 @@ export function modelView(m: Model): ModelView {
     displayName: m.displayName || m.model,
     description: m.description || '',
     resolvedModel: m.model,
+    ...(m.serviceTiers?.some(tier => tier.id === 'priority') ? { supportsFast: true } : {}),
     // Новые уровни CLI не подменяем ближайшими значениями.
     effortLevels: EFFORT_LEVELS.filter((level) => m.supportedReasoningEfforts.some((e) => e.reasoningEffort === level)),
   };

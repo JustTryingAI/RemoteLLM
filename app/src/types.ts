@@ -26,6 +26,7 @@ export type Chat = {
     mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
     model?: string | null;
     effort?: EffortLevel | null;
+    fast?: boolean;
   };
   messageMode?: 'queue' | 'steer';
   canSteer?: boolean;
@@ -43,6 +44,7 @@ export type Chat = {
   model?: string;
   /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */
   modelChoice?: string;
+  fast?: boolean;
   effort?: EffortLevel;
   context?: ContextSummary;
   apiKeySource?: string;
@@ -75,6 +77,7 @@ export type ModelInfo = {
   description: string;
   resolvedModel?: string;
   effortLevels: EffortLevel[];
+  supportsFast?: boolean;
 };
 
 export type ContextUsage =

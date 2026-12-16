@@ -109,6 +109,27 @@ test('смена настроек между ходами затрагивает
   p.s.close(0);
 });
 
+test('Fast меняется на границе хода независимо от усилия', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  p.s.send('next', []);
+  p.s.send('last', []);
+  await p.open();
+  const first = await p.start('a');
+  assert.equal(Object.hasOwn(first, 'serviceTierForTurn'), false);
+  p.s.configureNextTurn({ permissionMode: 'default', effort: 'high', fast: true });
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.equal(second.serviceTierForTurn, 'priority');
+  assert.equal(second.effort, 'high');
+  p.s.configureNextTurn({ permissionMode: 'default', effort: 'high', fast: false });
+  p.event('turn/completed', { turn: { id: 'b', status: 'completed' } });
+  const last = await p.start('c');
+  assert.equal(last.serviceTierForTurn, 'default');
+  assert.equal(last.effort, 'high');
+  p.s.close(0);
+});
+
 test('контекст Codex учитывает только последний замер своего хода, включая уменьшение после сжатия', timeout, async t => {
   const p = session(t);
   p.s.send('test', []);
@@ -144,9 +165,13 @@ test('model/list: страницы, модель по умолчанию и не
   const second = await p.next('model/list');
   assert.equal(second.params.cursor, 'page2');
   p.send({ id: second.id, result: { data: [{ model: 'test', isDefault: true,
-    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] }] } });
+    serviceTiers: [{ id: 'priority', name: 'Fast' }],
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] },
+    { model: 'plain', serviceTiers: [{ id: 'other' }], supportedReasoningEfforts: [] },
+    { model: 'old', supportedReasoningEfforts: [] }] } });
   const result = await models;
-  assert.deepEqual(result.map((m) => m.value), ['default', 'test']);
+  assert.deepEqual(result.map((m) => m.value), ['default', 'test', 'plain', 'old']);
+  assert.deepEqual(result.map(m => !!m.supportsFast), [true, true, false, false]);
   assert.deepEqual(result[0].effortLevels, ['medium']);
 });
 

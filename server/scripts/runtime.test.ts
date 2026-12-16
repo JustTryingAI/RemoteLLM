@@ -15,11 +15,12 @@ import { Store } from '../src/store.js';
 function setup(t: TestContext, extra: Partial<Engine> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'remote-runtime-'));
   const config = loadConfig(join(dir, 'config.json'));
-  config.engine = 'runtime-fixture';
+  config.engine = extra.id ?? 'runtime-fixture';
+  const original = ENGINES[config.engine];
   config.defaultPermissionMode = 'default';
   const starts: SessionOptions[] = [];
   const sent: string[] = [];
-  ENGINES['runtime-fixture'] = () => ({
+  ENGINES[config.engine] = () => ({
     id: 'runtime-fixture', displayName: 'Fixture', agentName: 'Fixture',
     models: async () => [], permissionModes: ['default'],
     start(opts) {
@@ -41,11 +42,38 @@ function setup(t: TestContext, extra: Partial<Engine> = {}) {
     runtime.shutdown();
     // Закрытая сессия ещё запишет chats.json — даём ей закончить до удаления папки.
     await new Promise(resolve => setImmediate(resolve));
-    delete ENGINES['runtime-fixture'];
+    if (original) ENGINES[config.engine] = original;
+    else delete ENGINES[config.engine];
     rmSync(dir, { recursive: true, force: true });
   });
   return { runtime, store, starts, sent, projectId: config.projects[0].id };
 }
+
+test('Fast is rejected outside Codex without mutating model or pending settings', async t => {
+  const { runtime, projectId } = setup(t);
+  const { id } = runtime.createChat(projectId);
+  await assert.rejects(runtime.setModel(id, undefined, true), /Fast/);
+  assert.equal(runtime.chat(id).fast, undefined);
+  assert.equal(runtime.chat(id).nextSettings, undefined);
+});
+
+test('Fast is opt-in per chat and cannot carry over to an unsupported model', async t => {
+  const { runtime, projectId } = setup(t, {
+    id: 'codex',
+    models: async () => ['supported', 'plain'].map(value => ({
+      value, displayName: value, description: '', effortLevels: [], supportsFast: value === 'supported',
+    })),
+  });
+  const chat = runtime.createChat(projectId);
+  const other = runtime.createChat(projectId);
+  await assert.rejects(runtime.setModel(chat.id, 'plain', true), /Fast/);
+  assert.equal(chat.modelChoice, undefined);
+  await runtime.setModel(chat.id, 'supported', true);
+  assert.equal(chat.fast, true);
+  assert.equal(other.fast, undefined);
+  await runtime.setModel(chat.id, 'plain');
+  assert.equal(chat.fast, false);
+});
 
 test('a message sent while a permission request is open keeps the chat waiting (#4)', async t => {
   const { runtime, starts, sent, projectId } = setup(t);

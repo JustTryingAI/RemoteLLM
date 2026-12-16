@@ -16,6 +16,7 @@ export type Chat = {
     mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
     model?: string | null;
     effort?: EffortLevel | null;
+    fast?: boolean;
   };
   messageMode?: 'queue' | 'steer';
   confirmations?: { double: boolean; scroll: boolean };
@@ -35,6 +36,7 @@ export type Chat = {
   model?: string;
   /** Модель, которую ты выбрал (значение из списка моделей); нет — модель по умолчанию. */
   modelChoice?: string;
+  fast?: boolean;
   /** Усилие (effort); нет — по умолчанию для модели. */
   effort?: EffortLevel;
   /** Заполненность контекста после последнего хода. */

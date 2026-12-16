@@ -139,6 +139,7 @@ class CodexSession implements EngineSession {
     this.opts.events.model(model);
     const { turn } = await this.rpc.call<{ turn: Turn }>('turn/start', {
       threadId: this.thread!.thread.id, input, model, effort,
+      ...(this.opts.fast === undefined ? {} : { serviceTierForTurn: this.opts.fast ? 'priority' : 'default' }),
       sandboxPolicy, approvalPolicy, approvalsReviewer,
     });
     if (this.active !== active || this.closing) return;
@@ -302,12 +303,15 @@ class CodexSession implements EngineSession {
     this.pump();
   }
 
-  configureNextTurn(settings: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void {
+  configureNextTurn(settings: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort' | 'fast'>): void {
     Object.assign(this.opts, settings);
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> { this.opts.permissionMode = mode; }
-  async setModel(model: string | undefined): Promise<void> { this.opts.model = model; }
+  async setModel(model: string | undefined, fast?: boolean): Promise<void> {
+    this.opts.model = model;
+    this.opts.fast = fast;
+  }
   async setEffort(effort: EffortLevel | undefined): Promise<void> { this.opts.effort = effort; }
 
   close(graceMs: number): void {
@@ -355,7 +359,7 @@ export class CodexEngine implements Engine {
         for (const m of page.data) {
           if (m.hidden) continue;
           const view = modelView(m);
-          if (m.isDefault) models.unshift({ value: 'default', displayName: 'Настройки Codex CLI', description: '', effortLevels: view.effortLevels });
+          if (m.isDefault) models.unshift({ value: 'default', displayName: 'Настройки Codex CLI', description: '', effortLevels: view.effortLevels, supportsFast: view.supportsFast });
           models.push(view);
         }
         cursor = page.nextCursor ?? null;

@@ -234,7 +234,10 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         if (b.permissionMode !== undefined) {
           await runtime.setPermissionMode(id, reqString(b.permissionMode, 'permissionMode') as PermissionMode);
         }
-        if (b.model !== undefined) await runtime.setModel(id, optString(b.model, 'model') || undefined);
+        if (b.fast !== undefined && (typeof b.fast !== 'boolean' || b.model === undefined)) {
+          throw new HttpError(400, 'Для fast нужны логическое значение и модель');
+        }
+        if (b.model !== undefined) await runtime.setModel(id, optString(b.model, 'model') || undefined, b.fast as boolean | undefined);
         if (b.effort !== undefined) {
           const effort = optString(b.effort, 'effort') || undefined;
           if (effort && !EFFORT_LEVELS.includes(effort as EffortLevel)) throw new HttpError(400, `Усилие ${effort} не поддерживается`);

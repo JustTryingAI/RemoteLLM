@@ -649,11 +649,12 @@ export function ChatScreen({ id }: { id: string }) {
         <ModelSheet
           chat={chat}
           value={next?.model !== undefined ? next.model ?? '' : chat.modelChoice ?? ''}
+          fast={next?.fast ?? chat.fast}
           effort={next?.effort !== undefined ? next.effort ?? '' : chat.effort ?? ''}
           offline={offline}
           note={working && agent.settingsBetweenTurns ? 'Модель и усилие изменятся после текущего хода.' : undefined}
-          onApply={async (m, e) => {
-            await actions.setModel(chat.id, m, e);
+          onApply={async (m, e, fast) => {
+            await actions.setModel(chat.id, m, e, fast);
             rememberModel(agent.id, m, e);
           }}
           onClose={() => dismissSheet(() => setSheet('none'))}
