@@ -9,6 +9,18 @@ md.renderer.rules.link_open = (tokens, idx, opts, env, self) => {
   return defaultLink(tokens, idx, opts, env, self);
 };
 
+// Картинки внутри явных ссылок сохраняют переход по ссылке.
+const defaultImage = md.renderer.rules.image!;
+md.renderer.rules.image = (tokens, idx, opts, env, self) => {
+  const img = defaultImage(tokens, idx, opts, env, self);
+  for (let i = idx - 1; i >= 0 && tokens[idx].level > 0; i--) {
+    if (tokens[i].type === 'link_open') return img;
+    if (tokens[i].type === 'link_close' || tokens[i].level === 0) break;
+  }
+  const alt = md.utils.escapeHtml(String(tokens[idx].attrGet('alt') || 'Изображение'));
+  return `<button type="button" class="inline-image" aria-label="Открыть на весь экран: ${alt}">${img}</button>`;
+};
+
 export function renderMarkdown(text: string): string {
   return md.render(text);
 }

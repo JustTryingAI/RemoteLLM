@@ -1,13 +1,14 @@
+import { MessageBody } from './MessageBody';
 import { Fragment } from 'preact';
 import { memo } from 'preact/compat';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
 import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, countLabel, duration, renderMarkdown } from '../format';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
-import { Icon, toolIcon } from './common';
-import { imagePaths, ImageStrip } from './Images';
+import { Icon, reserveBackEntry, toolIcon } from './common';
+import { imagePaths, ImageStrip, ImageViewer } from './Images';
 
 const KIND: Record<string, string> = {
   Hook: 'Хук',
@@ -34,12 +35,11 @@ const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'и�
 
 function dayLabel(iso: string): string {
   const d = new Date(iso);
-  const t = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   const today = new Date();
   const yesterday = new Date(Date.now() - 86_400_000);
-  if (d.toDateString() === today.toDateString()) return `Сегодня ${t}`;
-  if (d.toDateString() === yesterday.toDateString()) return `Вчера ${t}`;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${t}`;
+  if (d.toDateString() === today.toDateString()) return 'Сегодня';
+  if (d.toDateString() === yesterday.toDateString()) return 'Вчера';
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
 function itemAt(item: FeedItem): string {
@@ -53,29 +53,62 @@ function markdownHtml(text: string): string {
 
 const isWide = (text: string) => /```|\n\|.*\|/.test(text);
 
-async function copy(text: string): Promise<void> {
+async function copy(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
-    /* без https буфер недоступен */
+    return false;
   }
+}
+
+const clock = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const fullTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'medium' });
+
+function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boolean }) {
+  const [feedback, setFeedback] = useState('');
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const timestamp = at ? Date.parse(at) : NaN;
+  const label = mine ? 'Копировать моё сообщение' : 'Копировать ответ агента';
+  const failed = feedback === 'Не удалось скопировать';
+
+  async function copyMessage() {
+    const ok = await copy(text);
+    window.clearTimeout(timer.current);
+    setFeedback(ok ? 'Скопировано' : 'Не удалось скопировать');
+    timer.current = window.setTimeout(() => setFeedback(''), ok ? 1500 : 3000);
+  }
+
+  return (
+    <div class="message-tools">
+      {Number.isFinite(timestamp) && (
+        <time dateTime={at} title={fullTime.format(timestamp)}>{clock.format(timestamp)}</time>
+      )}
+      <button type="button" class="message-copy" onClick={copyMessage} title={feedback || label}
+        aria-label={label} data-state={failed ? 'error' : feedback ? 'success' : undefined}>
+        <Icon name={failed ? 'alert' : feedback ? 'check' : 'copy'} size={17} />
+      </button>
+      <span role="status" class={failed ? 'copy-error' : 'sr-only'}>{feedback}</span>
+    </div>
+  );
 }
 
 const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string; cursor?: boolean }) {
   return (
     <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
-      <div class="prose" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
+      <MessageBody html={markdownHtml(text)} />
       {cursor && <span class="stream__cursor" aria-hidden="true" />}
     </div>
   );
 });
 
 /** Ответ Claude и картинки, пути к которым он упомянул. */
-function AssistantItem({ chatId, text }: { chatId: string; text: string }) {
-  const images = useMemo(() => imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text]);
+function AssistantItem({ chatId, text, cursor }: { chatId: string; text: string; cursor?: boolean }) {
+  const images = useMemo(() => cursor ? [] : imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text, cursor]);
   return (
     <>
-      <ClaudeBubble text={text} />
+      <ClaudeBubble text={text} cursor={cursor} />
       <ImageStrip items={images} hideMissing />
     </>
   );
@@ -371,6 +404,16 @@ export function Feed(props: {
   onContinue?: () => Promise<unknown>;
 }) {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
+  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
+
+  function openInlineImage(event: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    const image = event.target.closest('.inline-image')?.querySelector('img');
+    if (!image?.naturalWidth) return;
+    reserveBackEntry();
+    setPreview({ src: image.currentSrc || image.src, alt: image.alt || 'Изображение' });
+  }
+
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
   useEffect(limitSelectAllToMessage, [props.chatId]);
   const previews = useApp(s => s.codexImagePreviews);
@@ -407,9 +450,10 @@ export function Feed(props: {
     type: 'assistant', entry: { kind: 'assistant', seq: -1, at: '', ...props.streaming },
   } : undefined;
   if (pending) placeReply(items, pending);
+  let answer = 0;
   let prevDay = '';
   return (
-    <div class="feed">
+    <div class="feed" onClick={openInlineImage}>
       {items.map((item) => {
         const at = itemAt(item);
         const day = new Date(at).toDateString();
@@ -442,13 +486,17 @@ export function Feed(props: {
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
-                {item.entry.text && <div class="bubble bubble--me">{item.entry.text}</div>}
+                {item.entry.text && (
+                  <div class="message-line message-line--me">
+                    <div class="bubble bubble--me">{item.entry.text}</div>
+                    <MessageTools mine text={item.entry.text} at={item.entry.at} />
+                  </div>
+                )}
               </>
             );
             break;
           case 'assistant':
-            body = item === pending ? <ClaudeBubble text={item.entry.text} cursor />
-              : <AssistantItem chatId={props.chatId} text={item.entry.text} />;
+            body = <AssistantItem chatId={props.chatId} text={item.entry.text} cursor={item === pending} />;
             break;
           case 'actions':
             body = (
@@ -484,9 +532,14 @@ export function Feed(props: {
             break;
         }
         return (
-          <Fragment key={item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
+          <Fragment key={item.type === 'assistant' ? `${props.chatId}:a${answer++}` : item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
             {datePill}
-            {body}
+            {item.type === 'assistant' ? (
+              <div class="message-line">
+                {body}
+                <MessageTools mine={false} text={item.entry.text} at={item.entry.at} />
+              </div>
+            ) : body}
             {canContinue && item === lastItem && <ContinueButton onContinue={props.onContinue!} />}
           </Fragment>
         );
@@ -504,6 +557,7 @@ export function Feed(props: {
           </span>
         </div>
       )}
+      {preview && <ImageViewer src={preview.src} alt={preview.alt} onClose={() => setPreview(null)} />}
     </div>
   );
 }
