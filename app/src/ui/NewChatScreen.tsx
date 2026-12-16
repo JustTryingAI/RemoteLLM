@@ -1,3 +1,4 @@
+import { onMessageKey } from '../messageKeys';
 import { useEffect, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { byRecentUse } from '../projects';
@@ -68,7 +69,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
   async function start(e: Event) {
     e.preventDefault();
-    if (!project || (!text.trim() && !files.items.length) || offline || files.busy) return;
+    if (busy || !project || (!text.trim() && !files.items.length) || offline || files.busy) return;
     setBusy(true);
     setError('');
     try {
@@ -164,6 +165,10 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           <textarea
             class="input textarea"
             rows={5}
+            onKeyDown={e => {
+              const form = e.currentTarget.form;
+              onMessageKey(e, () => form?.requestSubmit());
+            }}
             placeholder="Что нужно сделать в проекте?"
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}

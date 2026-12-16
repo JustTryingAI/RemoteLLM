@@ -10,6 +10,7 @@ import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, Offl
 import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
+import { messageKeys, saveMessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
 
 /** Раз в минуту перерисовать относительное время. */
@@ -100,6 +101,7 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
   }
   return (
     <Sheet title="Настройки" onClose={onClose} onBack={onBack}>
+      <MessageKeySettings />
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSounds(true)}>
           <Icon name="bell" />
@@ -350,5 +352,26 @@ export function ListScreen() {
       </section>
       {more && <MoreSheet onClose={() => dismissSheet(() => setMore(false))} />}
     </main>
+  );
+}
+
+function MessageKeySettings() {
+  const [scheme, setScheme] = useState(messageKeys);
+  return (
+    <fieldset class="message-keys">
+      <legend>Отправка сообщений</legend>
+      {(['classic', 'remotellm'] as const).map(value => (
+        <label key={value}>
+          <input type="radio" name="messageKeys" checked={scheme === value}
+            onChange={() => { saveMessageKeys(value); setScheme(value); }} />
+          <span>
+            <span class="choice__title">{value === 'classic' ? 'Классическая' : 'RemoteLLM'}</span>
+            <span class="choice__hint">{value === 'classic'
+              ? 'Enter — отправить, Shift+Enter — новая строка'
+              : 'Ctrl+Enter или ⌘+Enter — отправить, Enter — новая строка'}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
   );
 }
