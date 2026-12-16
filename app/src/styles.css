@@ -956,12 +956,31 @@ a { color: inherit; }
 
 .sound-row { border-radius: var(--radius-lg); border: 1px solid var(--border); padding: var(--space-3) var(--space-4) var(--space-1); }
 .sound-row__choice { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: var(--space-2); }
-.select-field { position: relative; display: grid; align-items: center; min-width: 0; }
-.select-field .input {
-  appearance: none; width: auto; min-width: 0; padding: 6px 36px 6px 10px; font-size: var(--text-sm);
+/* Поле выбора открывает нижнюю панель вместо системного списка (Picker.tsx). */
+.picker-field {
+  position: relative; display: flex; align-items: center; min-width: 0;
+  padding: 6px 36px 6px 10px; font-size: var(--text-sm); text-align: left; cursor: pointer;
 }
-.sound-row .select-field .input { min-width: 134px; }
-.select-field .icon { position: absolute; right: 12px; color: var(--accent); pointer-events: none; }
+.picker-field__value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-field .icon { position: absolute; right: 11px; color: var(--accent); pointer-events: none; } /* 12 px от края с рамкой */
+.picker-field:disabled { color: var(--text-muted); cursor: default; }
+.picker-field:disabled .icon { color: var(--text-muted); }
+.sound-row .picker-field { min-width: 134px; }
+.picker__search {
+  position: sticky; top: 0; z-index: 1; min-height: 42px; padding-block: var(--space-2);
+  border-radius: var(--radius-pill); background: var(--surface-raised); border-color: transparent;
+  box-shadow: 0 0 0 var(--space-2) var(--surface);
+}
+/* Высота панели с поиском не прыгает, пока список сужается. */
+.sheet:has(.picker__search) { height: 88dvh; }
+.picker { gap: var(--space-1); align-content: start; }
+.picker__option .choice__body { flex: 1; min-width: 0; }
+.picker__option:not(.choice--on) { border-color: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  .picker__option:not(.choice--on):hover { background: var(--surface-hover); }
+}
+.picker__option:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.picker__empty { margin: var(--space-2) var(--space-1); }
 @media (max-width: 440px) {
   .sound-row__choice { grid-template-columns: minmax(0, 1fr); }
 }

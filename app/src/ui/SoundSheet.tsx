@@ -1,11 +1,18 @@
 import { useState } from 'preact/hooks';
 import { activateSounds, EVENTS, playSound, readSounds, saveSounds, SOUNDS, stopSound, type SoundSettings } from '../sounds';
-import { Icon, SelectField, Sheet, type SheetNavigation } from './common';
+import { Icon, Sheet, type SheetNavigation } from './common';
+import { PickerField, PickerSheet } from './Picker';
 import { Switch } from './Switch';
+
+type SoundEvent = keyof typeof EVENTS;
+type SoundId = keyof typeof SOUNDS;
+const SOUND_OPTIONS = (Object.keys(SOUNDS) as SoundId[]).map((value) => ({ value, label: SOUNDS[value] }));
 
 export function SoundSheet({ onClose, onBack }: SheetNavigation) {
   const [prefs, setPrefs] = useState(readSounds);
   const [error, setError] = useState('');
+  const [picking, setPicking] = useState<SoundEvent | null>(null);
+  const [returned, setReturned] = useState<SoundEvent | null>(null);
   function update(next: SoundSettings) {
     try {
       saveSounds(next);
@@ -15,7 +22,7 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
     } catch { setError('Не удалось сохранить выбор в этом браузере.'); }
   }
 
-  async function activate(event?: keyof typeof EVENTS) {
+  async function activate(event?: SoundEvent) {
     try {
       await activateSounds();
       if (event && !playSound(prefs[event])) throw new Error();
@@ -23,6 +30,15 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
     } catch {
       setError('Браузер не разрешил воспроизведение. Проверьте настройки звука сайта.');
     }
+  }
+
+  if (picking) {
+    const row = prefs[picking];
+    return (
+      <PickerSheet title={EVENTS[picking]} value={row.sound} options={SOUND_OPTIONS} searchLabel="Найти звук"
+        onPick={(sound) => update({ ...prefs, [picking]: { ...row, sound } })}
+        onBack={() => { setReturned(picking); setPicking(null); }} onClose={onClose} />
+    );
   }
 
   return (
@@ -33,18 +49,16 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
           if (enabled) void activate();
         }} />
       <div class="choice-list">
-        {(Object.keys(EVENTS) as (keyof typeof EVENTS)[]).map(id => {
+        {(Object.keys(EVENTS) as SoundEvent[]).map(id => {
           const row = prefs[id];
           const silent = !prefs.enabled || row.sound === 'off';
           return (
             <div class="sound-row" key={id}>
-              <label class="sound-row__choice">
+              <div class="sound-row__choice">
                 <span class="choice__title">{EVENTS[id]}</span>
-                <SelectField disabled={!prefs.enabled} value={row.sound}
-                  onChange={e => update({ ...prefs, [id]: { ...row, sound: e.currentTarget.value } })}>
-                  {Object.entries(SOUNDS).map(([v, title]) => <option key={v} value={v}>{title}</option>)}
-                </SelectField>
-              </label>
+                <PickerField label={EVENTS[id]} value={SOUNDS[row.sound]} disabled={!prefs.enabled}
+                  returned={returned === id} onOpen={() => setPicking(id)} />
+              </div>
               <div class="field__row">
                 <input type="range" min={0} max={100} value={row.volume} disabled={silent}
                   aria-label={'Громкость · ' + EVENTS[id]}

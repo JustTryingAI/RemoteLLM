@@ -31,26 +31,22 @@ async function run(browser, width) {
   await page.goto('http://localhost:38941/#/')
   await page.locator('.conn--online').waitFor()
   const sheet = page.locator('.sheet')
-  async function checkSelects() {
-    const selects = sheet.locator('select')
-    assert.ok(await selects.count())
-    for (const select of await selects.all()) {
-      const box = await select.evaluate(el => {
-        const icon = el.nextElementSibling
-        const a = el.getBoundingClientRect(), b = icon.getBoundingClientRect()
-        const css = getComputedStyle(el)
-        const ctx = document.createElement('canvas').getContext('2d')
-        ctx.font = css.font
-        const longest = Math.max(...Array.from(el.options, o => ctx.measureText(o.text).width))
+  // Поля выбора открывают панель (Picker.tsx): шеврон справа, текст значения его не перекрывает.
+  async function checkFields() {
+    const fields = sheet.locator('.picker-field')
+    assert.ok(await fields.count())
+    for (const field of await fields.all()) {
+      const box = await field.evaluate(el => {
+        const icon = el.querySelector('.icon'), value = el.querySelector('.picker-field__value')
+        const a = el.getBoundingClientRect(), b = icon.getBoundingClientRect(), v = value.getBoundingClientRect()
         return { gap:a.right-b.right, center:a.top+a.height/2-b.top-b.height/2, size:b.width,
-          room:b.left-a.left-parseFloat(css.paddingLeft)-1-longest, color:getComputedStyle(icon).color,
-          appearance:css.appearance, hit:getComputedStyle(icon).pointerEvents }
+          room:b.left-v.right, color:getComputedStyle(icon).color, hit:getComputedStyle(icon).pointerEvents,
+          disabled:el.disabled }
       })
       assert.equal(box.gap,12)
       assert.equal(box.center,0)
       assert.equal(box.size,18)
-      assert.equal(box.color, dark ? 'rgb(130, 165, 205)' : 'rgb(91, 127, 166)')
-      assert.equal(box.appearance,'none')
+      if (!box.disabled) assert.equal(box.color, dark ? 'rgb(130, 165, 205)' : 'rgb(91, 127, 166)')
       assert.equal(box.hit,'none')
       assert.ok(box.room >= 0, JSON.stringify(box))
     }
@@ -69,13 +65,31 @@ async function run(browser, width) {
   await open('Звуковые оповещения')
   await title('Звуковые оповещения')
   await sheet.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))))
-  await checkSelects()
-  const choices = await sheet.locator('select').evaluateAll(e => e.map(s => s.options.length))
-  assert.deepEqual(choices, [14, 14, 14])
+  await checkFields()
   assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth))
+  // Панель выбора звука — ещё один уровень: 14 вариантов, поиск, выбор возвращает назад.
+  const sounds = sheet.getByRole('switch', { name: 'Звуковые оповещения' })
+  if ((await sounds.getAttribute('aria-checked')) !== 'true') await sounds.tap()
+  await sheet.getByRole('button', { name: /^Ответ завершён: / }).tap()
+  await title('Ответ завершён')
+  assert.equal(await sheet.getByRole('radio').count(), 14)
+  await sheet.getByRole('searchbox', { name: 'Найти звук' }).fill('фан')
+  assert.equal(await sheet.getByRole('radio').count(), 6)
+  await sheet.getByRole('radio', { name: 'Фанфары Сияние' }).tap()
+  await title('Звуковые оповещения')
+  await sheet.getByRole('button', { name: 'Ответ завершён: Фанфары Сияние. Изменить' }).waitFor()
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('remotellm.sounds.v1')).complete.sound), 'radiance')
+  await sheet.getByRole('button', { name: /^Ошибка: / }).tap()
+  await title('Ошибка')
+  await page.keyboard.press('Escape')
+  await title('Звуковые оповещения')
+  await sheet.getByRole('button', { name: /^Ошибка: / }).tap()
+  await title('Ошибка')
+  await page.goBack()
+  await title('Звуковые оповещения')
   await back()
   await title('Настройки')
-  await checkSelects()
+  await checkFields()
   await page.keyboard.press('Escape')
   await title('Ещё')
   await open('Папки')
