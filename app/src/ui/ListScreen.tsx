@@ -6,7 +6,8 @@ import { go, href } from '../router';
 import { actions, logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, ImageScope, Project, ToolSettings } from '../types';
-import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, SelectField, Sheet, dismissSheet, type SheetNavigation } from './common';
+import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet, type SheetNavigation } from './common';
+import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 import { Switch } from './Switch';
@@ -63,8 +64,16 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: 'system', label: 'Как в системе' },
 ];
 
+const IMAGE_SCOPES: PickerOption<ImageScope>[] = [
+  { value: 'current', label: 'Текущий проект', hint: 'Папка текущего проекта и разрешённые папки изображений.' },
+  { value: 'projects', label: 'Все проекты RemoteLLM', hint: 'Все проекты сервера, включая автоматически найденные, и разрешённые папки изображений.' },
+  { value: 'all', label: 'Все локальные изображения', hint: 'Копия сохраняется даже из личных папок и доступна всем, у кого есть доступ к чату.' },
+];
+
 function SettingsSheet({ onClose, onBack }: SheetNavigation) {
   const [sounds, setSounds] = useState(false);
+  const [scopePicker, setScopePicker] = useState(false);
+  const [scopeReturned, setScopeReturned] = useState(false);
   const previews = useApp(s => s.codexImagePreviews);
   const scope = useApp(s => s.codexImageScope);
   const online = useApp(s => s.conn === 'online');
@@ -82,6 +91,13 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
     }
   }
   if (sounds) return <SoundSheet onClose={onClose} onBack={() => setSounds(false)} />;
+  if (scopePicker && scope) {
+    return (
+      <PickerSheet title="Откуда сохранять изображения" value={scope} options={IMAGE_SCOPES}
+        onPick={(value) => void updatePreviews({ codexImageScope: value })}
+        onBack={() => { setScopeReturned(true); setScopePicker(false); }} onClose={onClose} />
+    );
+  }
   return (
     <Sheet title="Настройки" onClose={onClose} onBack={onBack}>
       <div class="menu">
@@ -97,14 +113,11 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
           hint="Миниатюры в ленте всех чатов и проектов на этом сервере"
           disabled={busy || !online || previews === undefined}
           onChange={value => updatePreviews({ codexImagePreviews: value })} />
-        {scope && <label class="field">
+        {scope && <div class="field">
           <span class="field__label">Откуда сохранять изображения</span>
-          <SelectField value={scope} disabled={!online || busy || !previews}
-            onChange={e => updatePreviews({ codexImageScope: e.currentTarget.value as ImageScope })}>
-            <option value="current">Текущий проект</option>
-            <option value="projects">Все проекты RemoteLLM</option>
-            <option value="all">Все локальные изображения</option>
-          </SelectField>
+          <PickerField label="Откуда сохранять изображения" disabled={!online || busy || !previews}
+            value={IMAGE_SCOPES.find((o) => o.value === scope)?.label ?? scope} returned={scopeReturned}
+            onOpen={() => setScopePicker(true)} />
           <span class="sheet__note">{!previews
             ? 'Расширенный доступ приостановлен. Старые копии остаются в истории.'
             : scope === 'all'
@@ -112,7 +125,7 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
               : scope === 'projects'
                 ? 'Все проекты сервера, включая автоматически найденные, и разрешённые папки изображений.'
                 : 'Папка текущего проекта и разрешённые папки изображений.'}</span>
-        </label>}
+        </div>}
         <p class="sheet__note">Скрытие не удаляет файлы из истории. Вложения и результаты генерации остаются видны.</p>
         {previews === undefined && <p class="sheet__note">Настройка недоступна на этом сервере.</p>}
         {error && <p role="alert" class="form-error">{error}</p>}

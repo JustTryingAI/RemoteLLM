@@ -395,7 +395,9 @@ export function ChatScreen({ id }: { id: string }) {
   const conn = useApp((s) => s.conn);
   const projectName = useApp((s) => s.projects.find((p) => p.id === chat?.projectId)?.name ?? chat?.projectId ?? '');
   const [loadError, setLoadError] = useState('');
-  const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'title'>('none');
+  // dial — карточка у кольца контекста; context — пункт меню «Контекст»
+  // (у Codex открывает ту же карточку, у Claude — экран с категориями и сжатием).
+  const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'dial' | 'title'>('none');
   const [newCount, setNewCount] = useState(0);
   const agent = useAgent(chat);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -545,10 +547,9 @@ export function ChatScreen({ id }: { id: string }) {
             </span>
           </span>
         </button>
-        {agent.id === 'codex' && (
-          <ContextDial key={chat.id} chat={chat} offline={offline} open={sheet === 'context'}
-            onOpen={() => setSheet('context')} onClose={() => setSheet('none')} />
-        )}
+        <ContextDial key={chat.id} chat={chat} offline={offline}
+          open={sheet === 'dial' || (sheet === 'context' && agent.id === 'codex')}
+          onOpen={() => setSheet('dial')} onClose={() => setSheet('none')} />
         <IconButton icon="more" label="Меню чата" size={24} onClick={() => setSheet('menu')} />
       </header>
       <OfflineBanner conn={conn} onRetry={reconnect} />

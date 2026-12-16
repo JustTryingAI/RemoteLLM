@@ -1,4 +1,4 @@
-import type { ComponentChildren, JSX } from 'preact';
+import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ConnState } from '../api';
 import { go, type Route } from '../router';
@@ -451,15 +451,6 @@ export function TopBar(props: { left?: ComponentChildren; title: ComponentChildr
       </div>
       <div class="topbar__side topbar__side--right">{props.right}</div>
     </header>
-  );
-}
-
-export function SelectField(props: JSX.IntrinsicElements['select']) {
-  return (
-    <span class="select-field">
-      <select {...props} class="input" />
-      <Icon name="down" size={18} />
-    </span>
   );
 }
 

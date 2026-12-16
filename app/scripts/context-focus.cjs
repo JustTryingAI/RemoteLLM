@@ -33,24 +33,21 @@ async function test(browser, width, engine) {
   await page.addInitScript(() => localStorage.setItem('remotellm.token', 'test'))
   await page.goto('http://localhost:38941/#/chat/0')
   await page.locator('.feed .bubble').first().waitFor()
+  // Кольцо контекста есть у обоих движков (#16 добавил его в чаты Claude).
   const dial = page.locator('.context-dial')
-  if (engine === 'claude') {
-    assert.equal(await dial.count(), 0)
-  } else {
-    const card = page.locator('.context-card')
-    for (const method of ['click', 'keyboard', 'touch', 'escape']) {
-      if (method === 'click') await dial.click()
-      else if (method === 'touch') await dial.tap()
-      else await dial.press('Enter')
-      await card.waitFor()
-      await page.waitForTimeout(330)
-      if (method === 'escape') await page.keyboard.press('Escape')
-      else if (method === 'touch') await page.touchscreen.tap(60, 490)
-      else await page.mouse.click(60, 490)
-      await card.waitFor({ state: 'hidden' })
-      assert.equal(await dial.evaluate(el => document.activeElement === el), method === 'escape', method)
-      assert.equal(await dial.getAttribute('aria-expanded'), 'false')
-    }
+  const card = page.locator('.context-card')
+  for (const method of ['click', 'keyboard', 'touch', 'escape']) {
+    if (method === 'click') await dial.click()
+    else if (method === 'touch') await dial.tap()
+    else await dial.press('Enter')
+    await card.waitFor()
+    await page.waitForTimeout(330)
+    if (method === 'escape') await page.keyboard.press('Escape')
+    else if (method === 'touch') await page.touchscreen.tap(60, 490)
+    else await page.mouse.click(60, 490)
+    await card.waitFor({ state: 'hidden' })
+    assert.equal(await dial.evaluate(el => document.activeElement === el), method === 'escape', method)
+    assert.equal(await dial.getAttribute('aria-expanded'), 'false')
   }
   assert.deepEqual(errors, [])
   console.log(engine, width, 'OK')
