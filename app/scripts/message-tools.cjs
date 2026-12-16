@@ -20,9 +20,9 @@ async function test(browser, width) {
     lastPreview: ['Все проверки пройдены','План на пятницу','Обновил подписи'][i],
   }))
   const texts = [
-    'Проверь сборку.\nОсобенно важна мобильная версия.',
+    'Проверь сборку.\nСм. (https://example.org/a_(b)), http://localhost:8787/#/chat/0.',
     '**Все проверки пройдены.**\n\n- Клиент и сервер собраны.\n- Тесты прошли без ошибок.\n- На телефоне текст помещается в пузыре.',
-    'Спасибо!',
+    'Спасибо! <b>Текст</b> javascript:alert(1) ftp://example.org',
     'Готово.',
   ]
   const entries = texts.map((text,i) => ({
@@ -50,6 +50,14 @@ async function test(browser, width) {
   await page.bringToFront()
   const rows = page.locator('.message-line')
   await rows.nth(3).waitFor()
+  const links = rows.first().locator('.bubble--me a')
+  assert.deepEqual(await links.allTextContents(), ['https://example.org/a_(b)', 'http://localhost:8787/#/chat/0'])
+  for (const link of await links.all()) {
+    assert.equal(await link.getAttribute('href'), await link.textContent())
+    assert.equal(await link.getAttribute('target'), '_blank')
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  }
+  assert.equal(await rows.nth(2).locator('.bubble--me > *').count(), 0)
   await page.waitForTimeout(300)
   for (let i=0;i<texts.length;i++) {
     const row=rows.nth(i), button=row.locator('.message-copy')
