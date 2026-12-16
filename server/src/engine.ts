@@ -231,6 +231,7 @@ export interface Engine {
   start(options: SessionOptions): EngineSession;
   /** Модели, доступные этому входу. Обёртка кеширует список на час. */
   models(): Promise<ModelView[]>;
+  weeklyLimit?(): Promise<{ usedPercent: number; resetsAt: number } | null>;
 
   /** Сессии движка в папке проекта — в том числе начатые на компьютере (необязательно). */
   listSessions?(cwd: string): Promise<SessionSummary[]>;
