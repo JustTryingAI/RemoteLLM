@@ -6,8 +6,8 @@ import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, countLabel, duration, renderMarkdown } from '../format';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
-import { Icon, toolIcon } from './common';
-import { imagePaths, ImageStrip } from './Images';
+import { Icon, reserveBackEntry, toolIcon } from './common';
+import { imagePaths, ImageStrip, ImageViewer } from './Images';
 
 const KIND: Record<string, string> = {
   Hook: 'Хук',
@@ -371,6 +371,16 @@ export function Feed(props: {
   onContinue?: () => Promise<unknown>;
 }) {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
+  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
+
+  function openInlineImage(event: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    const image = event.target.closest('.inline-image')?.querySelector('img');
+    if (!image?.naturalWidth) return;
+    reserveBackEntry();
+    setPreview({ src: image.currentSrc || image.src, alt: image.alt || 'Изображение' });
+  }
+
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
   useEffect(limitSelectAllToMessage, [props.chatId]);
   const previews = useApp(s => s.codexImagePreviews);
@@ -409,7 +419,7 @@ export function Feed(props: {
   if (pending) placeReply(items, pending);
   let prevDay = '';
   return (
-    <div class="feed">
+    <div class="feed" onClick={openInlineImage}>
       {items.map((item) => {
         const at = itemAt(item);
         const day = new Date(at).toDateString();
@@ -504,6 +514,7 @@ export function Feed(props: {
           </span>
         </div>
       )}
+      {preview && <ImageViewer src={preview.src} alt={preview.alt} onClose={() => setPreview(null)} />}
     </div>
   );
 }
