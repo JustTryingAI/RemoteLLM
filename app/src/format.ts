@@ -21,6 +21,11 @@ md.renderer.rules.image = (tokens, idx, opts, env, self) => {
   return `<button type="button" class="inline-image" aria-label="Открыть на весь экран: ${alt}">${img}</button>`;
 };
 
+// В собственных сообщениях распознаём только явные веб-адреса, без разбора Markdown.
+export function webLinks(text: string) {
+  return (md.linkify.match(text) ?? []).filter(link => link.schema === 'https:' || link.schema === 'http:');
+}
+
 export function renderMarkdown(text: string): string {
   return md.render(text);
 }
