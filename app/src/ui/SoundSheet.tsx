@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { activateSounds, EVENTS, playSound, readSounds, saveSounds, SOUNDS, stopSound, type SoundSettings } from '../sounds';
-import { Icon, Sheet, type SheetNavigation } from './common';
+import { Icon, SelectField, Sheet, type SheetNavigation } from './common';
 import { Switch } from './Switch';
 
 export function SoundSheet({ onClose, onBack }: SheetNavigation) {
@@ -40,13 +40,10 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
             <div class="sound-row" key={id}>
               <label class="sound-row__choice">
                 <span class="choice__title">{EVENTS[id]}</span>
-                <span class="sound-row__select">
-                  <select class="input" disabled={!prefs.enabled} value={row.sound}
-                    onChange={e => update({ ...prefs, [id]: { ...row, sound: e.currentTarget.value } })}>
-                    {Object.entries(SOUNDS).map(([v, title]) => <option key={v} value={v}>{title}</option>)}
-                  </select>
-                  <Icon name="down" size={18} />
-                </span>
+                <SelectField disabled={!prefs.enabled} value={row.sound}
+                  onChange={e => update({ ...prefs, [id]: { ...row, sound: e.currentTarget.value } })}>
+                  {Object.entries(SOUNDS).map(([v, title]) => <option key={v} value={v}>{title}</option>)}
+                </SelectField>
               </label>
               <div class="field__row">
                 <input type="range" min={0} max={100} value={row.volume} disabled={silent}

@@ -6,7 +6,7 @@ import { go, href } from '../router';
 import { actions, logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, ImageScope, Project, ToolSettings } from '../types';
-import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet, type SheetNavigation } from './common';
+import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, SelectField, Sheet, dismissSheet, type SheetNavigation } from './common';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 import { Switch } from './Switch';
@@ -99,12 +99,12 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
           onChange={value => updatePreviews({ codexImagePreviews: value })} />
         {scope && <label class="field">
           <span class="field__label">Откуда сохранять изображения</span>
-          <select class="input" value={scope} disabled={!online || busy || !previews}
+          <SelectField value={scope} disabled={!online || busy || !previews}
             onChange={e => updatePreviews({ codexImageScope: e.currentTarget.value as ImageScope })}>
             <option value="current">Текущий проект</option>
             <option value="projects">Все проекты RemoteLLM</option>
             <option value="all">Все локальные изображения</option>
-          </select>
+          </SelectField>
           <span class="sheet__note">{!previews
             ? 'Расширенный доступ приостановлен. Старые копии остаются в истории.'
             : scope === 'all'
