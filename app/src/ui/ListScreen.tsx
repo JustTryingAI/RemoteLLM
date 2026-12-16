@@ -14,7 +14,7 @@ import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
-import { DialSettings } from './WeeklyLimit';
+import { DialSettings } from './UsageLimits';
 
 /** Раз в минуту перерисовать относительное время. */
 export function useMinuteTick(): number {

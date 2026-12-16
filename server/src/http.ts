@@ -278,10 +278,12 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     },
     {
       method: 'GET',
-      pattern: /^\/api\/chats\/([\w-]+)\/weekly-limit$/,
+      pattern: /^\/api\/chats\/([\w-]+)\/limits$/,
       handler: async ({ params }) => {
         const engine = runtime.engine(runtime.agentOf(runtime.chat(params[0])).id);
-        return { weekly: await engine.weeklyLimit?.() ?? null };
+        // Источники лимитов экспериментальные: любая их ошибка — просто «данных нет».
+        const limits = await Promise.resolve(engine.usageLimits?.()).catch(() => null);
+        return { limits: limits ?? null };
       },
     },
     {

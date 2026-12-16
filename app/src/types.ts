@@ -71,6 +71,11 @@ export type ContextSummary = {
   model?: string; effort?: string; modelWindow?: number; compactAt?: number;
 };
 
+/** Окно лимита аккаунта: израсходовано в процентах, сброс — секунды Unix. */
+export type LimitWindow = { usedPercent: number; resetsAt: number };
+/** Лимиты аккаунта; окна, о которых движок не сообщил, отсутствуют. at — когда получены (мс). */
+export type UsageLimits = { fiveHour?: LimitWindow; week?: LimitWindow; at: number };
+
 export type ModelInfo = {
   value: string;
   displayName: string;
