@@ -4,30 +4,14 @@ import type { Chat, ContextSummary, EffortLevel } from '../types';
 import { useAgent } from '../store';
 import { useBackClose } from './common';
 import { EFFORT_TEXT } from './ModelContext';
-import { LimitsDetails, LimitsRing, limitsLabel, useDialMode, useLimits } from './UsageLimits';
+import { dialLayout, MeterRing, LimitsDetails, LimitsRing, limitsLabel, useDialMode, useLimits } from './UsageLimits';
 
 const DISPLAY_MS = 10_000;
 const number = new Intl.NumberFormat('ru-RU');
 
-function Ring({ summary }: { summary?: ContextSummary }) {
-  const value = summary?.percentage;
+function Ring({ summary, outer }: { summary?: ContextSummary; outer?: number }) {
   const pct = summary?.maxTokens ? Math.min(100, 100 * summary.totalTokens / summary.maxTokens) : 0;
-  const colors = ['var(--accent)', 'var(--ring-gold)', 'var(--ring-orange)', 'var(--ring-coral)', 'var(--ring-red)'];
-  const position = Math.min(4, Math.max(0, (pct - 50) / 10));
-  const index = Math.min(3, Math.floor(position));
-  const style = {
-    '--from': colors[index], '--to': colors[index + 1], '--mix': (position - index) * 100 + '%',
-  };
-  return (
-    <span class="context-ring" style={style} aria-hidden="true">
-      <svg viewBox="0 0 48 48" fill="none" stroke-width="3.5">
-        <circle cx="24" cy="24" r="21" stroke="var(--border)" />
-        <circle class="context-ring__arc" cx="24" cy="24" r="21" pathLength="100"
-          stroke-dasharray={`${pct} 100`} stroke-linecap={pct ? 'round' : 'butt'} transform="rotate(-90 24 24)" />
-      </svg>
-      {value == null ? '—' : `${value}%`}
-    </span>
-  );
+  return <MeterRing arcs={outer == null ? [pct] : [outer, pct]} center={summary?.percentage} />;
 }
 
 type Props = { chat: Chat; offline: boolean; onClose: () => void };
@@ -38,28 +22,34 @@ export function ContextDial(props: Props & { open: boolean; onOpen: () => void }
   const [limitsOpen, setLimitsOpen] = useState(false);
   const pct = props.chat.context?.percentage;
   const agent = useAgent(props.chat);
-  const mode = useDialMode();
-  const limits = useLimits(props.chat.id, mode === 'limits' || mode === 'both');
+  const mode = useDialMode(agent.id);
+  const limits = useLimits(props.chat.id, agent.id, mode !== 'context' && mode !== 'none');
+  const { context, paired, separate } = dialLayout(mode, limits);
+  const contextLabel = pct == null ? 'Контекст: пока нет данных' : `Контекст: занято ${pct}%`;
+  useLayoutEffect(() => {
+    if (!separate && limitsOpen) setLimitsOpen(false);
+  }, [!!separate, limitsOpen]);
   return (
     <>
       {/* Кольцо контекста скрыто, но остаётся якорем карточки: её открывает и пункт меню «Контекст». */}
-      <button ref={anchor} type="button" class="context-dial" hidden={mode === 'none' || mode === 'limits'}
+      <button ref={anchor} type="button" class="context-dial" hidden={!context}
         aria-haspopup="dialog" aria-expanded={props.open}
-        aria-label={pct == null ? 'Контекст: пока нет данных' : `Контекст: занято ${pct}%`} onClick={props.onOpen}>
-        <Ring summary={props.chat.context} />
+        aria-label={paired && limits ? contextLabel + '. ' + limitsLabel(limits) : contextLabel} onClick={props.onOpen}>
+        <Ring summary={props.chat.context} outer={paired?.usedPercent} />
       </button>
-      {limits && (
+      {separate && (
         <button ref={limitsAnchor} type="button" class="context-dial" aria-haspopup="dialog" aria-expanded={limitsOpen}
-          aria-label={limitsLabel(limits)} onClick={() => setLimitsOpen(true)}>
-          <LimitsRing limits={limits} />
+          aria-label={limitsLabel(separate)} onClick={() => setLimitsOpen(true)}>
+          <LimitsRing limits={separate} />
         </button>
       )}
       {props.open && (
         <DialCard anchor={anchor} label="Контекст чата" onClose={props.onClose}>
           <ContextDetails chat={props.chat} offline={props.offline} />
+          {paired && limits && <LimitsDetails limits={limits} agentName={agent.name} offline={props.offline} />}
         </DialCard>
       )}
-      {limitsOpen && limits && (
+      {limitsOpen && separate && limits && (
         <DialCard anchor={limitsAnchor} label="Лимиты аккаунта" onClose={() => setLimitsOpen(false)}>
           <LimitsDetails limits={limits} agentName={agent.name} offline={props.offline} />
         </DialCard>

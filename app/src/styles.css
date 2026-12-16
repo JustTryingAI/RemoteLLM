@@ -607,7 +607,8 @@ a { color: inherit; }
 }
 .context-dial[aria-expanded="true"] { opacity: 0; }
 .context-dial[hidden] { display: none; }
-.context-dial .context-ring--double { font-size: 11px; }
+.context-dial .context-ring--double, .dial-preview .context-ring--double { font-size: 10px; }
+.context-ring.context-ring--double[data-full] { font-size: 8.5px; }
 .dial-settings { margin: 0; border: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
 .dial-settings legend { padding: 0 0 8px; font-size: var(--text-lg); font-weight: var(--weight-bold); }
 .dial-option { display: flex; align-items: center; gap: 12px; cursor: pointer; border-radius: var(--radius-sm); padding: 8px 12px; background: var(--surface-raised); }
@@ -615,8 +616,9 @@ a { color: inherit; }
 .dial-option input { margin-left: auto; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
 .dial-preview { display: flex; gap: 6px; flex: none; min-width: 94px; }
 .dial-off, .dial-preview .context-ring { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
-.dial-preview .context-ring--double { font-size: 11px; }
-.context-card .limits-block + .limits-block { border-top: 1px solid var(--border); }
+.dial-option:has(:checked) .context-ring { --border: var(--border-strong); }
+.dial-option > span:not(.dial-preview) { min-width: 0; overflow-wrap: anywhere; }
+.context-card__body + .limits-block { border-top: 1px solid var(--border); }
 .limits-left { font-weight: var(--weight-bold); color: var(--text); }
 .limits-left--low { color: var(--ring-red); }
 .context-card .limits-note { margin: 0; padding: 0 var(--space-4) var(--space-4); }

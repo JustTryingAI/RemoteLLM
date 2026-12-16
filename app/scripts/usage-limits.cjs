@@ -28,6 +28,7 @@ async function test(browser, width, engine) {
   const full = () => engine === 'codex'
     ? { week: { usedPercent: 69, resetsAt: sec(3 * 86400) }, at: Date.now() }
     : { fiveHour: { usedPercent: 28, resetsAt: sec(7200) }, week: { usedPercent: 76, resetsAt: sec(3 * 86400) }, at: Date.now() }
+  let gate
   let count = 0, reply = () => ({ json: { limits: full() } })
   const home = 'http://localhost:38941/'
   await page.routeWebSocket('**/*', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'hello' }))))
@@ -37,6 +38,7 @@ async function test(browser, width, engine) {
     const name = url.pathname
     if (name.endsWith('/limits')) {
       count++
+      if (gate) await gate
       return route.fulfill(reply())
     }
     if (name.startsWith('/api/')) return route.fulfill({ json: fixtures[name] ?? {} })
@@ -58,14 +60,102 @@ async function test(browser, width, engine) {
     await page.goto(home + '?visit=' + (++visit) + '#/')
     await page.locator('[aria-label="Ещё"]:visible,[title="Ещё"]:visible').first().tap()
     await page.locator('.menu__item').filter({ hasText: 'Настройки' }).first().tap()
-    await page.locator('.dial-settings').waitFor()
+    await page.locator('.dial-settings input[value=both]').waitFor()
   }
   async function closeCard() {
     await page.keyboard.press('Escape')
     await card.waitFor({ state: 'detached' })
   }
 
-  // По умолчанию: контекст и лимиты.
+  // Без сохранённого выбора одно окно объединяем с контекстом, два показываем рядом.
+  chats[1].context = { ...chats[0].context, percentage: 56, totalTokens: 562900 }
+  await chat()
+  await page.locator('.chat-head .context-ring--double').waitFor()
+  const single = engine === 'codex'
+  assert.equal(await dials.count(), single ? 1 : 2)
+  const geometry = () => [...document.querySelectorAll('.chat-head .context-dial:not([hidden]) .context-ring')]
+    .map(r => [r.offsetWidth, getComputedStyle(r).fontSize, ...[...r.querySelectorAll('circle[pathLength]')].map(c => c.getAttribute('r'))])
+
+  if (width === 1280) {
+    const initial = await page.evaluate(geometry)
+    let release
+    gate = new Promise(resolve => { release = resolve })
+    const pending = page.waitForRequest(r => r.url().endsWith('/chats/1/limits'))
+    await page.locator('.chat-row').filter({ hasText: chats[1].title }).click()
+    await pending
+    await dials.first().getByText('56%', { exact: true }).waitFor()
+    for (let frame = 0; frame < 8; frame++) {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+      assert.deepEqual(await page.evaluate(geometry), initial)
+    }
+    const response = page.waitForResponse(r => r.url().endsWith('/chats/1/limits'))
+    release()
+    await response
+    gate = null
+    assert.deepEqual(await page.evaluate(geometry), initial)
+  }
+  await dials.first().tap()
+  await card.getByText('Контекст чата').waitFor()
+  assert.equal(await card.getByText('Недельный лимит').count(), single ? 1 : 0)
+  await closeCard()
+
+  async function colors() {
+    const results = await page.locator('.context-ring:visible circle[pathLength]').evaluateAll(arcs => arcs.map(arc => {
+      const pct = parseFloat(arc.getAttribute('stroke-dasharray'))
+      const stops = ['--accent', '--ring-gold', '--ring-orange', '--ring-coral', '--ring-red']
+      const i = Math.max(0, Math.min(3, Math.floor((pct - 50) / 10)))
+      const mix = Math.max(0, Math.min(100, (pct - 50 - i * 10) * 10))
+      const ref = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+      ref.style.stroke = 'color-mix(in oklch shorter hue, var(' + stops[i] + '), var(' + stops[i + 1] + ') ' + mix + '%)'
+      arc.parentNode.append(ref)
+      const expected = getComputedStyle(ref).stroke
+      ref.remove()
+      return [pct, expected, getComputedStyle(arc).stroke]
+    }))
+    assert.ok(results.length)
+    for (const [pct, expected, actual] of results) assert.equal(actual, expected, 'ring ' + pct)
+  }
+  await colors()
+  await settings()
+  await page.locator('input[value=compact]').waitFor()
+  assert.ok(await page.locator('input[value=auto]').isChecked())
+  assert.equal(await page.locator('input[value=fiveHour]').count(), single ? 0 : 1)
+  await colors()
+  for (const mode of single ? ['compact'] : ['week', 'fiveHour', 'compact', 'splitWeek']) {
+    await settings()
+    await page.locator('.dial-settings input[value=' + mode + ']').tap()
+    await chat(1)
+    await page.waitForFunction(() => document.querySelector('.chat-head [aria-label*="Лимиты аккаунта"]'))
+    assert.equal(await dials.count(), mode === 'splitWeek' ? 2 : 1)
+    const ring = dials.last()
+    assert.equal((await ring.innerText()).trim(), mode === 'compact' ? '56%' : mode === 'fiveHour' ? '28%' : '76%')
+    await ring.tap()
+    await card.getByText('Недельный лимит').waitFor()
+    await colors()
+    await closeCard()
+  }
+  if (!single && width === 1280) {
+    await settings()
+    await page.locator('input[value=week]').click()
+    reply = () => ({ json: { limits: { week: full().week, at: Date.now() } } })
+    await chat()
+    await limitsDial.waitFor()
+    assert.equal(await dials.count(), 1)
+    assert.equal(await limitsDial.innerText(), '76%')
+    await settings()
+    assert.equal(await page.locator('input[value=limits]').isChecked(), true)
+    await page.locator('input[value=auto]').click()
+    reply = () => ({ json: { limits: full() } })
+    await chat()
+    await limitsDial.waitFor()
+    assert.equal(await dials.count(), 2)
+  }
+  // Выбор, сохранённый в #85, должен по-прежнему давать два отдельных индикатора.
+  await page.evaluate(() => {
+    localStorage.removeItem('remotellm.headerDials.codex')
+    localStorage.removeItem('remotellm.headerDials.claude')
+    localStorage.setItem('remotellm.headerDials', 'both')
+  })
   await chat()
   await limitsDial.waitFor()
   assert.equal(await dials.count(), 2)
