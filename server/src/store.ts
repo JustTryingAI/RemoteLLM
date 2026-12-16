@@ -55,8 +55,19 @@ export type Chat = {
   lastSeq: number;
 };
 
+export type HookDetails = {
+  handler?: 'command' | 'mcpTool' | 'prompt' | 'agent';
+  mode?: 'sync' | 'async';
+  scope?: 'thread' | 'turn';
+  source?: 'system' | 'user' | 'project' | 'mdm' | 'sessionFlags' | 'plugin' | 'cloudRequirements'
+    | 'cloudManagedConfig' | 'legacyManagedConfigFile' | 'legacyManagedConfigMdm' | 'unknown';
+  startedAt?: number;
+  completedAt?: number;
+  counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
+};
+
 export type Entry =
-  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
+  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
