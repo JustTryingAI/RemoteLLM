@@ -6,7 +6,7 @@ import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, countLabel, duration, renderMarkdown } from '../format';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
-import { Icon, toolIcon } from './common';
+import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
 
 const KIND: Record<string, string> = {
@@ -377,6 +377,7 @@ export function Feed(props: {
     if (!(event.target instanceof Element)) return;
     const image = event.target.closest('.inline-image')?.querySelector('img');
     if (!image?.naturalWidth) return;
+    reserveBackEntry();
     setPreview({ src: image.currentSrc || image.src, alt: image.alt || 'Изображение' });
   }
 
