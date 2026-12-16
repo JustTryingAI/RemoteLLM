@@ -262,7 +262,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const [error, setError] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   const working = chat.status === 'working' || chat.status === 'waiting';
-  const files = useAttachments();
+  const files = useAttachments(chat.id);
   const hasDraft = !!text.trim() || files.items.length > 0;
   const preferSteer = chat.canSteer && chat.messageMode === 'steer';
   const steering = working && preferSteer;
