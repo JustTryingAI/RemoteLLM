@@ -3,7 +3,7 @@ import { lstat, open, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { CONFIG_FILE, type Config } from './config.js';
+import { CONFIG_FILE, SERVER_ROOT, type Config } from './config.js';
 import { HttpError } from './errors.js';
 import { sniffImage } from './media.js';
 
@@ -15,6 +15,14 @@ const text = /\.(?:md|markdown|mdown|txt|log|jsonl?|ya?ml|toml|ini|xml|csv|tsv|p
 function within(root: string, file: string) {
   const relative = path.relative(root, file);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+// Токен и чаты сервера. Сравниваем по realpath, как и запрошенный файл: иначе subst-диск
+// или junction до папки сервера обходят проверку. Обычные config.json и data сервера
+// закрыты и тогда, когда пробный сервер запущен с другим REMOTELLM_CONFIG.
+function serverFiles(cfg: Config) {
+  const paths = [cfg.dataDir, CONFIG_FILE, path.join(SERVER_ROOT, 'config.json'), path.join(SERVER_ROOT, 'data')];
+  return Promise.all(paths.map(p => realpath(p).catch(() => path.resolve(p))));
 }
 
 // Only explicitly configured projects. Never expand access to all recently visited directories.
@@ -31,7 +39,7 @@ async function openFile(cfg: Config, target: Target) {
     }
     const canonical = await realpath(file);
     if (!within(root, canonical) || path.relative(file, canonical) !== '' ||
-        within(cfg.dataDir, canonical) || path.relative(CONFIG_FILE, canonical) === '') throw unavailable();
+        (await serverFiles(cfg)).some(hidden => within(hidden, canonical))) throw unavailable();
     const before = await stat(canonical, { bigint: true });
     if (!before.isFile() || before.nlink !== 1n) throw unavailable();
     const handle = await open(canonical, 'r');
@@ -89,7 +97,7 @@ export function projectFiles(cfg: Config) {
   }
 
   // A normal form POST lets the browser stream to disk. Neither credential appears in the URL.
-  async function download(req: IncomingMessage, res: ServerResponse) {
+  async function redeem(req: IncomingMessage) {
     if (req.headers['sec-fetch-site'] === 'cross-site' || !req.headers['content-type']?.startsWith('application/x-www-form-urlencoded'))
       throw unavailable();
     let body = '';
@@ -101,7 +109,20 @@ export function projectFiles(cfg: Config) {
     const entry = pending.get(id);
     pending.delete(id);
     if (!entry || entry.expires <= Date.now() || cfg.token !== entry.token) throw unavailable();
-    const { handle, name, size } = await openFile(cfg, entry.target);
+    return openFile(cfg, entry.target);
+  }
+
+  async function download(req: IncomingMessage, res: ServerResponse) {
+    let opened: Awaited<ReturnType<typeof openFile>>;
+    try {
+      opened = await redeem(req);
+    } catch {
+      // Форма скачивания уходит со страницы приложения. 204 оставляет приложение на месте,
+      // иначе вместо него открылся бы текст ошибки (в приложении с главного экрана — без «Назад»).
+      res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
+    const { handle, name, size } = opened;
     try {
       const encoded = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
       res.writeHead(200, {

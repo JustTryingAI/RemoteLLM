@@ -1,12 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, SERVER_ROOT } from '../src/config.js';
 import { createApi } from '../src/http.js';
 import { Media } from '../src/media.js';
 import { Runtime } from '../src/runtime.js';
@@ -80,8 +80,9 @@ test('project documents, isolated roots and single-use downloads', async t => {
     assert.equal((await (await inspect(file)).json() as { kind: string }).kind, kind);
     const id = await ticket(file);
     const [a, b] = await Promise.all([redeem(id), redeem(id)]);
-    assert.deepEqual([a.status, b.status].sort(), [200, 404]);
-    const success = a.ok ? a : b;
+    // Отказ — 204: форма не уводит приложение на страницу с ошибкой.
+    assert.deepEqual([a.status, b.status].sort(), [200, 204]);
+    const success = a.status === 200 ? a : b;
     assert.ok(success.headers.get('content-disposition')?.includes(encodeURIComponent(file)));
     assert.equal(success.headers.get('content-type'), 'application/octet-stream');
     const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -91,5 +92,45 @@ test('project documents, isolated roots and single-use downloads', async t => {
   config.configuredProjects.push({ id: 'another', name: 'Example', path: other });
   assert.equal((await inspect(title, false, 'Example')).status, 404);
   config.configuredProjects = [];
-  assert.equal((await redeem(id)).status, 404);
+  assert.equal((await redeem(id)).status, 204);
+  assert.equal((await redeem('')).status, 204);
+});
+
+test('server token and chats stay closed behind junctions and other configs', async t => {
+  // dataDir задан через junction, а проект указывает на настоящую папку: сравнение по realpath.
+  const root = mkdtempSync(path.join(tmpdir(), 'reader-own-'));
+  const project = path.join(root, 'project');
+  mkdirSync(path.join(project, 'chats'), { recursive: true });
+  writeFileSync(path.join(project, 'chats', 'chat.jsonl'), '{}');
+  writeFileSync(path.join(project, 'note.txt'), 'open');
+  symlinkSync(path.join(project, 'chats'), path.join(root, 'data-link'), 'junction');
+  const config = loadConfig(path.join(root, 'config.json'));
+  config.dataDir = path.join(root, 'data-link');
+  config.autoProjectRoots = [];
+  // Пробный сервер со своим REMOTELLM_CONFIG: обычный config.json сервера тоже закрыт.
+  config.configuredProjects = [{ id: 'notes', name: 'Notes', path: project }, { id: 'self', name: 'Self', path: path.resolve(SERVER_ROOT, '..') }];
+  config.projects = [...config.configuredProjects];
+  const store = new Store(path.join(root, 'store'), { onChat() {}, onEntry() {} });
+  const media = new Media(path.join(root, 'store'));
+  const runtime = new Runtime(config, store, media, () => {});
+  const server = createServer(createApi(config, store, runtime, media));
+  t.after(() => {
+    server.close();
+    runtime.shutdown();
+    rmSync(root, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const inspect = (project: string, file: string) => fetch('http://127.0.0.1:' + addr.port + '/api/files', {
+    method: 'POST', headers: { authorization: 'Bearer ' + config.token, 'content-type': 'application/json' },
+    body: JSON.stringify({ project, file }),
+  });
+  assert.equal((await inspect('notes', 'note.txt')).status, 200);
+  assert.equal((await inspect('notes', 'chats/chat.jsonl')).status, 404);
+  const own = path.basename(SERVER_ROOT);
+  assert.equal((await inspect('self', own + '/package.json')).status, 200);
+  // Только читаем: в папку сервера тест ничего не пишет.
+  if (existsSync(path.join(SERVER_ROOT, 'config.json'))) assert.equal((await inspect('self', own + '/config.json')).status, 404);
 });
