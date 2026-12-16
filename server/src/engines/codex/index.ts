@@ -3,6 +3,7 @@ import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, Outg
 import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
+import { hookDetails } from './hookDetails.js';
 import { hookConfigVersion, projectHooks, type HookChange } from './hooks.js';
 import { compactAt, windowModels, type WindowConfig } from './window.js';
 
@@ -158,7 +159,7 @@ class CodexSession implements EngineSession {
         return;
       }
       if (p.threadId !== this.thread.thread.id) return;
-      const run = p.run as { id?: string; eventName?: string; statusMessage?: string; status?: string; durationMs?: number } | undefined;
+      const run = p.run as Record<string, unknown> | undefined;
       if (!run?.id || typeof run.id !== 'string' || typeof run.eventName !== 'string') return;
       const status = run.status;
       if (status !== 'running' && status !== 'completed' && status !== 'failed' &&
@@ -171,8 +172,10 @@ class CodexSession implements EngineSession {
       if (status === 'running') ids.push(runId);
       if (ids.length) this.hookRuns.set(key, ids);
       else this.hookRuns.delete(key);
+      const details = hookDetails(run);
       this.opts.events.entry({
         kind: 'hook', runId, event: run.eventName, status,
+        ...(details && { details }),
         title: typeof run.statusMessage === 'string' ? run.statusMessage.slice(0, 200) : '',
         ...(typeof run.durationMs === 'number' && run.durationMs >= 0 ? { durationMs: run.durationMs } : {}),
       });

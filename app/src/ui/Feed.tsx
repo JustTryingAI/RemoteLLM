@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
 import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, countLabel, duration, renderMarkdown } from '../format';
+import { HookRun } from './HookRun';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
@@ -180,12 +181,7 @@ function ActionItem({ action }: { action: Action }) {
         </div>
       ) : null}
 
-      {open && action.hook && (
-        <div class="output">
-          <div class="output__label">Событие · {action.hook.event}</div>
-          <pre>{action.use.summary}{action.hook.durationMs != null && ' · ' + action.hook.durationMs + ' мс'}</pre>
-        </div>
-      )}
+      {open && action.hook && <HookRun hook={action.hook} firstAt={action.use.at} />}
 
       {action.permission && isQuestion(action) && action.outcome === 'allow' && action.answers ? (
         <dl class="action__answers">
