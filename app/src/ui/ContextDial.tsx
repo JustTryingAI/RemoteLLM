@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import type { Chat, ContextSummary, EffortLevel } from '../types';
+import { useAgent } from '../store';
 import { useBackClose } from './common';
 import { EFFORT_TEXT } from './ModelContext';
 
@@ -55,7 +56,7 @@ function Metrics({ summary }: { summary: ContextSummary }) {
         ['До автосжатия', remaining, remaining == null ? null : Math.round(100 * remaining / maxTokens)],
         ['Размер модели', modelWindow, null],
         ['Порог автосжатия', compactAt, null],
-      ] as const).map(([label, count, percent]) => (
+      ] as const).filter(([, count]) => count != null).map(([label, count, percent]) => (
         <li key={label} class="ctx__row">
           <span>{label}</span>
           <span class="ctx__tokens">
@@ -74,6 +75,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
   const returnFocus = useRef(false);
   const renew = useRef<() => void>(() => {});
   const close = useBackClose(() => dismiss.current());
+  const agent = useAgent(chat);
   const summary = chat.context;
   const effort = summary ? summary.effort : chat.effort;
   const effortText = effort && Object.hasOwn(EFFORT_TEXT, effort)
@@ -150,7 +152,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
           <Ring summary={summary} />
           <div class="context-card__detail">
             <h2 class="sheet__title">Контекст чата</h2>
-            <span class="hint">{summary?.model || chat.model || chat.modelChoice || 'Codex'} · {effortText}</span>
+            <span class="hint">{summary?.model || chat.model || chat.modelChoice || agent.name} · {effortText}</span>
           </div>
         </div>
         <div class="context-card__detail">
@@ -163,7 +165,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
                 })}
               </p>
             </>
-          ) : <p class="sheet__note">Codex пока не сообщил размер и заполненность окна.</p>}
+          ) : <p class="sheet__note">{agent.name} пока не сообщил размер и заполненность окна.</p>}
         </div>
       </div>
     </dialog>
