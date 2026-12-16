@@ -44,7 +44,7 @@ async function run() {
       page.setDefaultTimeout(5000)
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
-      await page.addInitScript(tok => localStorage.setItem('remotellm.token',tok), cfg.token)
+      await page.addInitScript(tok => { localStorage.setItem('remotellm.token',tok); localStorage.setItem('remotellm.headerDials','context') }, cfg.token)
       const scope = page.getByRole('button', { name: /^Откуда сохранять изображения: / })
       const label = { current: 'Текущий проект', projects: 'Все проекты RemoteLLM', all: 'Все локальные изображения' }
       // Значение выбирается в панели (Picker.tsx), после выбора она сама возвращается в «Настройки».
@@ -94,7 +94,7 @@ async function run() {
     await browser.close()
     runtime.shutdown()
     server.close()
-    fs.rmSync(root,{recursive:true,force:true})
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:300})
   }
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

@@ -67,6 +67,7 @@ async function run(engine) {
       page.setDefaultTimeout(4000)
       await page.addInitScript(token => {
         localStorage.setItem('remotellm.token',token)
+        localStorage.setItem('remotellm.headerDials','context')
         Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{
           if (window.deny) throw Error('permission')
           window.copied=text
@@ -161,7 +162,7 @@ async function run(engine) {
     await browser.close()
     runtime.shutdown()
     server.close()
-    fs.rmSync(root,{recursive:true,force:true})
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:300})
   }
 }
 run('claude').then(()=>run('codex')).catch(e=>{console.error(e);process.exitCode=1})

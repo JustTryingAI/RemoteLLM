@@ -41,7 +41,7 @@ async function run(engine) {
   try {
     const page=await browser.newPage({viewport:{width:engine === 'claude' ? 320 : 390,height:844},hasTouch:true})
     page.setDefaultTimeout(6500)
-    await page.addInitScript(token=>localStorage.setItem('remotellm.token',token),cfg.token)
+    await page.addInitScript(token=>{localStorage.setItem('remotellm.token',token);localStorage.setItem('remotellm.headerDials','context')},cfg.token)
     const send = payload => {
       for (const ws of sockets.clients) ws.send(JSON.stringify({chatId:chat.id,...payload}))
     }
@@ -121,7 +121,7 @@ async function run(engine) {
     await browser.close()
     runtime.shutdown()
     server.close()
-    fs.rmSync(root,{recursive:true,force:true})
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:300})
   }
 }
 run('claude').then(()=>run('codex')).catch(e=>{console.error(e);process.exitCode=1})
