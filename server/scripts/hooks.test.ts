@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { projectHooks } from '../src/engines/codex/hooks.js';
-import type { Launch } from '../src/engines/codex/rpc.js';
+import { codexCommand, type Launch } from '../src/engines/codex/rpc.js';
 
 test('хуки проекта: выбор версии, отключение, изоляция другого проекта', { skip: !process.env.TEST_CODEX_HOOKS }, async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'remote-hooks-'));
@@ -26,7 +26,7 @@ test('хуки проекта: выбор версии, отключение, и
     mkdirSync(path.join(dir, '.codex'));
     commands(dir, 'echo demo');
   }
-  const run: Launch = cwd => spawn(process.platform === 'win32' ? 'codex.exe' : 'codex',
+  const run: Launch = cwd => spawn(codexCommand(),
     ['app-server', '--listen', 'stdio://'], { cwd, env: { ...process.env, CODEX_HOME: home }, windowsHide: true });
   const [a, b] = projects;
   const [first] = await projectHooks(run, a);

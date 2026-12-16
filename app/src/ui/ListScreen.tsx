@@ -1,3 +1,5 @@
+import { chatFilters, type Filter } from '../chatFilters';
+import { IndicatorLegend, ProjectIndicator, projectLabel } from './ProjectIndicators';
 import { SoundSheet } from './SoundSheet';
 import { useEffect, useState } from 'preact/hooks';
 import { relTime } from '../format';
@@ -10,6 +12,7 @@ import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, Offl
 import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
+import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
 
 /** Раз в минуту перерисовать относительное время. */
@@ -70,7 +73,14 @@ const IMAGE_SCOPES: PickerOption<ImageScope>[] = [
   { value: 'all', label: 'Все локальные изображения', hint: 'Копия сохраняется даже из личных папок и доступна всем, у кого есть доступ к чату.' },
 ];
 
-function SettingsSheet({ onClose, onBack }: SheetNavigation) {
+const INDICATORS_KEY = 'remotellm.projectIndicators';
+type SettingsProps = SheetNavigation & {
+  indicatorsEnabled: boolean;
+  onIndicatorsChange: (enabled: boolean) => void;
+};
+
+function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange }: SettingsProps) {
+  const [showColors, setShowColors] = useState(false);
   const [sounds, setSounds] = useState(false);
   const [scopePicker, setScopePicker] = useState(false);
   const [scopeReturned, setScopeReturned] = useState(false);
@@ -107,6 +117,26 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
           <Icon name="chevron" />
         </button>
       </div>
+      <MessageKeySettings />
+      <div class="group">
+        <Switch
+          label="Индикаторы состояния проектов"
+          checked={indicatorsEnabled}
+          onChange={onIndicatorsChange}
+        />
+        <div class="indicator-key">
+          <button type="button" aria-expanded={showColors} aria-controls="indicator-legend"
+            onClick={() => setShowColors(value => !value)}>
+            <span class="color-key" aria-hidden="true" />Что означают цвета <Icon name="down" size={16} />
+          </button>
+          <div class="indicator-key__panel" id="indicator-legend" aria-hidden={!showColors}>
+            <div>
+              <IndicatorLegend />
+              <p class="sheet__note">Зелёная точка гаснет, когда вы прочитаете все новые результаты в проекте.</p>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="group">
         <span class="group__title">Инструменты · Codex</span>
         <Switch label="Показывать изображения, которые смотрит агент" checked={!!previews}
@@ -134,12 +164,13 @@ function SettingsSheet({ onClose, onBack }: SheetNavigation) {
   );
 }
 
-function MoreSheet({ onClose }: { onClose: () => void }) {
+function MoreSheet(props: SettingsProps) {
+  const { onClose } = props;
   const [settings, setSettings] = useState(false);
   const [theme, setThemeState] = useState(themeChoice());
   const [pair, setPair] = useState(false);
   const [folders, setFolders] = useState(false);
-  if (settings) return <SettingsSheet onClose={onClose} onBack={() => setSettings(false)} />;
+  if (settings) return <SettingsSheet {...props} onBack={() => setSettings(false)} />;
   if (pair) return <PairSheet onClose={onClose} onBack={() => setPair(false)} />;
   if (folders) return <FoldersSheet onClose={onClose} onBack={() => setFolders(false)} />;
   return (
@@ -199,8 +230,6 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-type Filter = 'all' | 'attention' | 'working';
-
 // Фильтры главной переживают переход в чат и обратно (экран пересоздаётся),
 // но не перезапуск приложения — поэтому sessionStorage.
 const FILTER_KEY = 'remotellm.home.filter';
@@ -223,6 +252,7 @@ export function ListScreen() {
   const projects = useApp((s) => s.projects);
   const loaded = useApp((s) => s.loaded);
   const now = useMinuteTick();
+  const [indicatorsEnabled, setIndicatorsEnabled] = useState(() => localStorage.getItem(INDICATORS_KEY) !== 'off');
   const [more, setMore] = useState(false);
   const [filter, setFilter] = useSessionState<Filter>(FILTER_KEY, 'all');
   const [savedProject, setProject] = useSessionState<string | null>(PROJECT_KEY, null);
@@ -231,17 +261,7 @@ export function ListScreen() {
   const byId = new Map(projects.map((p) => [p.id, p]));
   // Проект могли убрать из папок — тогда фильтр по нему не держим.
   const project = savedProject && (!loaded || byId.has(savedProject)) ? savedProject : null;
-  const active = Object.values(chats).filter((c) => !c.archived);
-  const needsYou = (c: Chat) => c.status === 'waiting' || c.status === 'error';
-  const rank = (c: Chat) => (c.status === 'waiting' ? 0 : c.status === 'error' ? 1 : 2);
-  const q = search?.trim().toLowerCase() ?? '';
-  const scope = active
-    .filter((c) => !project || c.projectId === project)
-    .filter((c) => !q || c.title.toLowerCase().includes(q) || (c.lastPreview ?? '').toLowerCase().includes(q));
-  const attention = scope.filter(needsYou);
-  const working = scope.filter((c) => c.status === 'working');
-  const list = (filter === 'attention' ? attention : filter === 'working' ? working : scope)
-    .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
+  const { list, counts, indicators, hasChats } = chatFilters(chats, project, search ?? '', filter);
 
   const chip = (id: Filter, label: string, count?: number) => (
     <button
@@ -274,26 +294,33 @@ export function ListScreen() {
             </span>
             <span class="project-dot__name">Новый</span>
           </button>
-          {byRecentUse(projects, chats).map((p) => (
-            <button
-              type="button"
-              class={`project-dot${project === p.id ? ' project-dot--on' : ''}`}
-              aria-pressed={project === p.id}
-              aria-label={`Показать чаты проекта ${p.name}`}
-              onClick={() => setProject(project === p.id ? null : p.id)}
-            >
-              <span class="project-dot__circle">{p.name.trim()[0]?.toUpperCase()}</span>
-              <span class="project-dot__name">{p.name}</span>
-            </button>
-          ))}
+          {byRecentUse(projects, chats).map((p) => {
+            const states = indicatorsEnabled ? indicators.get(p.id) : undefined;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                class={`project-dot${project === p.id ? ' project-dot--on' : ''}`}
+                aria-pressed={project === p.id}
+                aria-label={projectLabel(p.name, states)}
+                onClick={() => setProject(project === p.id ? null : p.id)}
+              >
+                <span class="project-dot__circle">
+                  {p.name.trim()[0]?.toUpperCase()}
+                  {states && Array.from(states, state => <ProjectIndicator key={state} state={state} />)}
+                </span>
+                <span class="project-dot__name">{p.name}</span>
+              </button>
+            );
+          })}
         </nav>
       </header>
 
       <section class="home__sheet">
         <div class="chips">
           {chip('all', 'Все')}
-          {chip('attention', 'Ждут тебя', attention.length)}
-          {chip('working', 'Работают', working.length)}
+          {chip('attention', 'Ждут тебя', counts.attention)}
+          {chip('working', 'Работают', counts.working)}
           <span class="chips__search">
             <IconButton
               icon={search === null ? 'search' : 'x'}
@@ -327,7 +354,7 @@ export function ListScreen() {
             {list.map((c) => (
               <ChatRow chat={c} project={byId.get(c.projectId)} now={now} />
             ))}
-            {loaded && active.length === 0 && (
+            {loaded && !hasChats && (
               <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с компьютера">
                 <button class="btn btn--primary" onClick={() => go(project ? { name: 'new', projectId: project } : { name: 'new' })}>
                   Новый чат
@@ -339,8 +366,8 @@ export function ListScreen() {
                 )}
               </Empty>
             )}
-            {loaded && active.length > 0 && list.length === 0 && (
-              <Empty title="Ничего не нашлось" text={q ? 'Попробуйте другие слова' : 'В этом фильтре чатов нет'} />
+            {loaded && hasChats && list.length === 0 && (
+              <Empty title="Ничего не нашлось" text={search?.trim() ? 'Попробуйте другие слова' : 'В этом фильтре чатов нет'} />
             )}
             {!loaded && (
               <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к компьютеру' : 'Подключаемся к компьютеру…'} />
@@ -348,7 +375,44 @@ export function ListScreen() {
           </div>
         </div>
       </section>
-      {more && <MoreSheet onClose={() => dismissSheet(() => setMore(false))} />}
+      {more && (
+        <MoreSheet
+          onClose={() => dismissSheet(() => setMore(false))}
+          indicatorsEnabled={indicatorsEnabled}
+          onIndicatorsChange={enabled => {
+            localStorage.setItem(INDICATORS_KEY, enabled ? 'on' : 'off');
+            setIndicatorsEnabled(enabled);
+          }}
+        />
+      )}
     </main>
+  );
+}
+
+const MESSAGE_KEYS: { id: MessageKeys; title: string; hint: string }[] = [
+  { id: 'classic', title: 'Enter — отправить', hint: 'Shift+Enter — новая строка' },
+  { id: 'remotellm', title: 'Enter — новая строка', hint: 'Ctrl+Enter или ⌘+Enter — отправить' },
+];
+
+/** Отправка с клавиатуры, отдельно в каждом браузере. Умолчание зависит от устройства (messageKeys.ts). */
+function MessageKeySettings() {
+  const [scheme, setScheme] = useState(messageKeys);
+  return (
+    <div class="group">
+      <span class="group__title">Отправка сообщений · в этом браузере</span>
+      <div class="choice-list" role="radiogroup" aria-label="Отправка сообщений">
+        {MESSAGE_KEYS.map((o) => (
+          <button key={o.id} type="button" role="radio" aria-checked={scheme === o.id}
+            class={`choice choice--compact${scheme === o.id ? ' choice--on' : ''}`}
+            onClick={() => { saveMessageKeys(o.id); setScheme(o.id); }}>
+            <span class="choice__radio" aria-hidden="true" />
+            <span class="choice__body">
+              <span class="choice__title">{o.title}</span>
+              <span class="choice__hint">{o.hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
