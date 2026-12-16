@@ -843,7 +843,7 @@ a { color: inherit; }
   appearance: none; width: auto; min-width: 134px; padding: 6px 36px 6px 10px; font-size: var(--text-sm);
 }
 .sound-row__select .icon { position: absolute; right: 12px; color: var(--accent); pointer-events: none; }
-@media (max-width: 340px) {
+@media (max-width: 440px) {
   .sound-row__choice { grid-template-columns: minmax(0, 1fr); }
 }
 .sound-row input[type="range"] { flex: 1; min-width: 0; height: 40px; margin: 0; accent-color: var(--accent); }
