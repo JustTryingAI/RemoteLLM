@@ -5,6 +5,15 @@ import { boot } from './store';
 import './theme';
 import './styles.css';
 import './ui/workspace.css';
+import { fileHash } from './files';
+
+// Older links from agents use /Project/folder/file.ext.
+if (!location.hash && /^\/[^/]+\/.+/.test(location.pathname)) {
+  try {
+    const [, project, ...path] = location.pathname.split('/').map(decodeURIComponent);
+    history.replaceState(null, '', '/' + fileHash({ project, file: path.join('/') }));
+  } catch { /* malformed address */ }
+}
 
 // Вход по QR-коду: ссылка вида /#/connect/<токен>. Токен сохраняем и сразу убираем из адреса,
 // чтобы он не остался в истории и на экране.

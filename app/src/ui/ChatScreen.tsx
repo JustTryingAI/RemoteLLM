@@ -8,6 +8,7 @@ import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
 import { cost } from '../format';
 import { back } from '../router';
+import { resolveFile } from '../files';
 import { actions, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
 import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge, dismissSheet } from './common';
@@ -34,7 +35,9 @@ function ChatMenu({
   onContext: () => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks' | 'commands'>('menu');
+  const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks' | 'commands' | 'file'>('menu');
+  const [path, setPath] = useState('');
+  const projects = useApp(s => s.projects);
   const project = useApp(s => s.projects.find(p => p.id === chat.projectId)?.name ?? chat.projectId);
   const [models, setModels] = useState<ModelInfo[]>();
   useEffect(() => void actions.models(chat).then(setModels, () => undefined), []);
@@ -73,6 +76,25 @@ function ChatMenu({
     }
   }
 
+  if (view === 'file') return (
+    <Sheet title="Открыть файл" onClose={onClose} onBack={() => setView('menu')}>
+      <form onSubmit={e => {
+        e.preventDefault();
+        const file = resolveFile(path.trim(), { project: chat.projectId, file: '' }, projects);
+        if (!file) return setError('Проверьте ссылку или путь к файлу');
+        navigateFromSheet({ name: 'chat', id: chat.id, file });
+        onClose();
+      }}>
+        <label class="field">
+          <span class="field__label">Ссылка или путь в проекте {project}</span>
+          <input class="input" placeholder="researches/notes.md" autoFocus autoCapitalize="off" spellcheck={false}
+            value={path} onInput={e => { setPath(e.currentTarget.value); setError(''); }} />
+        </label>
+        {error && <p class="form-error" role="alert">{error}</p>}
+        <div class="sheet__actions"><button type="submit" class="btn btn--primary" disabled={!path.trim()}>Открыть</button></div>
+      </form>
+    </Sheet>
+  );
   if (view === 'delivery')
     return (
       <Sheet title="Обработка последующих сообщений" onClose={onClose}>
@@ -151,6 +173,9 @@ function ChatMenu({
   return (
     <Sheet title="Меню чата" onClose={onClose}>
       <div class="menu">
+        <button type="button" class="menu__item" onClick={() => { setView('file'); setError(''); }}>
+          <Icon name="file" /><span class="menu__text">Открыть файл</span><Icon name="chevron" />
+        </button>
         <button type="button" class="menu__item" onClick={onMode}>
           <Icon name="shield" />
           <span class="menu__text">

@@ -10,6 +10,7 @@ import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
+import { openFile, resolveFile } from '../files';
 
 function userText(text: string) {
   const links = webLinks(text);
@@ -59,11 +60,6 @@ function itemAt(item: FeedItem): string {
   return item.type === 'actions' ? item.actions[0].use.at : item.entry.at;
 }
 
-/** Markdown → HTML (HTML из исходника не исполняется) + горизонтальный скролл для таблиц. */
-function markdownHtml(text: string): string {
-  return renderMarkdown(text).replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
-}
-
 const isWide = (text: string) => /```|\n\|.*\|/.test(text);
 
 async function copy(text: string): Promise<boolean> {
@@ -110,7 +106,7 @@ function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boo
 const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string; cursor?: boolean }) {
   return (
     <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
-      <MessageBody html={markdownHtml(text)} />
+      <MessageBody html={renderMarkdown(text)} />
       {cursor && <span class="stream__cursor" aria-hidden="true" />}
     </div>
   );
@@ -412,10 +408,22 @@ export function Feed(props: {
   onContinue?: () => Promise<unknown>;
 }) {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
+  const project = useApp(s => s.chats[props.chatId]?.projectId);
+  const projects = useApp(s => s.projects);
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
 
   function openInlineImage(event: MouseEvent) {
     if (!(event.target instanceof Element)) return;
+    const anchor = event.target.closest('.prose a, .bubble--me a');
+    const raw = anchor?.getAttribute('href') || event.target.closest('[data-project-file]')?.getAttribute('data-project-file');
+    if (raw && project && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const target = resolveFile(raw, { project, file: '' }, projects);
+      if (target) {
+        event.preventDefault();
+        openFile(target);
+        return;
+      }
+    }
     const image = event.target.closest('.inline-image')?.querySelector('img');
     if (!image?.naturalWidth) return;
     reserveBackEntry();
