@@ -3,6 +3,7 @@ import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, Outg
 import { errorText } from '../../errors.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
+import { hookDetails } from './hookDetails.js';
 import { hookConfigVersion, projectHooks, type HookChange } from './hooks.js';
 import { compactAt, windowModels, type WindowConfig } from './window.js';
 
@@ -138,6 +139,7 @@ class CodexSession implements EngineSession {
     this.opts.events.model(model);
     const { turn } = await this.rpc.call<{ turn: Turn }>('turn/start', {
       threadId: this.thread!.thread.id, input, model, effort,
+      ...(this.opts.fast === undefined ? {} : { serviceTierForTurn: this.opts.fast ? 'priority' : 'default' }),
       sandboxPolicy, approvalPolicy, approvalsReviewer,
     });
     if (this.active !== active || this.closing) return;
@@ -158,7 +160,7 @@ class CodexSession implements EngineSession {
         return;
       }
       if (p.threadId !== this.thread.thread.id) return;
-      const run = p.run as { id?: string; eventName?: string; statusMessage?: string; status?: string; durationMs?: number } | undefined;
+      const run = p.run as Record<string, unknown> | undefined;
       if (!run?.id || typeof run.id !== 'string' || typeof run.eventName !== 'string') return;
       const status = run.status;
       if (status !== 'running' && status !== 'completed' && status !== 'failed' &&
@@ -171,8 +173,10 @@ class CodexSession implements EngineSession {
       if (status === 'running') ids.push(runId);
       if (ids.length) this.hookRuns.set(key, ids);
       else this.hookRuns.delete(key);
+      const details = hookDetails(run);
       this.opts.events.entry({
         kind: 'hook', runId, event: run.eventName, status,
+        ...(details && { details }),
         title: typeof run.statusMessage === 'string' ? run.statusMessage.slice(0, 200) : '',
         ...(typeof run.durationMs === 'number' && run.durationMs >= 0 ? { durationMs: run.durationMs } : {}),
       });
@@ -299,12 +303,15 @@ class CodexSession implements EngineSession {
     this.pump();
   }
 
-  configureNextTurn(settings: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void {
+  configureNextTurn(settings: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort' | 'fast'>): void {
     Object.assign(this.opts, settings);
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> { this.opts.permissionMode = mode; }
-  async setModel(model: string | undefined): Promise<void> { this.opts.model = model; }
+  async setModel(model: string | undefined, fast?: boolean): Promise<void> {
+    this.opts.model = model;
+    this.opts.fast = fast;
+  }
   async setEffort(effort: EffortLevel | undefined): Promise<void> { this.opts.effort = effort; }
 
   close(graceMs: number): void {
@@ -352,7 +359,7 @@ export class CodexEngine implements Engine {
         for (const m of page.data) {
           if (m.hidden) continue;
           const view = modelView(m);
-          if (m.isDefault) models.unshift({ value: 'default', displayName: 'Настройки Codex CLI', description: '', effortLevels: view.effortLevels });
+          if (m.isDefault) models.unshift({ value: 'default', displayName: 'Настройки Codex CLI', description: '', effortLevels: view.effortLevels, supportsFast: view.supportsFast });
           models.push(view);
         }
         cursor = page.nextCursor ?? null;

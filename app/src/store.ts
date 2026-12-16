@@ -1,3 +1,4 @@
+import { clearAttachmentDrafts } from './attachments';
 import { notifySound, unlockOnInteraction } from './sounds';
 import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -100,6 +101,7 @@ export function logout(): void {
   window.removeEventListener('pointerup', unlockOnInteraction, true);
   window.removeEventListener('keydown', unlockOnInteraction, true);
   socket.stop();
+  clearAttachmentDrafts();
   token.clear();
   set({ conn: 'offline', chats: {}, entries: {}, streaming: {}, activity: {}, loaded: false });
 }
@@ -264,21 +266,21 @@ export const actions = {
     projectId: string,
     mode: PermissionMode,
     firstMessage: string,
-    opts: { model?: string; effort?: EffortLevel; images?: ImageUpload[]; autoEngine?: string; fullAccess?: boolean } = {},
+    opts: { model?: string; effort?: EffortLevel; fast?: boolean; images?: ImageUpload[]; autoEngine?: string; fullAccess?: boolean } = {},
   ) => {
     let chat = putChat(await api.createChat(projectId, mode));
     set((s) => ({ entries: { ...s.entries, [chat.id]: [] } }));
-    if (opts.model || opts.effort) {
-      chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '' }));
+    if (opts.model || opts.effort || opts.fast !== undefined) {
+      chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '', fast: opts.fast }));
     }
     if (opts.autoEngine) chat = await actions.enableFullAuto(chat.id, projectId, opts.autoEngine, opts.fullAccess === true);
     if (firstMessage.trim() || opts.images?.length) await api.send(chat.id, firstMessage, opts.images);
     return chat;
   },
   /** model и effort: '' — по умолчанию. */
-  setModel: async (chatId: string, model: string, effort: EffortLevel | '') => {
-    if (state.demo) return putChat({ ...state.chats[chatId], modelChoice: model || undefined, effort: effort || undefined });
-    return putChat(await api.patchChat(chatId, { model, effort }));
+  setModel: async (chatId: string, model: string, effort: EffortLevel | '', fast?: boolean) => {
+    if (state.demo) return putChat({ ...state.chats[chatId], modelChoice: model || undefined, effort: effort || undefined, fast });
+    return putChat(await api.patchChat(chatId, { model, effort, fast }));
   },
   rename: (chatId: string, title: string) => patchChat(chatId, { title }),
   setMode: (chatId: string, permissionMode: PermissionMode) => patchChat(chatId, { permissionMode }),

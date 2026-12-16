@@ -13,12 +13,13 @@ export const EFFORT_TEXT: Record<EffortLevel, string> = {
 };
 
 /** Короткое имя модели для меню: «Opus 5.5», «Sonnet 5.5 · Высокое». */
-export function modelLabel(chat: Pick<Chat, 'model' | 'modelChoice' | 'effort'>, models?: ModelInfo[]): string {
+export function modelLabel(chat: Pick<Chat, 'model' | 'modelChoice' | 'effort' | 'fast'>, models?: ModelInfo[]): string {
   const choice = chat.modelChoice;
   const pick = models?.find((m) => m.value === (choice ?? 'default'));
   const actual = chat.model ? prettyId(chat.model) : pick ? shortName(pick) : '';
   const name = choice ? (pick ? shortName(pick) : actual || choice) : `По умолчанию${actual ? ` · ${actual}` : ''}`;
-  return chat.effort ? `${name} · ${EFFORT_TEXT[chat.effort]}` : name;
+  const speed = chat.fast ? '⚡ Fast · ' : '';
+  return speed + (chat.effort ? `${name} · ${EFFORT_TEXT[chat.effort]}` : name);
 }
 
 /** «Opus 5.5 · For complex work…» → «Opus 5.5». */
@@ -47,7 +48,9 @@ function modelHint(m: ModelInfo): string {
   return HINT_RU[hint.toLowerCase()] ?? hint;
 }
 
-function EffortSlider({ levels, value, model, disabled, onChange }: {
+function EffortSlider({ levels, value, model, disabled, onChange, fast, onFast }: {
+  fast: boolean;
+  onFast?: (enabled: boolean) => void;
   levels: EffortLevel[];
   value: EffortLevel | '';
   model: string;
@@ -60,18 +63,35 @@ function EffortSlider({ levels, value, model, disabled, onChange }: {
   const label = selected ? EFFORT_TEXT[selected] : 'По умолчанию';
   return (
     <div class="effort">
-      <strong class="effort__value">{label}</strong>
-      <span class="effort__model">{model}</span>
-      <div class="effort__slider" style={{ '--progress': (index / levels.length) * 100 + '%' }}>
-        <div class="effort__track" aria-hidden="true">
-          <div class="effort__ticks">
-            {options.map(level => <span key={level} />)}
-          </div>
+      {onFast && (
+        <button type="button" class="effort__fast" disabled={disabled} aria-pressed={fast}
+          aria-label="Ускорение Fast" aria-describedby="fast-note"
+          title={fast ? 'Выключить Fast' : 'Включить Fast'} onClick={() => onFast(!fast)}>
+          <svg width="25" height="25" viewBox="0 0 24 24" fill={fast ? 'currentColor' : 'none'} stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2 4 14h7l-1 8 10-12h-7z" />
+          </svg>
+        </button>
+      )}
+      <strong class="effort__value">{levels.length ? label : model}</strong>
+      {levels.length > 0 && <span class="effort__model">{model}</span>}
+      {onFast && (
+        <div id="fast-note" class="effort__notice" aria-live="polite">
+          {fast ? 'Fast включён · повышенный расход лимита' : 'Fast ускоряет ответ и расходует больше лимита'}
         </div>
-        <input type="range" min={0} max={levels.length} step={1} value={index} disabled={disabled}
-          aria-label="Уровень рассуждений" aria-valuetext={label}
-          onInput={e => onChange(options[e.currentTarget.valueAsNumber])} />
-      </div>
+      )}
+      {levels.length > 0 && (
+        <div class="effort__slider" style={{ '--progress': (index / levels.length) * 100 + '%' }}>
+          <div class="effort__track" aria-hidden="true">
+            <div class="effort__ticks">
+              {options.map(level => <span key={level} />)}
+            </div>
+          </div>
+          <input type="range" min={0} max={levels.length} step={1} value={index} disabled={disabled}
+            aria-label="Уровень рассуждений" aria-valuetext={label}
+            onInput={e => onChange(options[e.currentTarget.valueAsNumber])} />
+        </div>
+      )}
     </div>
   );
 }
@@ -86,13 +106,15 @@ export function ModelSheet(props: {
   effort: EffortLevel | '';
   offline: boolean;
   note?: string;
-  onApply: (model: string, effort: EffortLevel | '') => Promise<void> | void;
+  fast?: boolean;
+  onApply: (model: string, effort: EffortLevel | '', fast?: boolean) => Promise<void> | void;
   onClose: () => void;
 }) {
   const agent = useAgent(props.chat);
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [model, setModel] = useState(props.value || 'default');
+  const [speed, setSpeed] = useState(props.fast);
   const [choice, setEffort] = useState<EffortLevel | ''>(props.effort);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -104,17 +126,19 @@ export function ModelSheet(props: {
   useEffect(load, []);
 
   const current = models?.find((m) => m.value === model);
+  const supportsFast = agent.id === 'codex' && !!current?.supportsFast;
+  const fast = supportsFast ? speed : props.fast ? false : undefined;
   const levels = (Object.keys(EFFORT_TEXT) as EffortLevel[]).filter(level => current?.effortLevels.includes(level));
   // Сохранённая ранее настройка может исчезнуть из списка поддерживаемых уровней.
   const effort = choice && levels.includes(choice) ? choice : '';
 
   async function apply() {
     const m = model === 'default' ? '' : model;
-    if (m === props.value && effort === props.effort) return props.onClose();
+    if (m === props.value && effort === props.effort && !!fast === !!props.fast) return props.onClose();
     setBusy(true);
     setError('');
     try {
-      await props.onApply(m, effort);
+      await props.onApply(m, effort, fast);
       props.onClose();
     } catch (err) {
       setError(`Не удалось сменить модель: ${err instanceof Error ? err.message : err}`);
@@ -141,8 +165,9 @@ export function ModelSheet(props: {
         </div>
       ) : (
         <>
-          {current && levels.length > 0 && (
-            <EffortSlider levels={levels} value={effort} model={shortName(current)} disabled={busy} onChange={setEffort} />
+          {current && (levels.length > 0 || supportsFast) && (
+            <EffortSlider levels={levels} value={effort} model={shortName(current)} disabled={busy} onChange={setEffort}
+              fast={!!fast} onFast={supportsFast ? setSpeed : undefined} />
           )}
           <div class="choice-list model-options" role="radiogroup" aria-label="Модель">
             {models.map((m) => {
@@ -156,6 +181,7 @@ export function ModelSheet(props: {
                   disabled={busy}
                   onClick={() => {
                     setModel(m.value);
+                    if (!m.supportsFast) setSpeed(false);
                     if (effort && !m.effortLevels.includes(effort)) setEffort('');
                   }}
                 >

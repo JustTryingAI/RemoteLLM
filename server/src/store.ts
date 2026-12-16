@@ -16,6 +16,7 @@ export type Chat = {
     mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
     model?: string | null;
     effort?: EffortLevel | null;
+    fast?: boolean;
   };
   messageMode?: 'queue' | 'steer';
   confirmations?: { double: boolean; scroll: boolean };
@@ -35,6 +36,7 @@ export type Chat = {
   model?: string;
   /** Модель, которую ты выбрал (значение из списка моделей); нет — модель по умолчанию. */
   modelChoice?: string;
+  fast?: boolean;
   /** Усилие (effort); нет — по умолчанию для модели. */
   effort?: EffortLevel;
   /** Заполненность контекста после последнего хода. */
@@ -55,8 +57,19 @@ export type Chat = {
   lastSeq: number;
 };
 
+export type HookDetails = {
+  handler?: 'command' | 'mcpTool' | 'prompt' | 'agent';
+  mode?: 'sync' | 'async';
+  scope?: 'thread' | 'turn';
+  source?: 'system' | 'user' | 'project' | 'mdm' | 'sessionFlags' | 'plugin' | 'cloudRequirements'
+    | 'cloudManagedConfig' | 'legacyManagedConfigFile' | 'legacyManagedConfigMdm' | 'unknown';
+  startedAt?: number;
+  completedAt?: number;
+  counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
+};
+
 export type Entry =
-  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
+  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }

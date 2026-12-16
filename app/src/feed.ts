@@ -65,7 +65,10 @@ export function buildFeed(entries: StoredEntry[], codexPreviews?: boolean): Feed
           group.actions.push(action);
         }
         // Запрос разрешения по-прежнему относится к последнему инструменту.
-        action.hook = e;
+        // Some versions only supply handler metadata at the start of a run.
+        action.hook = action.hook?.details
+          ? { ...e, details: { ...action.hook.details, ...e.details } }
+          : e;
         break;
       }
       case 'tool_use': {

@@ -1,4 +1,4 @@
-// Service worker: оболочка приложения открывается и без связи с ноутбуком.
+// Service worker: оболочка приложения открывается и без связи с компьютером.
 // API и WebSocket никогда не кэшируются.
 const CACHE = 'remotellm-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];

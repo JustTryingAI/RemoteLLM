@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import type { ImageUpload } from './types';
 
 /** Сколько картинок за раз (как на сервере). */
@@ -87,9 +87,24 @@ async function done(file: File, blob: Blob, mediaType: UploadType): Promise<Atta
   };
 }
 
-/** Картинки к сообщению: добавить, убрать, очистить после отправки. */
-export function useAttachments() {
-  const [items, setItems] = useState<Attachment[]>([]);
+// Готовые вложения остаются в памяти вкладки до отправки, удаления или выхода.
+const drafts = new Map<string, Attachment[]>();
+
+export function clearAttachmentDrafts() {
+  for (const files of drafts.values()) {
+    for (const file of files) URL.revokeObjectURL(file.preview);
+  }
+  drafts.clear();
+}
+
+/** Поле ввода пересоздаётся с ключом chatId при переходе в другой чат. */
+export function useAttachments(chatId?: string) {
+  const [items, setItems] = useState<Attachment[]>(() => (chatId && drafts.get(chatId)) || []);
+  useLayoutEffect(() => {
+    if (!chatId) return;
+    if (items.length) drafts.set(chatId, items);
+    else drafts.delete(chatId);
+  }, [chatId, items]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -122,6 +137,7 @@ export function useAttachments() {
   }
 
   function clear() {
+    if (chatId) drafts.delete(chatId);
     for (const a of items) URL.revokeObjectURL(a.preview);
     setItems([]);
     setError('');

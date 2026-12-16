@@ -1,5 +1,5 @@
 /**
- * Контракт движка — программы, которая ведёт чат на ноутбуке (Claude Code, Codex, …).
+ * Контракт движка — программы, которая ведёт чат на компьютере (Claude Code, Codex, …).
  *
  * RemoteLLM — обёртка: чаты, история, телефон, разрешения, очередь, «Стоп», простой,
  * картинки — всё это общее (runtime.ts). Движок отвечает только за разговор с агентом:
@@ -38,6 +38,7 @@ export type ModelView = {
   resolvedModel?: string;
   /** Какие уровни усилия поддерживает; [] — выбора усилия нет. */
   effortLevels: EffortLevel[];
+  supportsFast?: boolean;
 };
 
 export type OutgoingImage = { type: ImageType; data: Buffer };
@@ -158,6 +159,7 @@ export type SessionOptions = {
   permissionMode: PermissionMode;
   model?: string;
   effort?: EffortLevel;
+  fast?: boolean;
   /** Сколько уже потрачено в этом чате (USD) — если движку нужно считать итог. */
   costUsd?: number;
   events: SessionEvents;
@@ -171,7 +173,7 @@ export interface EngineSession {
   /** Рабочий каталог, подтверждённый движком для текущей сессии. */
   readonly cwd?: string;
   /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
-  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
+  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort' | 'fast'>): void;
   /** Ключ меняется при смене хода. true означает, что движок принял уточнение именно для target. */
   readonly steerTarget?: string;
   steer?(target: string, text: string, images: OutgoingImage[]): Promise<boolean>;
@@ -181,7 +183,7 @@ export interface EngineSession {
   interrupt(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
   /** undefined — модель по умолчанию. */
-  setModel(model: string | undefined): Promise<void>;
+  setModel(model: string | undefined, fast?: boolean): Promise<void>;
   /** undefined — усилие по умолчанию. */
   setEffort(effort: EffortLevel | undefined): Promise<void>;
   /** Подробная заполненность контекста (необязательно). */
@@ -195,7 +197,7 @@ export interface EngineSession {
   readonly done: Promise<void>;
 }
 
-/** Сессия движка на ноутбуке — для «Продолжить сессию с ноутбука». */
+/** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
 export interface Engine {
@@ -230,12 +232,12 @@ export interface Engine {
   /** Модели, доступные этому входу. Обёртка кеширует список на час. */
   models(): Promise<ModelView[]>;
 
-  /** Сессии движка в папке проекта — в том числе начатые на ноутбуке (необязательно). */
+  /** Сессии движка в папке проекта — в том числе начатые на компьютере (необязательно). */
   listSessions?(cwd: string): Promise<SessionSummary[]>;
   /** История сессии для импорта: заголовок и записи ленты; null — нет такой сессии. */
   loadSession?(cwd: string, sessionId: string, limit: number): Promise<{ title: string; entries: Entry[] } | null>;
   /**
-   * Папки, где этим движком уже работали на ноутбуке, — для автопоиска проектов
+   * Папки, где этим движком уже работали на компьютере, — для автопоиска проектов
    * (autoProjectRoots). at — когда последний раз, мс. Необязательно.
    */
   recentDirs?(): { path: string; at: number }[];

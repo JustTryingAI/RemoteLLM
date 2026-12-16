@@ -303,6 +303,7 @@ export class Runtime {
       parts.push('режим «' + name + '»');
     }
     if (next.model !== undefined) parts.push('модель ' + (next.model ?? 'по умолчанию'));
+    if (next.fast !== undefined) parts.push(next.fast ? 'скорость Fast' : 'обычная скорость');
     if (next.effort !== undefined) parts.push('усилие ' + (next.effort ?? 'по умолчанию'));
     return parts.join(' · ');
   }
@@ -324,6 +325,7 @@ export class Runtime {
     if (next.mode && next.mode.permissionMode === chat.permissionMode &&
         next.mode.fullAuto === !!chat.fullAuto && next.mode.fullAccess === !!chat.fullAccess) delete next.mode;
     if (next.model === (chat.modelChoice ?? null)) delete next.model;
+    if (next.fast === chat.fast) delete next.fast;
     if (next.effort === (chat.effort ?? null)) delete next.effort;
     const text = this.describeSettings(chat, next);
     if (JSON.stringify(next) === JSON.stringify(chat.nextSettings ?? {})) return true;
@@ -338,13 +340,14 @@ export class Runtime {
     const patch = {
       ...next.mode,
       ...(next.model !== undefined ? { modelChoice: next.model ?? undefined } : {}),
+      ...(next.fast !== undefined ? { fast: next.fast } : {}),
       ...(next.effort !== undefined ? { effort: next.effort ?? undefined } : {}),
     };
     const selected = { ...chat, ...patch };
     if (live.session.configureNextTurn) {
       live.session.configureNextTurn({
         permissionMode: selected.permissionMode, fullAuto: selected.fullAuto, fullAccess: selected.fullAccess,
-        model: selected.modelChoice, effort: selected.effort,
+        model: selected.modelChoice, effort: selected.effort, fast: selected.fast,
       });
     } else {
       live.resumeBacklog = !!live.backlog?.length;
@@ -390,14 +393,24 @@ export class Runtime {
   }
 
   /** Выбрать модель (значение из models()); undefined — модель по умолчанию. */
-  async setModel(chatId: string, model: string | undefined): Promise<void> {
+  async setModel(chatId: string, model: string | undefined, fast?: boolean): Promise<void> {
     const chat = this.chat(chatId);
-    const known = model ? (await this.modelsOf(this.engineOf(chat))).find((m) => m.value === model) : undefined;
+    const engine = this.engineOf(chat);
+    if (fast !== undefined && engine.id !== 'codex') throw new HttpError(400, 'Fast доступен только в Codex');
+    const known = model || fast
+      ? (await this.modelsOf(engine)).find(m => m.value === (model ?? 'default'))
+      : undefined;
     if (model && !known) throw new HttpError(400, `Модель ${model} недоступна`);
-    if (this.defer(chat, { model: model ?? null })) return;
+    if (fast && !known?.supportsFast) throw new HttpError(400, 'Модель не поддерживает Fast');
+    // Старый клиент при смене модели не должен переносить Fast на другую модель.
+    const previous = chat.nextSettings?.fast ?? chat.fast;
+    const selected = chat.nextSettings?.model === undefined ? chat.modelChoice : chat.nextSettings.model ?? undefined;
+    const speed = fast ?? (previous && model !== selected ? false : previous);
+    const patch = speed === undefined ? {} : { fast: speed };
+    if (this.defer(chat, { model: model ?? null, ...patch })) return;
     const live = this.live.get(chatId);
-    if (live && !live.closing) await live.session.setModel(model);
-    this.store.update(chatId, { modelChoice: model, ...(known?.resolvedModel ? { model: known.resolvedModel } : {}) });
+    if (live && !live.closing) await live.session.setModel(model, speed);
+    this.store.update(chatId, { modelChoice: model, ...patch, ...(model && known?.resolvedModel ? { model: known.resolvedModel } : {}) });
   }
 
   /** Усилие (effort); undefined — по умолчанию для модели. */
@@ -456,7 +469,7 @@ export class Runtime {
     this.store.update(chatId, { archived });
   }
 
-  /** Сессии в папке проекта, начатые на ноутбуке (движком новых чатов). */
+  /** Сессии в папке проекта, начатые на компьютере (движком новых чатов). */
   async projectSessions(projectId: string) {
     const project = this.project(projectId);
     const engine = this.engine(this.cfg.engine);
@@ -471,7 +484,7 @@ export class Runtime {
     if (existing) return existing;
 
     const engine = this.engine(this.cfg.engine);
-    if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с ноутбука`);
+    if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с компьютера`);
     const session = await engine.loadSession(engineCwd(project, engine.id), sessionId, IMPORT_HISTORY_LIMIT);
     if (!session) throw new HttpError(404, 'Сессия не найдена в этом проекте');
     // Пока грузилась история, эту же сессию мог импортировать другой запрос (двойное нажатие,
@@ -490,7 +503,7 @@ export class Runtime {
     for (const e of session.entries) this.store.append(chat.id, e);
     this.store.append(chat.id, {
       kind: 'system',
-      text: 'Импортировано. Не пиши в эту сессию одновременно отсюда и с ноутбука.',
+      text: 'Импортировано. Не пиши в эту сессию одновременно отсюда и с компьютера.',
     });
     return chat;
   }
@@ -589,6 +602,7 @@ export class Runtime {
       fullAccess: chat.fullAuto === true && chat.fullAccess === true,
       ...(chat.modelChoice ? { model: chat.modelChoice } : {}),
       ...(chat.effort ? { effort: chat.effort } : {}),
+      ...(chat.fast !== undefined ? { fast: chat.fast } : {}),
       ...(chat.costUsd ? { costUsd: chat.costUsd } : {}),
       events,
     });

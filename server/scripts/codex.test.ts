@@ -109,6 +109,27 @@ test('смена настроек между ходами затрагивает
   p.s.close(0);
 });
 
+test('Fast меняется на границе хода независимо от усилия', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  p.s.send('next', []);
+  p.s.send('last', []);
+  await p.open();
+  const first = await p.start('a');
+  assert.equal(Object.hasOwn(first, 'serviceTierForTurn'), false);
+  p.s.configureNextTurn({ permissionMode: 'default', effort: 'high', fast: true });
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  const second = await p.start('b');
+  assert.equal(second.serviceTierForTurn, 'priority');
+  assert.equal(second.effort, 'high');
+  p.s.configureNextTurn({ permissionMode: 'default', effort: 'high', fast: false });
+  p.event('turn/completed', { turn: { id: 'b', status: 'completed' } });
+  const last = await p.start('c');
+  assert.equal(last.serviceTierForTurn, 'default');
+  assert.equal(last.effort, 'high');
+  p.s.close(0);
+});
+
 test('контекст Codex учитывает только последний замер своего хода, включая уменьшение после сжатия', timeout, async t => {
   const p = session(t);
   p.s.send('test', []);
@@ -144,9 +165,13 @@ test('model/list: страницы, модель по умолчанию и не
   const second = await p.next('model/list');
   assert.equal(second.params.cursor, 'page2');
   p.send({ id: second.id, result: { data: [{ model: 'test', isDefault: true,
-    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] }] } });
+    serviceTiers: [{ id: 'priority', name: 'Fast' }],
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] },
+    { model: 'plain', serviceTiers: [{ id: 'other' }], supportedReasoningEfforts: [] },
+    { model: 'old', supportedReasoningEfforts: [] }] } });
   const result = await models;
-  assert.deepEqual(result.map((m) => m.value), ['default', 'test']);
+  assert.deepEqual(result.map((m) => m.value), ['default', 'test', 'plain', 'old']);
+  assert.deepEqual(result.map(m => !!m.supportsFast), [true, true, false, false]);
   assert.deepEqual(result[0].effortLevels, ['medium']);
 });
 
@@ -365,13 +390,16 @@ test('full access is explicit for new and resumed sessions', timeout, async t =>
 test('события хуков сессии и хода не содержат вывод и не переходят между чатами', timeout, async t => {
   const p = session(t);
   const run = { id: 'a', status: 'running', statusMessage: 'Demo', eventName: 'userPromptSubmit',
-    entries: ['private-output'], sourcePath: 'private-path' };
+    entries: [{ kind: 'context', text: 'private-output' }, { kind: 'error', text: 'private-error' },
+      { kind: 'context', text: 'private-context' }, { kind: 'private-kind' }, { kind: '__proto__' }],
+    sourcePath: 'private-path', handlerType: 'command', command: 'private-command', scope: 'turn',
+    executionMode: 'sync', source: 'project', startedAt: 1800000000000 };
   p.event('hook/started', { turnId: null, run });
   p.s.send('test', []);
   await p.open();
   await p.start('a');
   p.event('hook/completed', { threadId: 'other', run: { ...run, status: 'failed' } });
-  p.event('hook/completed', { turnId: null, run: { ...run, status: 'completed', durationMs: 42 } });
+  p.event('hook/completed', { turnId: null, run: { ...run, status: 'completed', durationMs: 42, completedAt: 1800000000042 } });
   p.event('hook/started', { turnId: 'a', run });
   p.event('hook/completed', { turnId: 'a', run: { ...run, status: 'blocked' } });
   p.event('unknown/request', { turnId: 'a' }, 99);
@@ -379,6 +407,11 @@ test('события хуков сессии и хода не содержат �
   const hooks = p.history.filter(e => e.kind === 'hook');
   assert.deepEqual(hooks.map(h => h.status), ['running', 'completed', 'running', 'blocked']);
   assert.equal(hooks[1].durationMs, 42);
+  assert.equal(hooks[0].details?.counts, undefined);
+  assert.deepEqual(hooks[1].details, {
+    handler: 'command', mode: 'sync', scope: 'turn', source: 'project',
+    startedAt: 1800000000000, completedAt: 1800000000042, counts: { context: 2, error: 1, other: 2 },
+  });
   assert.notEqual(hooks[0].runId, run.id);
   assert.equal(hooks[0].runId, hooks[1].runId);
   assert.notEqual(hooks[0].runId, hooks[2].runId);

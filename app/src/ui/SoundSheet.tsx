@@ -1,9 +1,9 @@
 import { useState } from 'preact/hooks';
 import { activateSounds, EVENTS, playSound, readSounds, saveSounds, SOUNDS, stopSound, type SoundSettings } from '../sounds';
-import { Icon, Sheet } from './common';
+import { Icon, SelectField, Sheet, type SheetNavigation } from './common';
 import { Switch } from './Switch';
 
-export function SoundSheet({ onClose }: { onClose: () => void }) {
+export function SoundSheet({ onClose, onBack }: SheetNavigation) {
   const [prefs, setPrefs] = useState(readSounds);
   const [error, setError] = useState('');
   function update(next: SoundSettings) {
@@ -26,7 +26,7 @@ export function SoundSheet({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Sheet title="Звуковые оповещения" onClose={onClose}>
+    <Sheet title="Звуковые оповещения" onClose={onClose} onBack={onBack}>
       <Switch label="Звуковые оповещения" hint="Для всех чатов в этом браузере"
         checked={prefs.enabled} onChange={enabled => {
           update({ ...prefs, enabled });
@@ -40,13 +40,10 @@ export function SoundSheet({ onClose }: { onClose: () => void }) {
             <div class="sound-row" key={id}>
               <label class="sound-row__choice">
                 <span class="choice__title">{EVENTS[id]}</span>
-                <span class="sound-row__select">
-                  <select class="input" disabled={!prefs.enabled} value={row.sound}
-                    onChange={e => update({ ...prefs, [id]: { ...row, sound: e.currentTarget.value } })}>
-                    {Object.entries(SOUNDS).map(([v, title]) => <option key={v} value={v}>{title}</option>)}
-                  </select>
-                  <Icon name="down" size={18} />
-                </span>
+                <SelectField disabled={!prefs.enabled} value={row.sound}
+                  onChange={e => update({ ...prefs, [id]: { ...row, sound: e.currentTarget.value } })}>
+                  {Object.entries(SOUNDS).map(([v, title]) => <option key={v} value={v}>{title}</option>)}
+                </SelectField>
               </label>
               <div class="field__row">
                 <input type="range" min={0} max={100} value={row.volume} disabled={silent}

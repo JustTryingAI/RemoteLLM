@@ -6,7 +6,7 @@ import { go, href } from '../router';
 import { actions, logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, ImageScope, Project, ToolSettings } from '../types';
-import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet } from './common';
+import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, SelectField, Sheet, dismissSheet, type SheetNavigation } from './common';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 import { Switch } from './Switch';
@@ -63,7 +63,7 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: 'system', label: 'Как в системе' },
 ];
 
-function SettingsSheet({ onClose }: { onClose: () => void }) {
+function SettingsSheet({ onClose, onBack }: SheetNavigation) {
   const [sounds, setSounds] = useState(false);
   const previews = useApp(s => s.codexImagePreviews);
   const scope = useApp(s => s.codexImageScope);
@@ -81,9 +81,9 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
       setBusy(false);
     }
   }
-  if (sounds) return <SoundSheet onClose={onClose} />;
+  if (sounds) return <SoundSheet onClose={onClose} onBack={() => setSounds(false)} />;
   return (
-    <Sheet title="Настройки" onClose={onClose}>
+    <Sheet title="Настройки" onClose={onClose} onBack={onBack}>
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSounds(true)}>
           <Icon name="bell" />
@@ -99,12 +99,12 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
           onChange={value => updatePreviews({ codexImagePreviews: value })} />
         {scope && <label class="field">
           <span class="field__label">Откуда сохранять изображения</span>
-          <select class="input" value={scope} disabled={!online || busy || !previews}
+          <SelectField value={scope} disabled={!online || busy || !previews}
             onChange={e => updatePreviews({ codexImageScope: e.currentTarget.value as ImageScope })}>
             <option value="current">Текущий проект</option>
             <option value="projects">Все проекты RemoteLLM</option>
             <option value="all">Все локальные изображения</option>
-          </select>
+          </SelectField>
           <span class="sheet__note">{!previews
             ? 'Расширенный доступ приостановлен. Старые копии остаются в истории.'
             : scope === 'all'
@@ -126,9 +126,9 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
   const [theme, setThemeState] = useState(themeChoice());
   const [pair, setPair] = useState(false);
   const [folders, setFolders] = useState(false);
-  if (settings) return <SettingsSheet onClose={onClose} />;
-  if (pair) return <PairSheet onClose={onClose} />;
-  if (folders) return <FoldersSheet onClose={onClose} />;
+  if (settings) return <SettingsSheet onClose={onClose} onBack={() => setSettings(false)} />;
+  if (pair) return <PairSheet onClose={onClose} onBack={() => setPair(false)} />;
+  if (folders) return <FoldersSheet onClose={onClose} onBack={() => setFolders(false)} />;
   return (
     <Sheet title="Ещё" onClose={onClose}>
       <div class="menu">
@@ -315,7 +315,7 @@ export function ListScreen() {
               <ChatRow chat={c} project={byId.get(c.projectId)} now={now} />
             ))}
             {loaded && active.length === 0 && (
-              <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с ноутбука">
+              <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с компьютера">
                 <button class="btn btn--primary" onClick={() => go(project ? { name: 'new', projectId: project } : { name: 'new' })}>
                   Новый чат
                 </button>
@@ -330,7 +330,7 @@ export function ListScreen() {
               <Empty title="Ничего не нашлось" text={q ? 'Попробуйте другие слова' : 'В этом фильтре чатов нет'} />
             )}
             {!loaded && (
-              <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к ноутбуку' : 'Подключаемся к ноутбуку…'} />
+              <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к компьютеру' : 'Подключаемся к компьютеру…'} />
             )}
           </div>
         </div>

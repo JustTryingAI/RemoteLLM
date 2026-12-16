@@ -2,7 +2,7 @@ import type { Chat, Project } from './types';
 
 /**
  * Проекты по свежести: сначала те, где недавно были чаты, затем в порядке сервера
- * (он ставит выше проекты со свежими сессиями Claude Code на ноутбуке).
+ * (он ставит выше проекты со свежими сессиями Claude Code на компьютере).
  */
 export function byRecentUse(projects: Project[], chats: Record<string, Chat>): Project[] {
   const last = new Map<string, string>();

@@ -50,6 +50,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
   const [model, setModel] = useState(() => localStorage.getItem(modelKey(LAST_MODEL, agent.id)) ?? '');
   const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(modelKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
+  const [fast, setFast] = useState<boolean>();
   const [models, setModels] = useState<ModelInfo[]>();
   const files = useAttachments();
   useEffect(() => void actions.models().then(setModels, () => undefined), []);
@@ -75,6 +76,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
       const chat = await actions.createChat(project.id, mode, text, {
         model: model || undefined,
         effort: effort || undefined,
+        fast,
         images: files.uploads,
         autoEngine: automatic ? agent.id : undefined,
         fullAccess: automatic && autoFor?.full,
@@ -147,11 +149,11 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           <button
             type="button"
             class="select-row"
-            aria-label={`Модель: ${modelLabel({ modelChoice: model || undefined, effort: effort || undefined }, models)}. Изменить`}
+            aria-label={`Модель: ${modelLabel({ modelChoice: model || undefined, effort: effort || undefined, fast }, models)}. Изменить`}
             onClick={() => setSheet('model')}
           >
             <span class="select-row__body">
-              <span class="select-row__title">{modelLabel({ modelChoice: model || undefined, effort: effort || undefined }, models)}</span>
+              <span class="select-row__title">{modelLabel({ modelChoice: model || undefined, effort: effort || undefined, fast }, models)}</span>
             </span>
             <Icon name="chevron" />
           </button>
@@ -189,7 +191,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           <a class="link-row" href={href({ name: 'import', projectId: project.id })}>
             <Icon name="link" />
             <span class="link-row__body">
-              <span class="link-row__title">Продолжить сессию с ноутбука</span>
+              <span class="link-row__title">Продолжить сессию с компьютера</span>
               <span class="link-row__hint">Чат с историей {agent.product} из {project.name}</span>
             </span>
             <Icon name="chevron" />
@@ -208,7 +210,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         >
           {busy ? 'Создаём…' : 'Создать чат и отправить'}
         </button>
-        {offline && <p class="hint">Нужна связь с ноутбуком.</p>}
+        {offline && <p class="hint">Нужна связь с компьютером.</p>}
       </form>
 
       {sheet === 'mode' && (
@@ -232,9 +234,11 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
       {sheet === 'model' && (
         <ModelSheet
           value={model}
+          fast={fast}
           effort={effort}
           offline={false}
-          onApply={(m, e) => {
+          onApply={(m, e, speed) => {
+            setFast(speed);
             setModel(m);
             setEffort(e);
             rememberModel(agent.id, m, e);

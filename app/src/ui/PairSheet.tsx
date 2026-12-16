@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api, token } from '../api';
 import { qrSvg } from '../qr';
 import type { ConnectInfo } from '../types';
-import { Sheet } from './common';
+import { Sheet, type SheetNavigation } from './common';
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
@@ -11,9 +11,9 @@ export const connectLink = (origin: string, tok: string) => `${origin}/#/connect
 
 /**
  * «Подключить телефон»: QR-код с адресом Tailscale и токеном.
- * Код скрыт, пока не нажмёшь «Показать», — в нём ключ от ноутбука.
+ * Код скрыт, пока не нажмёшь «Показать», — в нём ключ от компьютера.
  */
-export function PairSheet({ onClose }: { onClose: () => void }) {
+export function PairSheet({ onClose, onBack }: SheetNavigation) {
   const [info, setInfo] = useState<ConnectInfo | null>(null);
   const [error, setError] = useState('');
   const [shown, setShown] = useState(false);
@@ -33,14 +33,14 @@ export function PairSheet({ onClose }: { onClose: () => void }) {
     const ts = info.tailscale;
     problem =
       ts.state === 'missing'
-        ? 'На ноутбуке не установлен Tailscale. Поставьте его и войдите в аккаунт — тот же, что на телефоне.'
+        ? 'На компьютере не установлен Tailscale. Поставьте его и войдите в аккаунт — тот же, что на телефоне.'
         : ts.state === 'stopped'
-          ? 'Tailscale на ноутбуке выключен. Включите его через значок в трее у часов.'
-          : `Tailscale работает${ts.dnsName ? ` (${ts.dnsName})` : ''}, но адрес для телефона ещё не открыт. Выполните на ноутбуке в PowerShell: tailscale serve --bg 8787`;
+          ? 'Tailscale на компьютере выключен. Включите его через значок в трее у часов.'
+          : `Tailscale работает${ts.dnsName ? ` (${ts.dnsName})` : ''}, но адрес для телефона ещё не открыт. Выполните на компьютере в PowerShell: tailscale serve --bg 8787`;
   }
 
   return (
-    <Sheet title="Подключить телефон" onClose={onClose}>
+    <Sheet title="Подключить телефон" onClose={onClose} onBack={onBack}>
       {!info && !error && <div class="skeleton" />}
       {error && (
         <p class="form-error" role="alert">
@@ -71,7 +71,7 @@ export function PairSheet({ onClose }: { onClose: () => void }) {
           )}
           <p class="pair__url">{url}</p>
           <p class="sheet__note">
-            В коде — ключ доступа к ноутбуку. Не показывайте его посторонним и не фотографируйте. Если код увидел кто-то
+            В коде — ключ доступа к компьютеру. Не показывайте его посторонним и не фотографируйте. Если код увидел кто-то
             чужой: удалите строку token в server/config.json и перезапустите сервер — появится новый ключ.
           </p>
         </div>

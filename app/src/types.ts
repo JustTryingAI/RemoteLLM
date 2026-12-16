@@ -7,7 +7,7 @@ export type Project = { id: string; name: string; path: string };
 export type ImageScope = 'current' | 'projects' | 'all';
 export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: ImageScope };
 
-/** Агент (движок на ноутбуке): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
+/** Агент (движок на компьютере): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
 export type Agent = {
   id: string; name: string; product: string;
   modes?: { id: PermissionMode; title: string; hint: string }[];
@@ -26,6 +26,7 @@ export type Chat = {
     mode?: { permissionMode: PermissionMode; fullAuto: boolean; fullAccess: boolean };
     model?: string | null;
     effort?: EffortLevel | null;
+    fast?: boolean;
   };
   messageMode?: 'queue' | 'steer';
   canSteer?: boolean;
@@ -43,6 +44,7 @@ export type Chat = {
   model?: string;
   /** Модель, которую выбрал ты (значение из списка); нет — по умолчанию. */
   modelChoice?: string;
+  fast?: boolean;
   effort?: EffortLevel;
   context?: ContextSummary;
   apiKeySource?: string;
@@ -75,6 +77,7 @@ export type ModelInfo = {
   description: string;
   resolvedModel?: string;
   effortLevels: EffortLevel[];
+  supportsFast?: boolean;
 };
 
 export type ContextUsage =
@@ -111,8 +114,19 @@ export type AskQuestion = {
   multiSelect: boolean;
 };
 
+export type HookDetails = {
+  handler?: 'command' | 'mcpTool' | 'prompt' | 'agent';
+  mode?: 'sync' | 'async';
+  scope?: 'thread' | 'turn';
+  source?: 'system' | 'user' | 'project' | 'mdm' | 'sessionFlags' | 'plugin' | 'cloudRequirements'
+    | 'cloudManagedConfig' | 'legacyManagedConfigFile' | 'legacyManagedConfigMdm' | 'unknown';
+  startedAt?: number;
+  completedAt?: number;
+  counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
+};
+
 export type Entry =
-  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number }
+  | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }

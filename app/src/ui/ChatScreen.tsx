@@ -16,7 +16,8 @@ import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
 import { rememberMode, rememberModel } from './NewChatScreen';
 import { PermissionCard } from './Permission';
 
-const NEAR_BOTTOM_PX = 80;
+// Допуск на округление при масштабировании страницы.
+const NEAR_BOTTOM_PX = 2;
 const draftKey = (id: string) => `remotellm.draft.${id}`;
 
 function ChatMenu({
@@ -216,7 +217,7 @@ function ChatMenu({
           <Icon name="restore" />
           <span class="menu__text">
             Обновить чат
-            <span class="menu__hint">Заново загрузить историю с ноутбука</span>
+            <span class="menu__hint">Заново загрузить историю с компьютера</span>
           </span>
         </button>
         {error && view === 'menu' && (
@@ -262,7 +263,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const [error, setError] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   const working = chat.status === 'working' || chat.status === 'waiting';
-  const files = useAttachments();
+  const files = useAttachments(chat.id);
   const hasDraft = !!text.trim() || files.items.length > 0;
   const preferSteer = chat.canSteer && chat.messageMode === 'steer';
   const steering = working && preferSteer;
@@ -298,7 +299,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
     try {
       await actions.send(chat.id, value, files.uploads, steering ? chat.steerTarget : undefined);
       onSent?.();
-      setText(''); // очищаем только после того, как ноутбук принял
+      setText(''); // очищаем только после того, как компьютер принял
       files.clear();
     } catch (err) {
       setError(`Не удалось отправить: ${err instanceof Error ? err.message : err}. Текст и картинки сохранены.`);
@@ -399,6 +400,8 @@ export function ChatScreen({ id }: { id: string }) {
   const agent = useAgent(chat);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [paused, setPaused] = useState(false);
+  const touchY = useRef<number | null>(null);
   const autoScrolling = useRef(false);
   const lastHeight = useRef(0);
   const seen = useRef(0);
@@ -425,6 +428,7 @@ export function ChatScreen({ id }: { id: string }) {
   }, [count, streaming, chat?.pendingPermissions.length]);
 
   useEffect(() => {
+    setPaused(false);
     stick.current = true;
     seen.current = 0;
   }, [id]);
@@ -453,6 +457,16 @@ export function ChatScreen({ id }: { id: string }) {
     return () => ro.disconnect();
   }, [id, !!chat, !!entries, entries?.length === 0]);
 
+  // Снимаем привязку до scroll, пока очередной фрагмент ответа не вернул ленту вниз.
+  function pauseFollow() {
+    const el = scrollRef.current;
+    if (!el || !stick.current) return;
+    if (autoScrolling.current) el.scrollTo({ top: el.scrollTop, behavior: 'instant' });
+    autoScrolling.current = false;
+    stick.current = false;
+    setPaused(true);
+  }
+
   function onScroll() {
     const el = scrollRef.current!;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
@@ -467,6 +481,7 @@ export function ChatScreen({ id }: { id: string }) {
       if (!near) return;
       autoScrolling.current = false;
     }
+    if (stick.current !== near) setPaused(!near);
     stick.current = near;
     if (near) {
       seen.current = count;
@@ -485,12 +500,13 @@ export function ChatScreen({ id }: { id: string }) {
   function toBottom(smooth = true) {
     const el = scrollRef.current;
     if (!el) return;
+    setPaused(false);
     stick.current = true;
     seen.current = count;
     setNewCount(0);
     const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     autoScrolling.current = animate;
-    // Своё сообщение придёт с ноутбука чуть позже — его докрутит ResizeObserver.
+    // Своё сообщение придёт с компьютера чуть позже — его докрутит ResizeObserver.
     if (animate) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     else el.scrollTop = el.scrollHeight;
   }
@@ -543,13 +559,23 @@ export function ChatScreen({ id }: { id: string }) {
           ref={scrollRef}
           onClickCapture={event => {
             if ((event.target as Element).closest('.block-toggle[aria-expanded="false"]')) {
-              stick.current = false;
-              autoScrolling.current = false;
+              pauseFollow();
             }
           }}
           onScroll={onScroll}
-          onTouchStart={() => (autoScrolling.current = false)}
-          onWheel={() => (autoScrolling.current = false)}
+          onTouchStart={e => {
+            touchY.current = e.touches.length === 1 && !(e.target as Element).closest('.viewer')
+              ? e.touches[0].clientY : null;
+          }}
+          onTouchMove={e => {
+            if (e.touches.length !== 1) touchY.current = null;
+            if (touchY.current !== null && e.touches[0].clientY - touchY.current > 6 &&
+                e.currentTarget.scrollTop > 0) pauseFollow();
+          }}
+          onWheel={e => {
+            if (e.ctrlKey || (e.target as Element).closest('.viewer')) return;
+            if (e.deltaY < -Math.abs(e.deltaX) && e.currentTarget.scrollTop > 0) pauseFollow();
+          }}
         >
           {loadError ? (
             <Empty title="Не удалось загрузить историю" text={loadError}>
@@ -561,7 +587,7 @@ export function ChatScreen({ id }: { id: string }) {
             <Empty title="Загружаем историю…" />
           ) : entries.length === 0 && !streaming && !working ? (
             <div class="feed__empty">
-              <Empty title="Задайте первую задачу" text={`${agent.name} выполнит её на вашем ноутбуке`} />
+              <Empty title="Задайте первую задачу" text={`${agent.name} выполнит её на вашем компьютере`} />
             </div>
           ) : (
             <Feed
@@ -575,9 +601,9 @@ export function ChatScreen({ id }: { id: string }) {
             />
           )}
         </div>
-        {newCount > 0 && (
+        {(paused || newCount > 0) && (
           <button type="button" class="jump" onClick={() => toBottom()}>
-            ↓ Новые записи · {newCount}
+            {newCount > 0 ? `↓ Новые записи · ${newCount}` : '↓ К последнему сообщению'}
           </button>
         )}
       </div>
@@ -623,11 +649,12 @@ export function ChatScreen({ id }: { id: string }) {
         <ModelSheet
           chat={chat}
           value={next?.model !== undefined ? next.model ?? '' : chat.modelChoice ?? ''}
+          fast={next?.fast ?? chat.fast}
           effort={next?.effort !== undefined ? next.effort ?? '' : chat.effort ?? ''}
           offline={offline}
           note={working && agent.settingsBetweenTurns ? 'Модель и усилие изменятся после текущего хода.' : undefined}
-          onApply={async (m, e) => {
-            await actions.setModel(chat.id, m, e);
+          onApply={async (m, e, fast) => {
+            await actions.setModel(chat.id, m, e, fast);
             rememberModel(agent.id, m, e);
           }}
           onClose={() => dismissSheet(() => setSheet('none'))}
