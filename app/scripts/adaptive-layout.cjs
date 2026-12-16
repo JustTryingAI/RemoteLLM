@@ -85,6 +85,44 @@ async function run(browser, engine) {
     assert.equal(await dial.evaluate(el => el.matches(':focus-visible')), method === 'escape')
   }
 
+  for (const width of [320, 390, 456, 767]) {
+    await page.setViewportSize({ width, height: 800 })
+    const header = await page.locator('.chat-head').evaluate(el => {
+      const box = selector => el.querySelector(selector).getBoundingClientRect()
+      const back = box('.phone-back button')
+      const menu = box('button[aria-label="Меню чата"]')
+      const avatar = box('.avatar')
+      const title = box('.chat-head__text')
+      const dial = box('.context-dial')
+      return {
+        back: [back.width, back.height], menu: [menu.width, menu.height],
+        avatarLeft: avatar.left, titleLeft: title.left, menuRight: menu.right,
+        fits: el.scrollWidth <= el.clientWidth && back.right <= avatar.left &&
+          title.right <= dial.left && dial.right === menu.left,
+      }
+    })
+    assert.deepEqual(header.back, [38, 54])
+    assert.deepEqual(header.menu, [36, 54])
+    assert.ok(header.avatarLeft <= 38 && header.titleLeft <= 84 && header.fits)
+    assert.equal(header.menuRight, width)
+    if (width === 390) {
+      // Точки по обе стороны границы должны попадать в разные кнопки.
+      assert.equal(await page.evaluate(() => document.elementFromPoint(353, 30).closest('.context-dial') !== null), true)
+      assert.equal(await page.evaluate(() => document.elementFromPoint(355, 30).closest('button')?.ariaLabel), 'Меню чата')
+    }
+  }
+  for (const width of [768, 1024, 1200, 1440]) {
+    await page.setViewportSize({ width, height: 800 })
+    const spacing = await page.locator('.chat-head').evaluate(el => {
+      const box = selector => el.querySelector(selector).getBoundingClientRect()
+      const header = el.getBoundingClientRect()
+      const nav = box('.list-toggle')
+      const menu = box('button[aria-label="Меню чата"]')
+      return [nav.left - header.left, box('.chat-head__titles').left - nav.right,
+        menu.left - box('.context-dial').right, header.right - menu.right, nav.width, menu.width]
+    })
+    assert.deepEqual(spacing, [16, 12, 12, 16, 44, 44])
+  }
   await page.setViewportSize({ width: 320, height: 800 })
   const image = page.locator('.prose img')
   await image.evaluate(el => el.decode())

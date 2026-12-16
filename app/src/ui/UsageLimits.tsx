@@ -1,13 +1,20 @@
 // Лимиты аккаунта (5 часов и неделя) рядом с кольцом контекста и выбор индикаторов в шапке чата.
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
+import { limitsByAgent, useApp } from '../store';
 import type { LimitWindow, UsageLimits } from '../types';
 
 const OPTIONS = {
+  auto: 'Авто',
   none: 'Скрыть',
   context: 'Только контекст',
   limits: 'Только лимиты',
   both: 'Контекст и лимиты',
+  fiveHour: 'Только пять часов',
+  week: 'Только неделя',
+  compact: 'Контекст и неделя в одной кнопке',
+  splitWeek: 'Контекст и неделя рядом',
+  compactShort: 'Контекст и пять часов в одной кнопке',
 };
 export type DialMode = keyof typeof OPTIONS;
 const KEY = 'remotellm.headerDials';
@@ -16,22 +23,23 @@ const NAMES = ['fiveHour', 'week'] as const;
 const TITLES = { fiveHour: 'Лимит на 5 часов', week: 'Недельный лимит' };
 const SHORT = { fiveHour: '5 часов', week: 'неделя' };
 
-function readMode(): DialMode {
-  const saved = localStorage.getItem(KEY);
-  return saved && Object.hasOwn(OPTIONS, saved) ? (saved as DialMode) : 'both';
+function readMode(engine: string): DialMode {
+  const saved = localStorage.getItem(KEY + '.' + engine) ?? localStorage.getItem(KEY);
+  return saved && Object.hasOwn(OPTIONS, saved) ? (saved as DialMode) : 'auto';
 }
 
-export function useDialMode(): DialMode {
-  const [mode, setMode] = useState(readMode);
+export function useDialMode(engine: string): DialMode {
+  const [mode, setMode] = useState(() => readMode(engine));
   useEffect(() => {
-    const sync = () => setMode(readMode());
+    const sync = () => setMode(readMode(engine));
+    sync();
     window.addEventListener(KEY, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(KEY, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [engine]);
   return mode;
 }
 
@@ -51,8 +59,9 @@ function currentLimits(limits: UsageLimits | null | undefined, now = Date.now())
 }
 
 /** Лимиты аккаунта для чата: раз в минуту, пока вкладка видна. Ошибка оставляет прежние данные. */
-export function useLimits(chatId: string, enabled: boolean): UsageLimits | null {
-  const [value, setValue] = useState<UsageLimits | null>(null);
+export function useLimits(chatId: string, engine: string, enabled: boolean): UsageLimits | null {
+  // При смене чата первый кадр сразу использует действующие окна этого движка.
+  const [value, setValue] = useState(() => currentLimits(limitsByAgent.get(engine)));
   // Окно, у которого прошёл сброс, убираем без нового запроса.
   useEffect(() => {
     if (!value) return;
@@ -73,7 +82,12 @@ export function useLimits(chatId: string, enabled: boolean): UsageLimits | null 
       const deadline = window.setTimeout(() => request.abort(), 15_000);
       try {
         const reply = await api.limits(chatId, request.signal);
-        if (!stopped && active === request) setValue(currentLimits(reply?.limits));
+        if (!stopped && active === request) {
+          const fresh = currentLimits(reply?.limits);
+          if (fresh) limitsByAgent.set(engine, fresh);
+          else limitsByAgent.delete(engine);
+          setValue(fresh);
+        }
       } catch {
         /* нет связи или старый сервер — оставляем то, что было */
       } finally {
@@ -90,32 +104,39 @@ export function useLimits(chatId: string, enabled: boolean): UsageLimits | null 
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [chatId, enabled]);
+  }, [chatId, engine, enabled]);
   return enabled ? currentLimits(value) : null;
 }
 
-const level = (pct: number) => (pct >= 90 ? 'var(--ring-red)' : pct >= 75 ? 'var(--ring-orange)' : 'var(--accent)');
+function ringStyle(pct: number) {
+  const colors = ['var(--accent)', 'var(--ring-gold)', 'var(--ring-orange)', 'var(--ring-coral)', 'var(--ring-red)'];
+  const position = Math.min(4, Math.max(0, (pct - 50) / 10));
+  const index = Math.min(3, Math.floor(position));
+  return {
+    '--from': colors[index], '--to': colors[index + 1], '--mix': (position - index) * 100 + '%',
+  };
+}
 const percent = (pct: number) => `${Math.round(pct)}%`;
 
 /** Кольцо-шкала: первая дуга снаружи, вторая внутри; в центре — center. */
-function MeterRing({ arcs, center }: { arcs: number[]; center: number }) {
+export function MeterRing({ arcs, center }: { arcs: number[]; center?: number }) {
   const double = arcs.length > 1;
   const radii = double ? [20, 15] : [19.25];
   return (
-    <span aria-hidden="true" class={double ? 'context-ring context-ring--double' : 'context-ring'}>
+    <span aria-hidden="true" class={double ? 'context-ring context-ring--double' : 'context-ring'} data-full={double && center === 100 || undefined}>
       <svg viewBox="0 0 44 44" fill="none" stroke-width={double ? 2.8 : 3.2}>
         {radii.map((r, i) => {
           const pct = Math.min(100, Math.max(0, arcs[i]));
           return (
             <g key={r}>
               <circle cx="22" cy="22" r={r} stroke="var(--border)" />
-              <circle cx="22" cy="22" r={r} pathLength="100" stroke={level(pct)} stroke-dasharray={`${pct} 100`}
+              <circle cx="22" cy="22" r={r} pathLength="100" class="context-ring__arc" style={ringStyle(pct)} stroke-dasharray={`${pct} 100`}
                 stroke-linecap={pct ? 'round' : 'butt'} transform="rotate(-90 22 22)" />
             </g>
           );
         })}
       </svg>
-      {percent(center)}
+      {center == null ? '—' : percent(center)}
     </span>
   );
 }
@@ -180,31 +201,96 @@ export function LimitsDetails({ limits, agentName, offline }: { limits: UsageLim
   );
 }
 
-const SAMPLE = { context: 43, fiveHour: 28, week: 76 };
+function choices(limits: UsageLimits | null): DialMode[] {
+  const options: DialMode[] = ['auto', 'none', 'context'];
+  if (!limits) return options;
+  options.push('limits', 'both');
+  if (limits.week && limits.fiveHour) options.push('fiveHour', 'week', 'splitWeek');
+  if (limits.week) options.push('compact');
+  if (limits.fiveHour) options.push('compactShort');
+  return options;
+}
 
-export function DialSettings() {
-  const mode = useDialMode();
+// При одном окне не дублируем эквивалентные варианты в настройках.
+function effectiveMode(mode: DialMode, limits: UsageLimits | null): DialMode {
+  if (limits?.week && !limits.fiveHour) {
+    if (mode === 'week') return 'limits';
+    if (mode === 'splitWeek') return 'both';
+  }
+  if (limits?.fiveHour && !limits.week && mode === 'fiveHour') return 'limits';
+  return choices(limits).includes(mode) ? mode : 'auto';
+}
+
+export function dialLayout(mode: DialMode, limits: UsageLimits | null) {
+  const { week, fiveHour } = limits ?? {};
+  const selected = effectiveMode(mode, limits);
+  const context = !['none', 'limits', 'week', 'fiveHour'].includes(selected);
+  let paired: LimitWindow | undefined;
+  let separate: UsageLimits | null = null;
+  if (limits) {
+    switch (selected) {
+      case 'auto':
+        if (week && fiveHour) separate = limits;
+        else paired = week ?? fiveHour;
+        break;
+      case 'compact': paired = week; break;
+      case 'compactShort': paired = fiveHour; break;
+      case 'fiveHour': separate = { fiveHour, at: limits.at }; break;
+      case 'week':
+      case 'splitWeek': separate = { week, at: limits.at }; break;
+      case 'limits':
+      case 'both': separate = limits; break;
+    }
+  }
+  return { context, paired, separate };
+}
+
+function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {
+  const mode = useDialMode(engine);
+  const id = useApp(s => Object.values(s.chats).find(c => (c.agent?.id ?? s.agent.id) === engine)?.id);
+  const limits = useLimits(id ?? '', engine, !!id);
+  const options = choices(limits);
+  const sample = limits && {
+    ...limits,
+    week: limits.week && { ...limits.week, usedPercent: 76 },
+    fiveHour: limits.fiveHour && { ...limits.fiveHour, usedPercent: 28 },
+  };
   return (
     <fieldset class="dial-settings">
-      <legend>Индикаторы в шапке чата</legend>
-      {(Object.keys(OPTIONS) as DialMode[]).map(option => (
-        <label key={option} class="dial-option">
-          <span class="dial-preview" aria-hidden="true">
-            {option === 'none' && <span class="dial-off">—</span>}
-            {(option === 'context' || option === 'both') && <MeterRing arcs={[SAMPLE.context]} center={SAMPLE.context} />}
-            {(option === 'limits' || option === 'both') && <MeterRing arcs={[SAMPLE.week, SAMPLE.fiveHour]} center={SAMPLE.fiveHour} />}
-          </span>
-          <span>{OPTIONS[option]}</span>
-          <input type="radio" name="header-dials" value={option} checked={mode === option} onChange={() => {
-            localStorage.setItem(KEY, option);
-            window.dispatchEvent(new Event(KEY));
-          }} />
-        </label>
-      ))}
+      <legend>Индикаторы в шапке чата{mixed && (engine === 'codex' ? ' · Codex' : ' · Claude')}</legend>
+      {options.map(option => {
+        const { context, paired, separate } = dialLayout(option, sample);
+        return (
+          <label key={option} class="dial-option">
+            <span class="dial-preview" aria-hidden="true">
+              {option === 'none' && <span class="dial-off">—</span>}
+              {context && <MeterRing arcs={paired ? [paired.usedPercent, 43] : [43]} center={43} />}
+              {separate && <LimitsRing limits={separate} />}
+            </span>
+            <span>{OPTIONS[option]}</span>
+            <input type="radio" name={'header-dials-' + engine} value={option}
+              checked={effectiveMode(mode, limits) === option} onClick={() => {
+                localStorage.setItem(KEY + '.' + engine, option);
+                window.dispatchEvent(new Event(KEY));
+              }} />
+          </label>
+        );
+      })}
       <p class="hint">
-        Кольцо лимитов: внутри и в центре — расход за 5 часов, снаружи — за неделю. Лимиты общие для аккаунта
-        и появляются, когда Claude или Codex сообщат расход.
+        {limits?.fiveHour && limits.week
+          ? 'В режиме «Авто» слева контекст, справа расход за пять часов внутри и за неделю снаружи.'
+          : limits ? 'В режиме «Авто» внутри контекст чата, снаружи расход ' + (limits.week ? 'за неделю.' : 'за пять часов.')
+          : 'Когда появятся данные о расходе, «Авто» добавит их к контексту чата.'}
       </p>
     </fieldset>
   );
+}
+
+export function DialSettings() {
+  const codex = useApp(s => s.agent.id === 'codex' || Object.values(s.chats).some(c => c.agent?.id === 'codex'));
+  const claude = useApp(s => s.agent.id === 'claude' || Object.values(s.chats).some(c => c.agent?.id === 'claude'));
+  return <>
+    {codex && <Settings engine="codex" mixed={claude} />}
+    {claude && <Settings engine="claude" mixed={codex} />}
+  </>;
 }

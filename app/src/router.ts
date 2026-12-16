@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
+import { fileHash, type FileLink } from './files';
 
 export type Route =
   | { name: 'list' }
-  | { name: 'chat'; id: string }
+  | { name: 'chat'; id: string; file?: FileLink }
   | { name: 'new'; projectId?: string }
   | { name: 'import'; projectId: string }
   | { name: 'archive' };
 
 export function parse(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(part => {
+    try { return decodeURIComponent(part); } catch { return ''; }
+  });
   if (parts[0] === 'chat' && parts[1]) return { name: 'chat', id: parts[1] };
   if (parts[0] === 'new') return parts[1] ? { name: 'new', projectId: parts[1] } : { name: 'new' };
   if (parts[0] === 'import' && parts[1]) return { name: 'import', projectId: parts[1] };
@@ -21,7 +24,7 @@ export function href(route: Route): string {
     case 'list':
       return '#/';
     case 'chat':
-      return `#/chat/${encodeURIComponent(route.id)}`;
+      return `#/chat/${encodeURIComponent(route.id)}` + (route.file ? fileHash(route.file).slice(1) : '');
     case 'new':
       return route.projectId ? `#/new/${encodeURIComponent(route.projectId)}` : '#/new';
     case 'import':

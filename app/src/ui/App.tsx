@@ -9,12 +9,15 @@ import { ConnectScreen } from './ConnectScreen';
 import { ImportScreen } from './ImportScreen';
 import { ListScreen } from './ListScreen';
 import { NewChatScreen } from './NewChatScreen';
+import { currentFile } from '../files';
+import { Reader } from './Reader';
 
 export function App() {
   const conn = useApp((s) => s.conn);
   const demo = useApp((s) => s.demo);
   const agent = useApp((s) => s.agent);
   const route = useRoute();
+  const file = currentFile();
   const [compact, setCompact] = useState(false);
   const [hideList, setHideList] = useState(false);
   const chatId = route.name === 'chat' ? route.id : undefined;
@@ -25,6 +28,7 @@ export function App() {
   // The route owns the detail screen. Resizing only changes which panes are visible.
   return (
     <div class="workspace" data-detail={route.name} data-compact={compact} data-folded={collapsed}>
+      {file && <Reader key={location.hash} target={file} />}
       <ListScreen
         activeId={chatId}
         compact={compact}

@@ -1,6 +1,6 @@
 // Service worker: оболочка приложения открывается и без связи с компьютером.
 // API и WebSocket никогда не кэшируются.
-const CACHE = 'remotellm-v2';
+const CACHE = 'remotellm-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -22,13 +22,18 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
 
+  // Веб-страницы макетов не должны заменять офлайн-оболочку.
+  if (url.pathname.startsWith('/kuips/')) return;
+
   // Страница — сначала сеть (чтобы видеть свежую версию), без сети — из кэша.
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/', copy));
+          if (res.ok && url.pathname === '/') {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put('/', copy));
+          }
           return res;
         })
         .catch(() => caches.match('/')),

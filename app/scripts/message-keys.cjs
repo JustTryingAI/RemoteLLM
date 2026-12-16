@@ -38,15 +38,19 @@ async function test(browser, engine, width, touch) {
     await page.getByRole('dialog',{name:'Ещё'}).getByRole('button',{name:'Настройки',exact:true}).click()
   }
   const sent = []
+  let release, reject = false
   await page.route('**/api/chats',route=>{
     if (route.request().method() !== 'POST') return route.fallback()
     const next = {...chat, id:'created'+sent.length}
+    chats.push(next)
     fixtures['/api/chats/'+next.id] = next
     fixtures['/api/chats/'+next.id+'/entries'] = []
     return route.fulfill({json:next})
   })
-  await page.route('**/api/chats/*/messages',route=>{
+  await page.route('**/api/chats/*/messages',async route=>{
     sent.push(route.request().postDataJSON().text)
+    if (release) await release
+    if (reject) return route.fulfill({ status:409, json:{error:'Повторите позже'} })
     return route.fulfill({json:{ok:true}})
   })
   const field = page.locator('textarea').first()
@@ -69,9 +73,86 @@ async function test(browser, engine, width, touch) {
     await response
     await page.waitForURL(home+(route==='chat/a'?route:'chat/created'+n))
     await page.waitForFunction(()=>document.querySelector('textarea')?.value==='')
+    assert.ok(await field.evaluate(el => document.activeElement === el), 'focus after Enter: '+route)
     assert.deepEqual(sent.slice(n),[text+'\nOK'])
   }
   const byDefault = !touch
+  for (const route of ['chat/a','new/p0','chat/a']) {
+    reject = sent.length === 2
+    await page.goto(home+route)
+    await field.fill('Первое')
+    await field.evaluate(el => {
+      window.blurs = 0
+      el.addEventListener('blur', () => window.blurs++)
+    })
+    let resume
+    release = new Promise(resolve => { resume = resolve })
+    const request = page.waitForRequest(r => r.url().endsWith('/messages'))
+    const button = page.locator(route==='chat/a'?'.composer__send':'button[type=submit]').last()
+    if (touch) await button.tap()
+    else await button.click()
+    await request
+    assert.ok(await field.evaluate(el => document.activeElement === el && !el.disabled && !window.blurs), 'focus during POST')
+    await page.keyboard.insertText('Второе')
+    const response = page.waitForResponse(r => r.url().endsWith('/messages'))
+    resume()
+    await response
+    if (route==='new/p0') await page.waitForURL(home+'chat/created1')
+    if (reject) await page.locator('.composer__error').waitFor()
+    await page.waitForFunction(() => document.querySelector('.composer__input')?.value.endsWith('Второе'))
+    assert.ok(await field.evaluate(el => document.activeElement === el))
+    if (route==='chat/a') assert.equal(await page.evaluate(()=>window.blurs),0)
+    assert.equal(await field.inputValue(),reject?'Первое\nВторое':'Второе')
+    await field.fill('')
+  }
+  assert.deepEqual(sent,['Первое','Первое','Первое'])
+  reject = false
+  for (const creating of [true,false]) {
+    await page.goto(home+(creating?'new/p0':'chat/a'))
+    await field.fill('Первое')
+    let resume
+    release = new Promise(resolve => { resume = resolve })
+    const request = page.waitForRequest(r=>r.url().endsWith('/messages'))
+    const id = creating ? 'created'+sent.length : 'a'
+    await field.press('Control+Enter')
+    await request
+    await page.keyboard.insertText('Второе')
+    const away = creating?'chat/a':'new/p0'
+    await page.evaluate(hash=>{location.hash=hash},'#/'+away)
+    await page.locator(creating?'.composer__input':'textarea.textarea').waitFor()
+    const response=page.waitForResponse(r=>r.url().endsWith('/messages'))
+    resume()
+    await response
+    await page.waitForFunction(id=>localStorage.getItem('remotellm.draft.'+id)==='Второе',id)
+    assert.equal(page.url(),home+away)
+    await page.goto(home+'chat/'+id)
+    await page.locator('.composer__input').waitFor()
+    assert.equal(await field.inputValue(),'Второе')
+    await field.fill('')
+  }
+  if (width >= 1200) {
+    await page.goto(home+'new/p0')
+    await field.fill('Первое')
+    let resume
+    release = new Promise(resolve => { resume = resolve })
+    const request = page.waitForRequest(r=>r.url().endsWith('/messages'))
+    const id = 'created'+sent.length
+    await field.press('Control+Enter')
+    await request
+    await page.keyboard.insertText('Второе')
+    await page.locator('a[href="#/chat/'+id+'"]').first().click()
+    await page.locator('.composer__input').fill('Третье')
+    const response = page.waitForResponse(r=>r.url().endsWith('/messages'))
+    resume()
+    await response
+    await page.waitForFunction(()=>localStorage.getItem('remotellm.draft.new')==='Второе')
+    await page.reload()
+    assert.equal(await page.locator('.composer__input').inputValue(),'Третье')
+    await page.goto(home+'new/p0')
+    assert.equal(await field.inputValue(),'Второе')
+    await field.fill('')
+  }
+  release = undefined
   await check('chat/a',byDefault)
   await check('new/p0',byDefault)
   await settings()
