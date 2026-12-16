@@ -595,7 +595,48 @@ a { color: inherit; }
 .bubble--claude { align-self: flex-start; background: var(--surface); color: var(--text); border-bottom-left-radius: 6px; }
 .bubble--wide { max-width: 100%; }
 .bubble--error { border: 1px solid var(--status-error); }
-.bubble__meta { display: block; margin-top: 2px; font-size: 11px; opacity: .75; text-align: right; }
+.message-line {
+  --side: 46px; --copy: 32px;
+  display: flex; align-items: stretch; min-width: 0;
+}
+.message-line:not(.message-line--me) { flex-wrap: wrap; }
+.message-line > .thumbs { order: 1; flex-basis: 100%; }
+.message-line--me { flex-direction: row-reverse; }
+.message-line .bubble { min-width: 0; max-width: min(88%, calc(100% - var(--side))); }
+.message-line .bubble--wide { max-width: calc(100% - var(--side)); }
+.message-tools {
+  position: relative; flex: none; width: var(--side);
+  color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums;
+  user-select: none; -webkit-user-select: none;
+}
+.message-tools time {
+  /* Если места мало, сдвигаем время вверх, оставляя кнопку на общей оси. */
+  position: absolute; top: clamp(7px, 100% - var(--copy) - 9px, 50%); transform: translateY(-50%);
+  line-height: 14px; width: 100%; text-align: center;
+}
+.message-copy {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+  aspect-ratio: 1; height: min(var(--copy), 100% - 16px);
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  color: inherit; background: none;
+}
+/* Расширяем область нажатия, сохраняя круглый фон и место для времени. */
+.message-copy::before {
+  content: ""; position: absolute; inset-block: 0; left: 50%;
+  width: 44px; transform: translateX(-50%);
+}
+.message-copy:active { background: var(--surface-hover); }
+@media (hover: hover) {
+  .message-copy:hover { background: var(--surface); color: var(--accent); }
+}
+.message-copy[data-state="success"] { color: var(--status-idle, #168960); }
+.message-copy[data-state="error"] { color: var(--status-error); }
+.copy-error {
+  position: absolute; bottom: 5px; right: 100%; z-index: 3; width: max-content;
+  background: var(--surface); color: var(--status-error); box-shadow: var(--shadow);
+  padding: 6px 10px; border-radius: 10px; font-size: 13px;
+}
+.message-line--me .copy-error { left: 100%; right: auto; }
 .gap-turn { height: var(--space-2); }
 
 .prose > :first-child { margin-top: 0; }
