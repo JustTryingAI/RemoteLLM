@@ -3,6 +3,15 @@
 .rail-tools, .rail-toggle, .rail-suffix, .list-tools, .list-toggle, .chat-tools { display: none; }
 .phone-back { display: flex; }
 @media (width < 768px) {
+  .chat-head { padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px); gap: 4px; }
+  .chat-head .phone-back { margin-right: -4px; }
+  .chat-head .chat-head__titles { gap: 6px; }
+  /* Высота компенсирует меньшую ширину кнопок. Зоны нажатия не пересекаются. */
+  .chat-head .phone-back .icon-btn, .chat-head > .icon-btn:last-child {
+    height: 54px; margin-block: -5px; border-radius: var(--radius-sm);
+  }
+  .chat-head .phone-back .icon-btn { width: 38px; }
+  .chat-head > .icon-btn:last-child { width: 36px; margin-left: -4px; }
   .workspace:not([data-detail="list"]) .navigation { display: contents; }
   .workspace[data-detail="list"] .detail,
   .workspace:not([data-detail="list"]) .navigation > :is(.home__header,.home__sheet) { display: none; }
@@ -50,7 +59,9 @@
   .welcome { display: grid; justify-items: center; align-content: center; height: 100%; color: var(--accent); }
   .welcome .empty { padding: 14px 20px; }
   .detail .form-screen__body { width: min(100%,720px); margin-inline: auto; }
-  .chat-head { min-height: 68px; padding-inline: 12px; }
+  .chat-head { min-height: 68px; padding-inline: 16px; }
+  .chat-head .list-toggle { margin-right: 4px; }
+  .chat-head > .icon-btn:last-child { margin-left: 4px; }
   .list-toggle { display: inline-flex; color: var(--text-secondary); }
   .context-card { right: 12px; }
   .detail .screen:has(.chat-body) { background: var(--chat-bg); }
