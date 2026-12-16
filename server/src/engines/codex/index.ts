@@ -318,7 +318,7 @@ class CodexSession implements EngineSession {
     this.closing = true;
     this.queue = [];
     this.cleanup();
-    this.rpc.close(graceMs);
+    this.rpc.close(graceMs, 'exit');
   }
 }
 

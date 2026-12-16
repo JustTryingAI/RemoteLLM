@@ -29,6 +29,7 @@ export type { ModelView, OutgoingImage } from './engine.js';
 const MODELS_TTL_MS = 60 * 60 * 1000;
 const IMPORT_HISTORY_LIMIT = 400;
 const CLOSE_GRACE_MS = 10_000;
+const SEND_WAIT_MS = 2_000;
 const DEFAULT_TITLE = 'Новый чат';
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
@@ -207,8 +208,8 @@ export class Runtime {
     if (chat.archived) throw new HttpError(409, 'Чат в архиве — сначала верни его из архива');
 
     let live = this.live.get(chatId);
-    const busy = chat.status === 'working' || chat.status === 'waiting';
     if (target !== undefined) {
+      const busy = chat.status === 'working' || chat.status === 'waiting';
       // Не запускать новый ход и не перенаправлять уточнение в очередь при гонке с завершением.
       if (!this.engineOf(chat).canSteer || !live?.session.steer) {
         throw new HttpError(409, 'Уточнение недоступно. Проверьте ход или выберите очередь');
@@ -223,12 +224,25 @@ export class Runtime {
       return;
     }
     if (live?.closing) {
-      await live.session.done.catch(() => undefined);
+      // Не оставляем отправку в фоне после отказа. До этой точки ни текст,
+      // ни вложения ещё не записаны.
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          live.session.done.catch(() => undefined),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, SEND_WAIT_MS); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       live = this.live.get(chatId);
+      if (live?.closing) throw new HttpError(409, 'Предыдущая сессия ещё закрывается. Повторите отправку позже');
+      if (this.chat(chatId).archived) throw new HttpError(409, 'Чат в архиве — сначала верни его из архива');
     }
     live ??= this.start(chat);
     clearTimeout(live.idleTimer);
-    if (chat.status !== 'working' && chat.status !== 'waiting') live.interrupted = false;
+    const busy = chat.status === 'working' || chat.status === 'waiting';
+    if (!busy) live.interrupted = false;
 
     const ids = images.map((img) => this.media.save(img.data, img.type));
     this.store.append(chatId, {

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 
 const WINDOWS_TARGETS: Record<string, string> = { x64: 'x86_64-pc-windows-msvc', arm64: 'aarch64-pc-windows-msvc' };
@@ -49,16 +50,24 @@ export class Rpc {
   private closing = false;
   private failure?: Error;
   private killTimer?: NodeJS.Timeout;
+  private readonly lines: ReturnType<typeof createInterface>;
+  private finish!: () => void;
   readonly done: Promise<void>;
 
   constructor(private child: ChildProcessWithoutNullStreams, onMessage: (msg: Message) => void) {
     this.done = new Promise((resolve, reject) => {
-      child.once('close', (code) => {
-        clearTimeout(this.killTimer);
+      const onClose = (code: number | null) => {
         if (!this.closing) this.fail(new Error(`Codex CLI завершился (код ${code}). Проверьте вход через codex login.`));
+        this.finish();
+      };
+      this.finish = () => {
+        child.off('close', onClose);
+        child.off('exit', this.finish);
+        clearTimeout(this.killTimer);
         if (this.failure) reject(this.failure);
         else resolve();
-      });
+      };
+      child.once('close', onClose);
     });
     // Только код ошибки: в тексте Node полный путь к программе, а он с именем пользователя и уходит в чат.
     child.on('error', (err: NodeJS.ErrnoException) => this.fail(new Error(
@@ -67,14 +76,14 @@ export class Rpc {
     child.stdin.on('error', (err) => { if (!this.closing) this.fail(err); });
     // Диагностика процесса может содержать личные данные. Не отправляем её в чат.
     child.stderr.resume();
+    this.lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     void this.read(onMessage).catch(() => this.fail(new Error('Не удалось обработать сообщение Codex CLI')));
   }
 
   private async read(onMessage: (msg: Message) => void): Promise<void> {
     // Ответ на turn/start и первые события часто приходят одним блоком stdout.
     // Между строками даём обработчику Promise записать id хода.
-    const lines = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
-    for await (const line of lines) {
+    for await (const line of this.lines) {
       if (this.closing || !line.trim()) continue;
       const msg = JSON.parse(line);
       if (typeof msg.method === 'string') {
@@ -123,7 +132,7 @@ export class Rpc {
     this.close(0);
   }
 
-  close(graceMs: number): void {
+  close(graceMs: number, waitFor: 'close' | 'exit' = 'close'): void {
     if (this.closing) return;
     this.closing = true;
     for (const p of this.pending.values()) {
@@ -132,7 +141,19 @@ export class Rpc {
     }
     this.pending.clear();
     this.child.stdin.end();
-    if (this.child.exitCode !== null || !this.child.pid) return;
+    const exited = this.child.exitCode !== null || this.child.signalCode !== null;
+    if (waitFor === 'exit') {
+      // Фоновая задача из чата может продолжать писать после выхода Codex.
+      // Читаем каналы без разбора RPC. Служебные команды ждут полного close.
+      this.lines.close();
+      this.child.stdout.resume();
+      for (const stream of [this.child.stdout, this.child.stderr]) {
+        if (stream instanceof Socket) stream.unref();
+      }
+      if (exited) return this.finish();
+      if (this.child.pid) this.child.once('exit', this.finish);
+    }
+    if (!this.child.pid || exited) return;
     if (graceMs === 0) this.child.kill();
     else this.killTimer = setTimeout(() => this.child.kill(), graceMs);
   }
