@@ -9,7 +9,17 @@ import { sniffImage } from './media.js';
 
 type Target = { project: string; file: string };
 const unavailable = () => new HttpError(404, 'Файл не найден или недоступен');
-const blocked = /^(?:\.|(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)|id_(?:rsa|dsa|ecdsa|ed25519)|(?:credentials?|secrets?|tokens?|passwords?|private[-_]?key)(?:[._-]|$))|\.(?:pem|pfx|p12|key|kdbx|jks|keystore|env)$/i;
+// Части пути, похожие на служебные файлы и секреты. Запасная защита: содержимое обычных
+// документов не проверяется, поэтому в проекты стоит добавлять только то, что можно читать с телефона.
+const blocked = new RegExp([
+  /^\./, // .env, .git, .ssh, .npmrc …
+  /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/, // устройства Windows
+  /^id_(?:rsa|dsa|ecdsa|ed25519)/, // ключи SSH
+  // Слово целиком в любом месте имени: secrets.txt, my-secrets.txt, api_token.txt, client_secret_x.json.
+  /(?:^|[._-])(?:credentials?|secrets?|tokens?|passwords?|private[-_]?key|api[-_]?keys?)(?:[._-]|$)/,
+  /^(?:auth\.json|_netrc|htpasswd|keystore\.properties|local\.properties|gradle\.properties)$/,
+  /\.(?:pem|pfx|p12|p8|key|ppk|kdbx|jks|keystore|env|ovpn|tfvars|tfstate|gpg|asc|sqlite3?|db)$/,
+].map(r => r.source).join('|'), 'i');
 const text = /\.(?:md|markdown|mdown|txt|log|jsonl?|ya?ml|toml|ini|xml|csv|tsv|py|[cm]?[jt]sx?|css|scss|sql|ps1|sh|cs|cpp|hpp|c|h|java|go|rs|rb|lua|php|swift|kt|vue|diff|patch)$/i;
 
 function within(root: string, file: string) {

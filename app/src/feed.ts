@@ -14,7 +14,8 @@ export type Action = {
 };
 
 export type FeedItem =
-  | { type: 'toolImages'; entry: E<'tool_result'>; generated: boolean }
+  /** file — путь к картинке из вызова инструмента (для заголовка просмотра и имени при сохранении). */
+  | { type: 'toolImages'; entry: E<'tool_result'>; generated: boolean; file?: string }
   | { type: 'user'; entry: E<'user'> }
   | { type: 'assistant'; entry: E<'assistant'> }
   | { type: 'actions'; key: number; actions: Action[] }
@@ -94,7 +95,9 @@ export function buildFeed(entries: StoredEntry[], codexPreviews?: boolean): Feed
           const generated = action?.use.name === 'ImageGeneration';
           if (generated || codexPreviews) {
             group = null;
-            out.push({ type: 'toolImages', entry: e, generated });
+            // В summary вызова Codex — путь к файлу картинки (или заглушка без расширения).
+            const file = action?.use.summary;
+            out.push({ type: 'toolImages', entry: e, generated, ...(file && /\.\w+$/.test(file) ? { file } : {}) });
           }
         } else if (action) action.result = e;
         break;

@@ -484,7 +484,7 @@ export function Feed(props: {
                   <Icon name={item.generated ? 'image' : 'eye'} size={16} />
                   {item.generated ? 'Codex создал изображение' : 'Codex · просмотр изображения'}
                 </span>
-                <ImageStrip items={[{ url: mediaUrl(id), alt: id }]} />
+                <ImageStrip items={[{ url: mediaUrl(id), alt: item.file ?? id }]} />
               </div>
             ));
             break;
