@@ -71,6 +71,7 @@ function Metrics({ summary }: { summary: ContextSummary }) {
 function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefObject<HTMLButtonElement | null> }) {
   const ref = useRef<HTMLDialogElement>(null);
   const dismiss = useRef(onClose);
+  const returnFocus = useRef(false);
   const renew = useRef<() => void>(() => {});
   const close = useBackClose(() => dismiss.current());
   const summary = chat.context;
@@ -81,6 +82,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const button = anchor.current!;
+    returnFocus.current = button.matches(':focus-visible');
     const start = button.getBoundingClientRect();
     dialog.style.top = `${start.top}px`;
     dialog.showModal();
@@ -129,14 +131,20 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
       window.clearTimeout(timer);
       for (const animation of animations) animation.cancel();
       dialog.close();
-      button.focus({ preventScroll: true });
+      // close() can restore focus automatically, including after a backdrop click.
+      if (returnFocus.current) button.focus({ preventScroll: true });
+      else if (document.activeElement === button) button.blur();
     };
   }, []);
 
   return (
     <dialog ref={ref} class="context-card" aria-label="Контекст чата"
-      onCancel={e => { e.preventDefault(); close(); }}
-      onClick={e => e.target === e.currentTarget ? close() : renew.current()}>
+      onCancel={e => { e.preventDefault(); returnFocus.current = true; close(); }}
+      onClick={e => {
+        if (e.target !== e.currentTarget) return renew.current();
+        returnFocus.current = e.detail === 0;
+        close();
+      }}>
       <div class="context-card__body">
         <div class="context-card__head">
           <Ring summary={summary} />
