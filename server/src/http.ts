@@ -8,6 +8,7 @@ import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } f
 import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
 import { isImageScope, type Chat, type Store } from './store.js';
+import { projectFiles } from './projectFiles.js';
 import { refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
@@ -118,6 +119,7 @@ function reqString(v: unknown, field: string, max = 200): string {
 }
 
 export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Media) {
+  const files = projectFiles(cfg);
   const view = (c: Chat) => chatView(c, runtime);
 
   async function hooks(id: string, change?: { key: string; hash: string; enabled: boolean }) {
@@ -368,9 +370,16 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     try {
       if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
+      if (method === 'POST' && url.pathname === '/api/files/download') return await files.download(req, res);
       const auth = req.headers.authorization;
       const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
       if (!tokenMatches(token, cfg.token)) return send(res, 401, { error: 'Нужен токен' });
+
+      if (method === 'POST' && url.pathname === '/api/files') {
+        const body = obj(await readBody(req, 16_384));
+        const target = { project: reqString(body.project, 'project'), file: reqString(body.file, 'file', 4096) };
+        return send(res, 200, await files.inspect(target, body.download === true));
+      }
 
       for (const route of routes) {
         if (route.method !== method) continue;

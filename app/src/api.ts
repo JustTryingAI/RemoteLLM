@@ -56,7 +56,14 @@ export type ProjectHook = {
   enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>; description?: string;
 };
 
+export type ProjectFile = {
+  name: string; project: string; file: string; size: number;
+  kind: 'markdown' | 'text' | 'download' | 'image' | 'large'; data?: string;
+};
+
 export const api = {
+  file: (project: string, file: string) => request<ProjectFile>('POST', '/api/files', { project, file }),
+  download: (project: string, file: string) => request<{ ticket: string }>('POST', '/api/files', { project, file, download: true }),
   hooks: (id: string) => request<ProjectHook[]>('GET', `/api/chats/${id}/hooks`),
   setHook: (id: string, hook: ProjectHook, enabled: boolean) =>
     request<ProjectHook[]>('POST', `/api/chats/${id}/hooks`, { key: hook.key, hash: hook.hash, enabled, confirmed: enabled }),
