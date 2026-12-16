@@ -27,6 +27,7 @@ export type State = {
 };
 
 const modelsByAgent = new Map<string, Promise<ModelInfo[]>>();
+export const limitsByAgent = new Map<string, NonNullable<Awaited<ReturnType<typeof api.limits>>['limits']>>();
 
 /** Сервер старее движков знал только Claude. */
 const FALLBACK_AGENT: Agent = { id: 'claude', name: 'Claude', product: 'Claude Code' };
@@ -102,6 +103,7 @@ export function logout(): void {
   window.removeEventListener('keydown', unlockOnInteraction, true);
   socket.stop();
   clearAttachmentDrafts();
+  limitsByAgent.clear();
   token.clear();
   set({ conn: 'offline', chats: {}, entries: {}, streaming: {}, activity: {}, loaded: false });
 }
