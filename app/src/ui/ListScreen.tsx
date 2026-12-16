@@ -14,6 +14,7 @@ import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
+import { DialSettings } from './WeeklyLimit';
 
 /** Раз в минуту перерисовать относительное время. */
 export function useMinuteTick(): number {
@@ -119,6 +120,7 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
         </button>
       </div>
       <MessageKeySettings />
+      <DialSettings />
       <div class="group">
         <Switch
           label="Индикаторы состояния проектов"

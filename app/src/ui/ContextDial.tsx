@@ -4,6 +4,7 @@ import type { Chat, ContextSummary, EffortLevel } from '../types';
 import { useAgent } from '../store';
 import { useBackClose } from './common';
 import { EFFORT_TEXT } from './ModelContext';
+import { LimitRing, useDialMode, useWeekly, WeeklyBlock } from './WeeklyLimit';
 
 const DISPLAY_MS = 10_000;
 const number = new Intl.NumberFormat('ru-RU');
@@ -34,13 +35,20 @@ type Props = { chat: Chat; offline: boolean; onClose: () => void };
 export function ContextDial(props: Props & { open: boolean; onOpen: () => void }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const pct = props.chat.context?.percentage;
+  const codex = useAgent(props.chat).id === 'codex';
+  const saved = useDialMode();
+  const mode = codex ? saved : 'context';
+  const showWeek = mode === 'week' || mode === 'both';
+  const weekly = useWeekly(props.chat.id, codex && !props.offline && (showWeek || props.open), props.open);
+  const contextLabel = pct == null ? 'Контекст: пока нет данных' : `Контекст: занято ${pct}%`;
+  const weekLabel = weekly.value ? `Недельный расход Codex: ${weekly.value.usedPercent}%` : 'Недельный лимит недоступен';
   return (
     <>
-      <button ref={anchor} type="button" class="context-dial" aria-haspopup="dialog" aria-expanded={props.open}
-        aria-label={pct == null ? 'Контекст: пока нет данных' : `Контекст: занято ${pct}%`} onClick={props.onOpen}>
-        <Ring summary={props.chat.context} />
+      <button ref={anchor} type="button" class="context-dial" hidden={mode === 'none'} aria-haspopup="dialog" aria-expanded={props.open}
+        aria-label={mode === 'week' ? weekLabel : mode === 'both' ? contextLabel + '. ' + weekLabel : contextLabel} onClick={props.onOpen}>
+        {showWeek ? <LimitRing used={weekly.value?.usedPercent} dual={mode === 'both'} inner={pct} /> : <Ring summary={props.chat.context} />}
       </button>
-      {props.open && <ContextCard {...props} anchor={anchor} />}
+      {props.open && <ContextCard {...props} anchor={anchor} weekly={codex ? weekly : undefined} />}
     </>
   );
 }
@@ -69,7 +77,9 @@ function Metrics({ summary }: { summary: ContextSummary }) {
   );
 }
 
-function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefObject<HTMLButtonElement | null> }) {
+function ContextCard({ anchor, chat, offline, onClose, weekly }: Props & {
+  anchor: RefObject<HTMLButtonElement | null>; weekly?: ReturnType<typeof useWeekly>
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const dismiss = useRef(onClose);
   const returnFocus = useRef(false);
@@ -86,7 +96,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
     const button = anchor.current!;
     returnFocus.current = button.matches(':focus-visible');
     const start = button.getBoundingClientRect();
-    dialog.style.top = `${start.top}px`;
+    dialog.style.top = `${button.hidden ? 12 : start.top}px`;
     dialog.showModal();
     const panel = dialog.getBoundingClientRect();
     const ring = dialog.querySelector<HTMLElement>('.context-ring')!;
@@ -95,7 +105,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
     const dy = start.top + start.height / 2 - end.top - end.height / 2;
     const inset = [start.top - panel.top, panel.right - start.right, panel.bottom - start.bottom, start.left - panel.left];
     const animations: Animation[] = [];
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && dialog.animate) {
+    if (!button.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches && dialog.animate) {
       const timing = { duration: 280, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'both' } as const;
       animations.push(
         dialog.animate([
@@ -168,6 +178,7 @@ function ContextCard({ anchor, chat, offline, onClose }: Props & { anchor: RefOb
           ) : <p class="sheet__note">{agent.name} пока не сообщил размер и заполненность окна.</p>}
         </div>
       </div>
+      {weekly && <WeeklyBlock {...weekly} offline={offline} />}
     </dialog>
   );
 }

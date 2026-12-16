@@ -278,6 +278,14 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
     },
     {
       method: 'GET',
+      pattern: /^\/api\/chats\/([\w-]+)\/weekly-limit$/,
+      handler: async ({ params }) => {
+        const engine = runtime.engine(runtime.agentOf(runtime.chat(params[0])).id);
+        return { weekly: await engine.weeklyLimit?.() ?? null };
+      },
+    },
+    {
+      method: 'GET',
       pattern: /^\/api\/chats\/([\w-]+)\/image$/,
       handler: ({ params, url }) =>
         new ImageReply(runtime.imageFile(params[0], reqString(url.searchParams.get('path'), 'path', 2000)), 'private, max-age=60'),
