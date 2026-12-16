@@ -65,6 +65,18 @@ async function run(engine) {
     await page.locator('.feed .bubble').last().waitFor()
     await page.waitForTimeout(300)
     assert.ok(await top() > 0 && await gap() < 2)
+    // The feed can grow before the scroll event from our own pin is handled.
+    // Without a move up such an event must not pause following.
+    await feed.evaluate(el => {
+      const extra = document.createElement('div')
+      extra.style.height = '120px'
+      el.append(extra)
+      el.dispatchEvent(new Event('scroll'))
+      extra.remove()
+    })
+    await page.waitForTimeout(200)
+    assert.equal(await jump.count(), 0, 'growth without a move up keeps following')
+    assert.ok(await gap() < 2)
     chunk('Начало ответа. ')
     await page.locator('.stream__cursor').waitFor()
     await page.mouse.move(150,400)
