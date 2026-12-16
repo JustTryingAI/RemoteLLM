@@ -629,7 +629,7 @@ a { color: inherit; }
 @media (hover: hover) {
   .message-copy:hover { background: var(--surface); color: var(--accent); }
 }
-.message-copy[data-state="success"] { color: var(--status-idle, #168960); }
+.message-copy[data-state="success"] { color: var(--accent); }
 .message-copy[data-state="error"] { color: var(--status-error); }
 .copy-error {
   position: absolute; bottom: 5px; right: 100%; z-index: 3; width: max-content;
@@ -872,7 +872,7 @@ a { color: inherit; }
 .effort__ticks::before {
   content: ""; position: absolute; inset: 0 auto 0 calc(-1 * var(--radius));
   width: calc(var(--progress) + var(--thumb)); border-radius: inherit;
-  background: #518fe0; transition: width 150ms var(--ease);
+  background: var(--accent); transition: width 150ms var(--ease);
 }
 .effort__ticks span {
   position: relative; width: 7px; height: 7px; border-radius: 50%;
@@ -891,7 +891,6 @@ a { color: inherit; }
 .effort__slider input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: var(--thumb); }
 .effort__slider input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; }
 .effort__slider:has(input:focus-visible) .effort__track { outline: 2px solid var(--accent); outline-offset: 5px; }
-[data-theme="dark"] .effort__ticks::before { background: #699fec; }
 [data-theme="dark"] .effort__ticks span { background: rgb(255 255 255 / 32%); }
 /* Полоса прокрутки занимает внешний отступ. Края карточек и фокус остаются видны. */
 .sheet__body:has(> .model-options) {
