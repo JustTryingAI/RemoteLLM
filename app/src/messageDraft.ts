@@ -51,13 +51,16 @@ export function useMessageDraft(id = 'new') {
     if (!p) return;
     pending.delete(id);
     const value = ok ? p.next : combined(p);
-    if (createdId) {
+    // На широком экране новый чат уже может быть открыт из бокового списка.
+    // Если там начали писать, оставляем оба черновика в исходных полях.
+    const transfer = createdId && !localStorage.getItem(key(createdId));
+    if (createdId && transfer) {
       if (ref.current && document.activeElement === ref.current) focusCreated = createdId;
-      save(createdId, value);
+      if (value) save(createdId, value);
     }
     // Не перезаписываем изменения из другой вкладки.
-    if ((localStorage.getItem(key(id)) ?? '') === combined(p)) save(id, createdId ? '' : value);
-    p.finish?.(createdId ? '' : value);
+    if ((localStorage.getItem(key(id)) ?? '') === combined(p)) save(id, transfer ? '' : value);
+    p.finish?.(transfer ? '' : value);
   }
 
   return { ref, text, setText, sending, begin, finish };

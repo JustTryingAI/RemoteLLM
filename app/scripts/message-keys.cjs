@@ -42,6 +42,7 @@ async function test(browser, engine, width, touch) {
   await page.route('**/api/chats',route=>{
     if (route.request().method() !== 'POST') return route.fallback()
     const next = {...chat, id:'created'+sent.length}
+    chats.push(next)
     fixtures['/api/chats/'+next.id] = next
     fixtures['/api/chats/'+next.id+'/entries'] = []
     return route.fulfill({json:next})
@@ -126,6 +127,28 @@ async function test(browser, engine, width, touch) {
     assert.equal(page.url(),home+away)
     await page.goto(home+'chat/'+id)
     await page.locator('.composer__input').waitFor()
+    assert.equal(await field.inputValue(),'Второе')
+    await field.fill('')
+  }
+  if (width >= 1200) {
+    await page.goto(home+'new/p0')
+    await field.fill('Первое')
+    let resume
+    release = new Promise(resolve => { resume = resolve })
+    const request = page.waitForRequest(r=>r.url().endsWith('/messages'))
+    const id = 'created'+sent.length
+    await field.press('Control+Enter')
+    await request
+    await page.keyboard.insertText('Второе')
+    await page.locator('a[href="#/chat/'+id+'"]').first().click()
+    await page.locator('.composer__input').fill('Третье')
+    const response = page.waitForResponse(r=>r.url().endsWith('/messages'))
+    resume()
+    await response
+    await page.waitForFunction(()=>localStorage.getItem('remotellm.draft.new')==='Второе')
+    await page.reload()
+    assert.equal(await page.locator('.composer__input').inputValue(),'Третье')
+    await page.goto(home+'new/p0')
     assert.equal(await field.inputValue(),'Второе')
     await field.fill('')
   }
