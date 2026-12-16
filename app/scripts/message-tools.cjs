@@ -88,6 +88,19 @@ async function test(browser, width) {
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}))
   await rows.first().locator('.message-copy').click()
   await rows.first().getByText('Не удалось скопировать').waitFor()
+  const columns = ['Компонент', 'Исполнитель', 'Подготовлено', 'Согласовано', 'Публикация']
+  const table = ['| ' + columns.join(' | ') + ' |', '|---'.repeat(columns.length) + '|',
+    '| Навигация | Дизайнер | Понедельник | Среда | Пятница |'].join('\n')
+  socket.send(JSON.stringify({type:'entry',chatId:'0',entry:{kind:'assistant',seq:5,at:new Date().toISOString(),text:table}}))
+  const wrap = page.locator('.table-wrap')
+  await wrap.waitFor()
+  const moved = await wrap.evaluate(el => {
+    el.scrollLeft = el.scrollWidth
+    return el.scrollLeft
+  })
+  if (width <= 390) assert.ok(moved > 0, 'wide table scrolls locally')
+  assert.equal(await wrap.locator('th').last().innerText(), columns.at(-1))
+  assert.ok(await page.locator('.chat-body .scroll').evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.deepEqual(errors,[])
   console.log('Passed: local time, geometry, clipboard, streaming and failure at',width)
   await page.close()
