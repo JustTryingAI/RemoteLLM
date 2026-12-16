@@ -1,9 +1,9 @@
 import { useState } from 'preact/hooks';
 import { activateSounds, EVENTS, playSound, readSounds, saveSounds, SOUNDS, stopSound, type SoundSettings } from '../sounds';
-import { Icon, Sheet } from './common';
+import { Icon, Sheet, type SheetNavigation } from './common';
 import { Switch } from './Switch';
 
-export function SoundSheet({ onClose }: { onClose: () => void }) {
+export function SoundSheet({ onClose, onBack }: SheetNavigation) {
   const [prefs, setPrefs] = useState(readSounds);
   const [error, setError] = useState('');
   function update(next: SoundSettings) {
@@ -26,7 +26,7 @@ export function SoundSheet({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Sheet title="Звуковые оповещения" onClose={onClose}>
+    <Sheet title="Звуковые оповещения" onClose={onClose} onBack={onBack}>
       <Switch label="Звуковые оповещения" hint="Для всех чатов в этом браузере"
         checked={prefs.enabled} onChange={enabled => {
           update({ ...prefs, enabled });

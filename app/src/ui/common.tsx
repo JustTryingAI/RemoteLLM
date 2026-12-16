@@ -268,8 +268,12 @@ export function dismissSheet(done: () => void) {
   exit.onfinish = () => { if (sheet.isConnected) done(); };
 }
 
-export function Sheet(props: { title: string; onClose: () => void; children: ComponentChildren }) {
-  const close = useBackClose(props.onClose);
+export type SheetNavigation = { onClose: () => void; onBack?: () => void };
+
+export function Sheet(props: SheetNavigation & { title: string; children: ComponentChildren }) {
+  // Escape и системная кнопка возвращают на уровень вверх. «Закрыть» убирает всю панель.
+  useBackClose(props.onBack ?? props.onClose);
+  const close = props.onClose;
   const panel = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; start: number; height: number } | null>(null);
 
@@ -310,6 +314,11 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
           onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
           <div class="sheet__grip" aria-hidden="true" />
           <div class="sheet__head">
+            {props.onBack && (
+              <button type="button" class="icon-btn sheet__back" aria-label="Назад" title="Назад" onClick={props.onBack}>
+                <Icon name="back" size={24} />
+              </button>
+            )}
             <h2 class="sheet__title">{props.title}</h2>
             <button type="button" class="btn btn--ghost btn--small" onClick={close}>
               Закрыть

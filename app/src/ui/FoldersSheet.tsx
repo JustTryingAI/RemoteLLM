@@ -2,13 +2,13 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';
 import { useAgent } from '../store';
 import type { FoldersInfo } from '../types';
-import { Sheet } from './common';
+import { Sheet, type SheetNavigation } from './common';
 
 /**
  * «Папки»: где можно открывать чаты. Только просмотр — менять их с телефона нельзя
  * намеренно: список правится в config.json на ноутбуке (см. server/README.md).
  */
-export function FoldersSheet({ onClose }: { onClose: () => void }) {
+export function FoldersSheet({ onClose, onBack }: SheetNavigation) {
   const agent = useAgent();
   const [info, setInfo] = useState<FoldersInfo | null>(null);
   const [error, setError] = useState('');
@@ -31,7 +31,7 @@ export function FoldersSheet({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <Sheet title="Папки" onClose={onClose}>
+    <Sheet title="Папки" onClose={onClose} onBack={onBack}>
       {error && (
         <p class="form-error" role="alert">
           {error}

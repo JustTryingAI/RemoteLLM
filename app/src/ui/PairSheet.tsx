@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api, token } from '../api';
 import { qrSvg } from '../qr';
 import type { ConnectInfo } from '../types';
-import { Sheet } from './common';
+import { Sheet, type SheetNavigation } from './common';
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
@@ -13,7 +13,7 @@ export const connectLink = (origin: string, tok: string) => `${origin}/#/connect
  * «Подключить телефон»: QR-код с адресом Tailscale и токеном.
  * Код скрыт, пока не нажмёшь «Показать», — в нём ключ от ноутбука.
  */
-export function PairSheet({ onClose }: { onClose: () => void }) {
+export function PairSheet({ onClose, onBack }: SheetNavigation) {
   const [info, setInfo] = useState<ConnectInfo | null>(null);
   const [error, setError] = useState('');
   const [shown, setShown] = useState(false);
@@ -40,7 +40,7 @@ export function PairSheet({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Sheet title="Подключить телефон" onClose={onClose}>
+    <Sheet title="Подключить телефон" onClose={onClose} onBack={onBack}>
       {!info && !error && <div class="skeleton" />}
       {error && (
         <p class="form-error" role="alert">

@@ -371,6 +371,9 @@ a { color: inherit; }
 .sheet[data-closing] { pointer-events: none; }
 .sheet__grip { width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); margin: var(--space-1) auto var(--space-3); }
 .sheet__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); padding-left: var(--space-1); }
+.sheet__back { margin-left: -10px; color: var(--accent); }
+.sheet__back + .sheet__title { flex: 1; min-width: 0; }
+.sheet__head > .btn { flex: none; }
 .sheet__title { margin: 0; font-size: var(--text-lg); line-height: 24px; font-weight: var(--weight-bold); }
 .sheet__body { overflow-y: auto; min-height: 0; display: grid; gap: var(--space-3); }
 .sheet__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-3); }
