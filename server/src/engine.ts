@@ -38,6 +38,7 @@ export type ModelView = {
   resolvedModel?: string;
   /** Какие уровни усилия поддерживает; [] — выбора усилия нет. */
   effortLevels: EffortLevel[];
+  supportsFast?: boolean;
 };
 
 export type OutgoingImage = { type: ImageType; data: Buffer };
@@ -158,6 +159,7 @@ export type SessionOptions = {
   permissionMode: PermissionMode;
   model?: string;
   effort?: EffortLevel;
+  fast?: boolean;
   /** Сколько уже потрачено в этом чате (USD) — если движку нужно считать итог. */
   costUsd?: number;
   events: SessionEvents;
@@ -171,7 +173,7 @@ export interface EngineSession {
   /** Рабочий каталог, подтверждённый движком для текущей сессии. */
   readonly cwd?: string;
   /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
-  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort'>): void;
+  configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort' | 'fast'>): void;
   /** Ключ меняется при смене хода. true означает, что движок принял уточнение именно для target. */
   readonly steerTarget?: string;
   steer?(target: string, text: string, images: OutgoingImage[]): Promise<boolean>;
@@ -181,7 +183,7 @@ export interface EngineSession {
   interrupt(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
   /** undefined — модель по умолчанию. */
-  setModel(model: string | undefined): Promise<void>;
+  setModel(model: string | undefined, fast?: boolean): Promise<void>;
   /** undefined — усилие по умолчанию. */
   setEffort(effort: EffortLevel | undefined): Promise<void>;
   /** Подробная заполненность контекста (необязательно). */

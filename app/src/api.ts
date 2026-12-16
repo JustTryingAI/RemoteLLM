@@ -79,6 +79,7 @@ export const api = {
       model: string;
       /** '' — усилие по умолчанию. */
       effort: EffortLevel | '';
+      fast: boolean;
       archived: boolean;
       unread: false;
     }>,
