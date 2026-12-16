@@ -4,12 +4,24 @@ import { memo } from 'preact/compat';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
 import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
-import { cost, countLabel, duration, renderMarkdown } from '../format';
+import { cost, countLabel, duration, renderMarkdown, webLinks } from '../format';
 import { HookRun } from './HookRun';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
+
+function userText(text: string) {
+  const links = webLinks(text);
+  if (!links.length) return text;
+  const parts = [];
+  let start = 0;
+  for (const link of links) {
+    parts.push(text.slice(start, link.index), <a key={link.index} href={link.url} target="_blank" rel="noopener noreferrer">{link.raw}</a>);
+    start = link.lastIndex;
+  }
+  return [...parts, text.slice(start)];
+}
 
 const KIND: Record<string, string> = {
   Hook: 'Хук',
@@ -484,7 +496,7 @@ export function Feed(props: {
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
                 {item.entry.text && (
                   <div class="message-line message-line--me">
-                    <div class="bubble bubble--me">{item.entry.text}</div>
+                    <div class="bubble bubble--me">{userText(item.entry.text)}</div>
                     <MessageTools mine text={item.entry.text} at={item.entry.at} />
                   </div>
                 )}

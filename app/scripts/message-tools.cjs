@@ -20,9 +20,9 @@ async function test(browser, width) {
     lastPreview: ['Все проверки пройдены','План на пятницу','Обновил подписи'][i],
   }))
   const texts = [
-    'Проверь сборку.\nОсобенно важна мобильная версия.',
+    'Проверь сборку.\nСм. (https://example.org/a_(b)), http://localhost:8787/#/chat/0.',
     '**Все проверки пройдены.**\n\n- Клиент и сервер собраны.\n- Тесты прошли без ошибок.\n- На телефоне текст помещается в пузыре.',
-    'Спасибо!',
+    'Спасибо! <b>Текст</b> javascript:alert(1) ftp://example.org',
     'Готово.',
   ]
   const entries = texts.map((text,i) => ({
@@ -50,6 +50,14 @@ async function test(browser, width) {
   await page.bringToFront()
   const rows = page.locator('.message-line')
   await rows.nth(3).waitFor()
+  const links = rows.first().locator('.bubble--me a')
+  assert.deepEqual(await links.allTextContents(), ['https://example.org/a_(b)', 'http://localhost:8787/#/chat/0'])
+  for (const link of await links.all()) {
+    assert.equal(await link.getAttribute('href'), await link.textContent())
+    assert.equal(await link.getAttribute('target'), '_blank')
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  }
+  assert.equal(await rows.nth(2).locator('.bubble--me > *').count(), 0)
   await page.waitForTimeout(300)
   for (let i=0;i<texts.length;i++) {
     const row=rows.nth(i), button=row.locator('.message-copy')
@@ -88,6 +96,19 @@ async function test(browser, width) {
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}))
   await rows.first().locator('.message-copy').click()
   await rows.first().getByText('Не удалось скопировать').waitFor()
+  const columns = ['Компонент', 'Исполнитель', 'Подготовлено', 'Согласовано', 'Публикация']
+  const table = ['| ' + columns.join(' | ') + ' |', '|---'.repeat(columns.length) + '|',
+    '| Навигация | Дизайнер | Понедельник | Среда | Пятница |'].join('\n')
+  socket.send(JSON.stringify({type:'entry',chatId:'0',entry:{kind:'assistant',seq:5,at:new Date().toISOString(),text:table}}))
+  const wrap = page.locator('.table-wrap')
+  await wrap.waitFor()
+  const moved = await wrap.evaluate(el => {
+    el.scrollLeft = el.scrollWidth
+    return el.scrollLeft
+  })
+  if (width <= 390) assert.ok(moved > 0, 'wide table scrolls locally')
+  assert.equal(await wrap.locator('th').last().innerText(), columns.at(-1))
+  assert.ok(await page.locator('.chat-body .scroll').evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.deepEqual(errors,[])
   console.log('Passed: local time, geometry, clipboard, streaming and failure at',width)
   await page.close()

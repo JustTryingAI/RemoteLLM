@@ -33,8 +33,8 @@ async function test(browser, engine, width) {
   const home = 'http://localhost:38941/#/'
   async function settings() {
     await page.goto(home)
-    await page.locator('.home__menu').click()
-    await page.getByRole('button',{name:'Настройки',exact:true}).click()
+    await page.locator(width >= 1200 ? '.rail-tools [title="Ещё"]' : '.home__menu').click()
+    await page.getByRole('dialog',{name:'Ещё'}).getByRole('button',{name:'Настройки',exact:true}).click()
   }
   const busy = {...chat,id:'b',projectId:'p1',status:'working',title:'Собрать приложение'}
   const done = {...busy,id:'c',status:'idle',unread:true,title:'Обновить документацию'}
@@ -50,8 +50,8 @@ async function test(browser, engine, width) {
   await atlas.click()
   assert.equal(await page.locator('.chip__count').count(),0)
   assert.equal(await signals.count(),3)
-  await page.getByLabel('Поиск',{exact:true}).click()
-  await page.getByPlaceholder('Поиск по чатам').fill('План')
+  if (width < 768) await page.getByLabel('Поиск',{exact:true}).click()
+  await page.locator('input[placeholder="Поиск по чатам"]:visible').fill('План')
   assert.equal(await signals.count(),3)
   socket.send(JSON.stringify({ type:'chat', chat:{...done,unread:false} }))
   await beacon.locator('.project-signal--done').waitFor({state:'detached'})
