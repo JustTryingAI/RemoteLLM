@@ -54,13 +54,21 @@ test('project documents, isolated roots and single-use downloads', async t => {
   writeFileSync(path.join(other, 'test.txt'), 'outside');
   linkSync(path.join(other, 'test.txt'), path.join(dir, 'hard.txt'));
   symlinkSync(other, path.join(dir, 'redirect'), 'junction');
-  for (const name of ['.env', 'credentials.json', 'id_rsa', 'cert.pem', 'server-data/sample.txt'])
-    writeFileSync(path.join(dir, name), 'sensitive');
+  // Имена, похожие на секреты, — и в начале, и в середине имени.
+  const secrets = ['.env', 'credentials.json', 'id_rsa', 'cert.pem', 'server-data/sample.txt', 'my-secrets.txt',
+    'api_token.txt', 'prod-credentials.json', 'client_secret_x.json', 'apikey.txt', 'auth.json', 'gradle.properties',
+    'main.tfvars', 'chats.db', 'key.ppk', 'prod.env'];
+  for (const name of secrets) writeFileSync(path.join(dir, name), 'sensitive');
+  // Похожие, но обычные имена открываются.
+  for (const name of ['tokenizer.md', 'authors.json', 'keyboard.md']) {
+    writeFileSync(path.join(dir, name), 'open');
+    assert.equal((await inspect(name)).status, 200, name);
+  }
   for (const download of [false, true]) {
     assert.equal((await inspect(title, download, 'notes', 'wrong')).status, 401);
     assert.equal((await inspect('test.txt', download, 'auto')).status, 404);
-    for (const file of ['../outside/test.txt', 'redirect/test.txt', 'hard.txt', 'server-data/sample.txt',
-      'C:/file', '//host/share/file', title + ':stream', '.env', 'credentials.json', 'id_rsa', 'cert.pem',
+    for (const file of ['../outside/test.txt', 'redirect/test.txt', 'hard.txt', ...secrets,
+      'C:/file', '//host/share/file', title + ':stream',
       '.git/config', 'missing', 'server-data', 'dir\\file', path.join(other, 'test.txt')]) {
       const res = await inspect(file, download);
       assert.equal(res.status, 404, file);
