@@ -58,7 +58,7 @@ async function run() {
       async function open() {
         await page.goto(url + '/')
         await page.getByRole('button',{name:'Ещё',exact:true}).tap()
-        await page.getByRole('button',{name:'Настройки',exact:true}).tap()
+        await page.getByRole('dialog',{name:'Ещё'}).getByRole('button',{name:'Настройки',exact:true}).tap()
         await scope.waitFor()
       }
       async function change(action) {

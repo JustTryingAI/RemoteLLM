@@ -59,7 +59,7 @@ async function run(browser, width) {
     await sheet.waitFor({ state: 'hidden' })
     await page.waitForFunction(() => !history.state?.sheet)
   }
-  const more = () => page.locator('.home__menu').tap()
+  const more = () => page.locator(width >= 1200 ? '.rail-tools [title="Ещё"]' : '.home__menu').tap()
   await more()
   await open('Настройки')
   await open('Звуковые оповещения')
@@ -89,6 +89,7 @@ async function run(browser, width) {
   await title('Звуковые оповещения')
   await back()
   await title('Настройки')
+  await sheet.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))))
   await checkFields()
   await page.keyboard.press('Escape')
   await title('Ещё')

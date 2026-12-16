@@ -87,7 +87,7 @@ async function test(browser, width, engine) {
   await attach('exit.webp')
   const url = await page.locator('.composer img').first().getAttribute('src')
   await page.evaluate(() => { location.hash = '#/' })
-  await page.locator('.home__menu').click()
+  await page.locator(width >= 1200 ? '.rail-tools [title="Ещё"]' : '.home__menu').click()
   page.once('dialog', d => d.accept())
   await page.getByRole('button', {name: /Сменить токен/}).click()
   await page.locator('#token').waitFor()
