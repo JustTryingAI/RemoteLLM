@@ -12,7 +12,7 @@ import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, Offl
 import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
 import { PairSheet } from './PairSheet';
-import { messageKeys, saveMessageKeys } from '../messageKeys';
+import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
 
 /** Раз в минуту перерисовать относительное время. */
@@ -110,7 +110,6 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
   }
   return (
     <Sheet title="Настройки" onClose={onClose} onBack={onBack}>
-      <MessageKeySettings />
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSounds(true)}>
           <Icon name="bell" />
@@ -118,6 +117,7 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
           <Icon name="chevron" />
         </button>
       </div>
+      <MessageKeySettings />
       <div class="group">
         <Switch
           label="Индикаторы состояния проектов"
@@ -389,23 +389,30 @@ export function ListScreen() {
   );
 }
 
+const MESSAGE_KEYS: { id: MessageKeys; title: string; hint: string }[] = [
+  { id: 'classic', title: 'Enter — отправить', hint: 'Shift+Enter — новая строка' },
+  { id: 'remotellm', title: 'Enter — новая строка', hint: 'Ctrl+Enter или ⌘+Enter — отправить' },
+];
+
+/** Отправка с клавиатуры, отдельно в каждом браузере. Умолчание зависит от устройства (messageKeys.ts). */
 function MessageKeySettings() {
   const [scheme, setScheme] = useState(messageKeys);
   return (
-    <fieldset class="message-keys">
-      <legend>Отправка сообщений</legend>
-      {(['classic', 'remotellm'] as const).map(value => (
-        <label key={value}>
-          <input type="radio" name="messageKeys" checked={scheme === value}
-            onChange={() => { saveMessageKeys(value); setScheme(value); }} />
-          <span>
-            <span class="choice__title">{value === 'classic' ? 'Классическая' : 'RemoteLLM'}</span>
-            <span class="choice__hint">{value === 'classic'
-              ? 'Enter — отправить, Shift+Enter — новая строка'
-              : 'Ctrl+Enter или ⌘+Enter — отправить, Enter — новая строка'}</span>
-          </span>
-        </label>
-      ))}
-    </fieldset>
+    <div class="group">
+      <span class="group__title">Отправка сообщений · в этом браузере</span>
+      <div class="choice-list" role="radiogroup" aria-label="Отправка сообщений">
+        {MESSAGE_KEYS.map((o) => (
+          <button key={o.id} type="button" role="radio" aria-checked={scheme === o.id}
+            class={`choice choice--compact${scheme === o.id ? ' choice--on' : ''}`}
+            onClick={() => { saveMessageKeys(o.id); setScheme(o.id); }}>
+            <span class="choice__radio" aria-hidden="true" />
+            <span class="choice__body">
+              <span class="choice__title">{o.title}</span>
+              <span class="choice__hint">{o.hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

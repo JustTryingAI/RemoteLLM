@@ -3,8 +3,9 @@ const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 
-async function test(browser, engine, width) {
-  const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:'block'})
+async function test(browser, engine, width, touch) {
+  // touch — телефон (pointer: coarse): без выбора Enter переносит строку. На компьютере — отправляет.
+  const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:'block',hasTouch:touch,isMobile:touch})
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', err => errors.push(err.message))
@@ -70,27 +71,29 @@ async function test(browser, engine, width) {
     await page.waitForFunction(()=>document.querySelector('textarea')?.value==='')
     assert.deepEqual(sent.slice(n),[text+'\nOK'])
   }
-  await check('chat/a',false)
-  await check('new/p0',false)
+  const byDefault = !touch
+  await check('chat/a',byDefault)
+  await check('new/p0',byDefault)
   await settings()
-  const classic = page.getByRole('radio',{name:/Классическая/})
-  await classic.check()
+  const option = classic => page.getByRole('radio',{name:classic?/^Enter — отправить/:/^Enter — новая строка/})
+  assert.equal(await option(byDefault).getAttribute('aria-checked'),'true')
+  await option(!byDefault).click()
   await page.reload()
-  await check('chat/a',true)
-  await check('new/p0',true)
+  await check('chat/a',!byDefault)
+  await check('new/p0',!byDefault)
   await settings()
-  await page.getByRole('radio',{name:/RemoteLLM/}).check()
+  await option(byDefault).click()
   await page.reload()
-  await check('chat/a',false)
+  await check('chat/a',byDefault)
   assert.deepEqual(errors,[])
-  console.log(engine,width,'OK')
+  console.log(engine,width,touch?'touch':'mouse','OK')
   await page.close()
 }
 ;(async()=>{
   const browser = await chromium.launch({channel:'chrome'})
   try {
-    for (const [engine,width] of [['codex',390],['claude',320],['claude',1280],['codex',1440]]) {
-      await test(browser,engine,width)
+    for (const [engine,width,touch] of [['codex',390,true],['claude',320,true],['claude',1280,false],['codex',1440,false]]) {
+      await test(browser,engine,width,touch)
     }
   } finally { await browser.close() }
 })().catch(err=>{console.error(err);process.exitCode=1})

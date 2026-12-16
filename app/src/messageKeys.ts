@@ -1,8 +1,14 @@
 const KEY = 'remotellm.messageKeys';
 export type MessageKeys = 'classic' | 'remotellm';
 
+/**
+ * Без явного выбора: на телефоне и планшете Enter переносит строку
+ * (на экранной клавиатуре нет Shift+Enter), на компьютере — отправляет.
+ */
 export function messageKeys(): MessageKeys {
-  return localStorage.getItem(KEY) === 'classic' ? 'classic' : 'remotellm';
+  const saved = localStorage.getItem(KEY);
+  if (saved === 'classic' || saved === 'remotellm') return saved;
+  return matchMedia('(pointer: coarse)').matches ? 'remotellm' : 'classic';
 }
 
 export function saveMessageKeys(value: MessageKeys) {

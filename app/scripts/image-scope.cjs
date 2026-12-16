@@ -54,7 +54,7 @@ async function run() {
         await scope.waitFor()
       }
       const current = async () => (await scope.getAttribute('aria-label')).match(/: (.+)\. Изменить$/)[1]
-      const toggle = page.getByRole('switch')
+      const toggle = page.getByRole('switch', { name: 'Показывать изображения, которые смотрит агент' })
       async function open() {
         await page.goto(url + '/')
         await page.getByRole('button',{name:'Ещё',exact:true}).tap()
@@ -67,7 +67,7 @@ async function run() {
           action()
         ])
         assert.equal(response.status(),200)
-        await page.waitForFunction(()=>!document.querySelector('[role=switch]').disabled)
+        await page.waitForFunction(()=>!document.querySelector('[role=switch][aria-label^="Показывать изображения"]').disabled)
       }
       await open()
       assert.equal(await current(),label.current)
