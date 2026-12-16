@@ -4,6 +4,7 @@ import { ContextDial } from './ContextDial';
 import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { onMessageKey } from '../messageKeys';
+import { useMessageDraft } from '../messageDraft';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
 import { cost } from '../format';
@@ -19,7 +20,6 @@ import { PermissionCard } from './Permission';
 
 // Допуск на округление при масштабировании страницы.
 const NEAR_BOTTOM_PX = 2;
-const draftKey = (id: string) => `remotellm.draft.${id}`;
 
 function ChatMenu({
   chat,
@@ -258,11 +258,10 @@ function ChatMenu({
 
 function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onSent?: () => void }) {
   const agent = useAgent(chat);
-  const [text, setText] = useState(() => localStorage.getItem(draftKey(chat.id)) ?? '');
-  const [sending, setSending] = useState(false);
+  const draft = useMessageDraft(chat.id);
+  const { text, setText, sending, ref } = draft;
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
-  const ref = useRef<HTMLTextAreaElement>(null);
   const working = chat.status === 'working' || chat.status === 'waiting';
   const files = useAttachments(chat.id);
   const hasDraft = !!text.trim() || files.items.length > 0;
@@ -272,13 +271,8 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
 
   // Одна кнопка справа: пока агент работает и поле пустое — это «Стоп»,
   // как только что-то набрано — «Отправить».
-  const showStop = working && !hasDraft && !files.busy;
+  const showStop = working && !sending && !hasDraft && !files.busy;
   const sendLabel = steering ? 'Скорректировать' : working ? 'Поставить в очередь' : 'Отправить';
-
-  useEffect(() => {
-    if (text) localStorage.setItem(draftKey(chat.id), text);
-    else localStorage.removeItem(draftKey(chat.id));
-  }, [text, chat.id]);
 
   useEffect(() => {
     if (!working) setStopping(false);
@@ -307,17 +301,16 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   async function send() {
     const value = text.trim();
     if (!canSend) return;
-    setSending(true);
+    draft.begin();
     setError('');
     try {
       await actions.send(chat.id, value, files.uploads, steering ? chat.steerTarget : undefined);
       onSent?.();
-      setText(''); // очищаем только после того, как компьютер принял
+      draft.finish(true);
       files.clear();
     } catch (err) {
+      draft.finish(false);
       setError(`Не удалось отправить: ${err instanceof Error ? err.message : err}. Текст и картинки сохранены.`);
-    } finally {
-      setSending(false);
     }
   }
 
@@ -354,7 +347,6 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
             ref={ref}
             class="composer__input"
             rows={1}
-            disabled={sending}
             placeholder={steering ? 'Скорректировать…' : working ? 'В очередь…' : 'Следующая задача…'}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
@@ -362,7 +354,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
               const pasted = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
               if (pasted.length) {
                 e.preventDefault();
-                void files.add(pasted);
+                if (!sending) void files.add(pasted);
               }
             }}
             onKeyDown={e => onMessageKey(e, send)}
@@ -376,6 +368,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
           aria-label={showStop ? (stopping ? 'Останавливаем' : 'Стоп') : sendLabel}
           title={showStop ? 'Стоп' : sendLabel}
           disabled={showStop ? stopping || offline : !canSend}
+          onPointerDown={e => { if (!showStop && e.button === 0) e.preventDefault(); }}
           onClick={showStop ? stop : send}
         >
           {showStop ? (

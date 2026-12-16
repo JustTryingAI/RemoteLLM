@@ -1,4 +1,5 @@
 import { onMessageKey } from '../messageKeys';
+import { useMessageDraft } from '../messageDraft';
 import { useEffect, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { byRecentUse } from '../projects';
@@ -9,7 +10,6 @@ import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar, dismi
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
 
-const DRAFT = 'remotellm.draft.new';
 const LAST_PROJECT = 'remotellm.lastProject';
 const LAST_MODEL = 'remotellm.lastModel';
 const LAST_EFFORT = 'remotellm.lastEffort';
@@ -47,7 +47,8 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
   const [mode, setMode] = useState<PermissionMode>(() => lastMode(agent));
   useEffect(() => setMode(lastMode(agent)), [agent.id, agent.defaultMode]);
-  const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? '');
+  const draft = useMessageDraft();
+  const { text, setText, sending: busy } = draft;
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
   const [model, setModel] = useState(() => localStorage.getItem(modelKey(LAST_MODEL, agent.id)) ?? '');
   const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(modelKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
@@ -56,21 +57,15 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const files = useAttachments();
   useEffect(() => void actions.models().then(setModels, () => undefined), []);
   const [pickProject, setPickProject] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const offline = conn !== 'online';
 
-  useEffect(() => {
-    if (text) localStorage.setItem(DRAFT, text);
-    else localStorage.removeItem(DRAFT);
-  }, [text]);
-
   async function start(e: Event) {
     e.preventDefault();
     if (busy || !project || (!text.trim() && !files.items.length) || offline || files.busy) return;
-    setBusy(true);
+    draft.begin();
     setError('');
     try {
       localStorage.setItem(LAST_PROJECT, project.id);
@@ -82,12 +77,12 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         autoEngine: automatic ? agent.id : undefined,
         fullAccess: automatic && autoFor?.full,
       });
-      localStorage.removeItem(DRAFT);
+      draft.finish(true, chat.id);
       files.clear();
-      go({ name: 'chat', id: chat.id }, true);
+      if (draft.ref.current) go({ name: 'chat', id: chat.id }, true);
     } catch {
       setError('Не удалось создать чат. Задача сохранена, попробуйте ещё раз');
-      setBusy(false);
+      draft.finish(false);
     }
   }
 
@@ -163,6 +158,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         <label class="group">
           <span class="group__title">Первая задача</span>
           <textarea
+            ref={draft.ref}
             class="input textarea"
             rows={5}
             onKeyDown={e => {
@@ -176,13 +172,13 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
               const pasted = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
               if (pasted.length) {
                 e.preventDefault();
-                void files.add(pasted);
+                if (!busy) void files.add(pasted);
               }
             }}
           />
         </label>
         <div class="attach-row">
-          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline} count={files.items.length} />
+          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline || busy} count={files.items.length} />
           <span class="hint">{files.items.length ? `Картинок: ${files.items.length}` : 'Прикрепить картинку'}</span>
         </div>
         <AttachmentStrip items={files.items} busy={files.busy} onRemove={files.remove} />
@@ -211,6 +207,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         <button
           class="btn btn--primary btn--block"
           type="submit"
+          onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
           disabled={busy || !project || (!text.trim() && !files.items.length) || offline || files.busy}
         >
           {busy ? 'Создаём…' : 'Создать чат и отправить'}
