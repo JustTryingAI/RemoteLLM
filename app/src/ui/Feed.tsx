@@ -93,30 +93,21 @@ function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boo
   );
 }
 
-const TextMessage = memo(function TextMessage({ text, at, mine = false, cursor }: {
-  text: string; at?: string; mine?: boolean; cursor?: boolean;
-}) {
+const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string; cursor?: boolean }) {
   return (
-    <div class={mine ? 'message-line message-line--me' : 'message-line'}>
-      {mine ? (
-        <div class="bubble bubble--me">{text}</div>
-      ) : (
-        <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
-          <div class="prose" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
-          {cursor && <span class="stream__cursor" aria-hidden="true" />}
-        </div>
-      )}
-      <MessageTools text={text} at={at} mine={mine} />
+    <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
+      <div class="prose" dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />
+      {cursor && <span class="stream__cursor" aria-hidden="true" />}
     </div>
   );
 });
 
 /** Ответ Claude и картинки, пути к которым он упомянул. */
-function AssistantItem({ chatId, text, at }: { chatId: string; text: string; at: string }) {
+function AssistantItem({ chatId, text }: { chatId: string; text: string }) {
   const images = useMemo(() => imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text]);
   return (
     <>
-      <TextMessage text={text} at={at} />
+      <ClaudeBubble text={text} />
       <ImageStrip items={images} hideMissing />
     </>
   );
@@ -483,13 +474,18 @@ export function Feed(props: {
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
-                {item.entry.text && <TextMessage mine text={item.entry.text} at={item.entry.at} />}
+                {item.entry.text && (
+                  <div class="message-line message-line--me">
+                    <div class="bubble bubble--me">{item.entry.text}</div>
+                    <MessageTools mine text={item.entry.text} at={item.entry.at} />
+                  </div>
+                )}
               </>
             );
             break;
           case 'assistant':
-            body = item === pending ? <TextMessage text={item.entry.text} cursor />
-              : <AssistantItem chatId={props.chatId} text={item.entry.text} at={item.entry.at} />;
+            body = item === pending ? <ClaudeBubble text={item.entry.text} cursor />
+              : <AssistantItem chatId={props.chatId} text={item.entry.text} />;
             break;
           case 'actions':
             body = (
@@ -527,7 +523,12 @@ export function Feed(props: {
         return (
           <Fragment key={item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
             {datePill}
-            {body}
+            {item.type === 'assistant' ? (
+              <div class="message-line">
+                {body}
+                <MessageTools mine={false} text={item.entry.text} at={item.entry.at} />
+              </div>
+            ) : body}
             {canContinue && item === lastItem && <ContinueButton onContinue={props.onContinue!} />}
           </Fragment>
         );

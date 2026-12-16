@@ -597,6 +597,8 @@ a { color: inherit; }
   --side: 46px; --copy: 32px;
   display: flex; align-items: stretch; min-width: 0;
 }
+.message-line:not(.message-line--me) { flex-wrap: wrap; }
+.message-line > .thumbs { order: 1; flex-basis: 100%; }
 .message-line--me { flex-direction: row-reverse; }
 .message-line .bubble { min-width: 0; max-width: min(88%, calc(100% - var(--side))); }
 .message-line .bubble--wide { max-width: calc(100% - var(--side)); }
