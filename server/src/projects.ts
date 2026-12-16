@@ -29,7 +29,7 @@ const norm = (p: string) => p.toLowerCase().replace(/[\\/]+$/, '');
 const inside = (p: string, root: string) => norm(p).startsWith(norm(root) + path.sep.toLowerCase());
 
 /**
- * Проекты, в которых ты уже запускал агента на ноутбуке, — только внутри autoProjectRoots
+ * Проекты, в которых ты уже запускал агента на компьютере, — только внутри autoProjectRoots
  * (по умолчанию — папка, где лежит RemoteLLM). Свежие сверху.
  * id стабилен: это путь от корня, поэтому чаты не теряют проект между перезапусками.
  */

@@ -171,7 +171,7 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
       handler: () => runtime.agentOf(),
     },
     {
-      // Какие папки доступны и откуда они взялись. Меняются только в config.json на ноутбуке.
+      // Какие папки доступны и откуда они взялись. Меняются только в config.json на компьютере.
       method: 'GET',
       pattern: /^\/api\/folders$/,
       handler: () => {

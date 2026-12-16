@@ -41,7 +41,7 @@ async function request<T>(method: string, path: string, body?: unknown, tok = to
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, 'Нет связи с ноутбуком');
+    throw new ApiError(0, 'Нет связи с компьютером');
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText);
@@ -105,7 +105,7 @@ export const api = {
 
 /** Адрес картинки из хранилища чатов (то, что прислал ты или прочитал Claude). */
 export const mediaUrl = (id: string) => `/api/media/${encodeURIComponent(id)}`;
-/** Адрес картинки с диска ноутбука: путь абсолютный или от папки проекта. */
+/** Адрес картинки с диска компьютера: путь абсолютный или от папки проекта. */
 export const fileImageUrl = (chatId: string, path: string) => `/api/chats/${chatId}/image?path=${encodeURIComponent(path)}`;
 
 const blobs = new Map<string, Promise<string>>();

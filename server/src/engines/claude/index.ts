@@ -49,7 +49,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 
 const SCOPE_TEXT: Record<string, string> = {
   session: 'до конца этой сессии',
-  localSettings: 'в этом проекте, только на этом ноутбуке',
+  localSettings: 'в этом проекте, только на этом компьютере',
   projectSettings: 'в этом проекте',
   userSettings: 'во всех проектах',
   cliArg: 'для этого запуска',

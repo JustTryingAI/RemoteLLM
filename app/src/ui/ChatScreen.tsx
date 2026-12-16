@@ -216,7 +216,7 @@ function ChatMenu({
           <Icon name="restore" />
           <span class="menu__text">
             Обновить чат
-            <span class="menu__hint">Заново загрузить историю с ноутбука</span>
+            <span class="menu__hint">Заново загрузить историю с компьютера</span>
           </span>
         </button>
         {error && view === 'menu' && (
@@ -298,7 +298,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
     try {
       await actions.send(chat.id, value, files.uploads, steering ? chat.steerTarget : undefined);
       onSent?.();
-      setText(''); // очищаем только после того, как ноутбук принял
+      setText(''); // очищаем только после того, как компьютер принял
       files.clear();
     } catch (err) {
       setError(`Не удалось отправить: ${err instanceof Error ? err.message : err}. Текст и картинки сохранены.`);
@@ -490,7 +490,7 @@ export function ChatScreen({ id }: { id: string }) {
     setNewCount(0);
     const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     autoScrolling.current = animate;
-    // Своё сообщение придёт с ноутбука чуть позже — его докрутит ResizeObserver.
+    // Своё сообщение придёт с компьютера чуть позже — его докрутит ResizeObserver.
     if (animate) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     else el.scrollTop = el.scrollHeight;
   }
@@ -561,7 +561,7 @@ export function ChatScreen({ id }: { id: string }) {
             <Empty title="Загружаем историю…" />
           ) : entries.length === 0 && !streaming && !working ? (
             <div class="feed__empty">
-              <Empty title="Задайте первую задачу" text={`${agent.name} выполнит её на вашем ноутбуке`} />
+              <Empty title="Задайте первую задачу" text={`${agent.name} выполнит её на вашем компьютере`} />
             </div>
           ) : (
             <Feed
