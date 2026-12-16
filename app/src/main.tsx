@@ -4,6 +4,7 @@ import { App } from './ui/App';
 import { boot } from './store';
 import './theme';
 import './styles.css';
+import './ui/workspace.css';
 
 // Вход по QR-коду: ссылка вида /#/connect/<токен>. Токен сохраняем и сразу убираем из адреса,
 // чтобы он не остался в истории и на экране.

@@ -34,8 +34,8 @@ async function test(browser, engine, width, touch) {
   const home = 'http://localhost:38941/#/'
   async function settings() {
     await page.goto(home)
-    await page.locator('.home__menu').click()
-    await page.getByRole('button',{name:'Настройки',exact:true}).click()
+    await page.locator(width >= 1200 ? '.rail-tools [title="Ещё"]' : '.home__menu').click()
+    await page.getByRole('dialog',{name:'Ещё'}).getByRole('button',{name:'Настройки',exact:true}).click()
   }
   const sent = []
   await page.route('**/api/chats',route=>{
@@ -79,11 +79,13 @@ async function test(browser, engine, width, touch) {
   assert.equal(await option(byDefault).getAttribute('aria-checked'),'true')
   await option(!byDefault).click()
   await page.reload()
+  await page.locator('.conn--online').first().waitFor({state:'attached'})
   await check('chat/a',!byDefault)
   await check('new/p0',!byDefault)
   await settings()
   await option(byDefault).click()
   await page.reload()
+  await page.locator('.conn--online').first().waitFor({state:'attached'})
   await check('chat/a',byDefault)
   assert.deepEqual(errors,[])
   console.log(engine,width,touch?'touch':'mouse','OK')
