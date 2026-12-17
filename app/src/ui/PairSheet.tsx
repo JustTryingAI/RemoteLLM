@@ -114,7 +114,7 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
             <>
               <div class="pair__qr" dangerouslySetInnerHTML={{ __html: svg }} />
               <p class="pair__timer" aria-live="off">
-                Код действует ещё 0:{String(left).padStart(2, '0')}
+                Код действует ещё {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
               </p>
             </>
           ) : (
