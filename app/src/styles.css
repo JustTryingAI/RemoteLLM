@@ -414,6 +414,8 @@ a { color: inherit; }
   display: flex; align-items: flex-end; justify-content: center;
   animation: fade var(--duration-normal) var(--ease);
 }
+/* Смена уровня внутри листа (меню → настройки, назад): лист не открывается заново, меняется содержимое. */
+.sheet-backdrop[data-continued], .sheet-backdrop[data-continued] > .sheet { animation: none; }
 .sheet {
   width: 100%; max-width: 640px; max-height: 88dvh; display: flex; flex-direction: column;
   background: var(--surface); border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
@@ -615,7 +617,8 @@ a { color: inherit; }
 .dial-settings { margin: 0; border: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
 .dial-settings legend { padding: 0 0 8px; font-size: var(--text-lg); font-weight: var(--weight-bold); }
 .dial-option { display: flex; align-items: center; gap: 12px; cursor: pointer; border-radius: var(--radius-sm); padding: 8px 12px; background: var(--surface-raised); }
-.dial-option:has(:checked) { background: var(--accent-soft); outline: 1px solid var(--accent); }
+/* Рамка внутри карточки: тело листа прокручивается и срезает всё, что выходит за край. */
+.dial-option:has(:checked) { background: var(--accent-soft); outline: 1px solid var(--accent); outline-offset: -1px; }
 .dial-option input { margin-left: auto; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
 .dial-preview { display: flex; gap: 6px; flex: none; min-width: 94px; }
 .dial-off, .dial-preview .context-ring { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }

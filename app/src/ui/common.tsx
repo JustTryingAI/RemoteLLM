@@ -278,12 +278,26 @@ export function dismissSheet(done: () => void) {
 
 export type SheetNavigation = { onClose: () => void; onBack?: () => void };
 
+// Preact снимает старый лист во время сравнения, а layout-эффекты нового запускает в том же
+// синхронном коммите. Флаг живёт до ближайшей микрозадачи и отличает подмену листа от открытия.
+let sheetJustClosed = false;
+
 export function Sheet(props: SheetNavigation & { title: string; children: ComponentChildren }) {
   // Escape и системная кнопка возвращают на уровень вверх. «Закрыть» убирает всю панель.
   useBackClose(props.onBack ?? props.onClose);
   const close = props.onClose;
+  const backdrop = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; start: number; height: number } | null>(null);
+
+  // Переход на соседний уровень (меню → настройки, назад) не гасит затемнение и не открывает лист заново.
+  useLayoutEffect(() => {
+    if (sheetJustClosed) backdrop.current!.dataset.continued = 'true';
+    return () => {
+      sheetJustClosed = true;
+      queueMicrotask(() => { sheetJustClosed = false; });
+    };
+  }, []);
 
   function begin(e: PointerEvent) {
     const sheet = panel.current!;
@@ -316,7 +330,7 @@ export function Sheet(props: SheetNavigation & { title: string; children: Compon
   }
 
   return (
-    <div class="sheet-backdrop" onClick={close}>
+    <div ref={backdrop} class="sheet-backdrop" onClick={close}>
       <div ref={panel} class="sheet" role="dialog" aria-modal="true" aria-label={props.title} onClick={(e) => e.stopPropagation()}>
         <div class="sheet__handle" onPointerDown={begin} onPointerMove={move}
           onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
