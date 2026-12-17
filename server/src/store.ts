@@ -313,6 +313,34 @@ export class Store {
     return out;
   }
 
+  /**
+   * Порция ленты с конца: последние limit записей с seq в (after, before). Файл идёт по seq,
+   * поэтому разбираем его с хвоста и останавливаемся, как только набрали нужное.
+   * Окно расширяется назад, пока в него не попадут все записи-запросы из keep:
+   * карточка ожидающего разрешения должна найтись, даже если запрос был давно.
+   */
+  page(chatId: string, { after = 0, before = Infinity, limit, keep = [] }: {
+    after?: number;
+    before?: number;
+    limit: number;
+    keep?: readonly string[];
+  }): StoredEntry[] {
+    const file = this.entriesFile(chatId);
+    if (!existsSync(file)) return [];
+    const lines = readFileSync(file, 'utf8').split('\n');
+    const missing = new Set(keep);
+    const out: StoredEntry[] = [];
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].trim()) continue;
+      const entry = JSON.parse(lines[i]) as StoredEntry;
+      if (entry.seq >= before) continue;
+      if (entry.seq <= after || (out.length >= limit && !missing.size)) break;
+      out.push(entry);
+      if (entry.kind === 'permission') missing.delete(entry.requestId);
+    }
+    return out.reverse();
+  }
+
   private entriesFile(chatId: string): string {
     return path.join(this.entriesDir, `${chatId}.jsonl`);
   }

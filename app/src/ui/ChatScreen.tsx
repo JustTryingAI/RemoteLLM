@@ -441,6 +441,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
 }) {
   const chat = useApp((s) => s.chats[id]);
   const entries = useApp((s) => s.entries[id]);
+  const older = useApp((s) => s.older[id]);
   const streaming = useApp((s) => s.streaming[id]);
   const activity = useApp((s) => s.activity[id] ?? null);
   const conn = useApp((s) => s.conn);
@@ -460,6 +461,9 @@ export function ChatScreen({ id, listHidden, toggleList }: {
   const lastWidth = useRef(0);
   const lastTop = useRef(0);
   const anchor = useRef<ReturnType<typeof readingPosition>>(null);
+  // Что ты читал перед вставкой ранних записей сверху.
+  const restore = useRef<{ item: Element | null; offset: number; fromBottom: number } | null>(null);
+  // Последний seq, который ты видел внизу: новые записи считаем по seq, ведь лента растёт и сверху.
   const seen = useRef(0);
   const offline = conn !== 'online';
 
@@ -468,7 +472,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     actions.openChat(id).catch((err) => setLoadError(err.message));
   }, [id, conn === 'online']);
 
-  const count = entries?.length ?? 0;
+  const lastSeq = entries?.length ? entries[entries.length - 1].seq : 0;
+  const firstSeq = entries?.length ? entries[0].seq : 0;
 
   // Автоскролл, только если ты внизу; иначе — кнопка «Новые записи».
   useLayoutEffect(() => {
@@ -476,23 +481,55 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     if (!el) return;
     if (stick.current) {
       el.scrollTop = el.scrollHeight;
-      seen.current = count;
+      seen.current = lastSeq;
       setNewCount(0);
-    } else if (count > seen.current) {
-      setNewCount(count - seen.current);
+    } else if (lastSeq > seen.current) {
+      setNewCount(lastSeq - seen.current);
     }
-  }, [count, streaming, chat?.pendingPermissions.length]);
+  }, [lastSeq, streaming, chat?.pendingPermissions.length]);
 
   useEffect(() => {
     setPaused(false);
     stick.current = true;
     seen.current = 0;
+    // Ушёл из чата — в памяти остаётся только последняя порция ленты.
+    return () => actions.closeChat(id);
   }, [id]);
+
+  // Ранние записи вставили сверху: возвращаем на экран то, что ты читал.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const saved = restore.current;
+    restore.current = null;
+    if (!el || !saved) return;
+    if (stick.current) el.scrollTop = el.scrollHeight;
+    else if (saved.item && el.contains(saved.item)) {
+      el.scrollTop += saved.item.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset;
+    } else el.scrollTop = el.scrollHeight - saved.fromBottom;
+  }, [firstSeq]);
+
+  // Вызывается прямо перед вставкой ранних записей. Дату над первой записью при вставке
+  // могут убрать, поэтому держимся за следующий под ней элемент.
+  function keepPosition() {
+    const el = scrollRef.current;
+    if (!el) return;
+    let item = stick.current ? null : readingPosition(el)?.item ?? null;
+    while (item?.classList.contains('feed__day')) item = item.nextElementSibling;
+    const offset = item ? item.getBoundingClientRect().top - el.getBoundingClientRect().top : 0;
+    restore.current = { item, offset, fromBottom: el.scrollHeight - el.scrollTop };
+  }
+
+  // До верха меньше экрана (или лента короче экрана) — заранее грузим, что было раньше.
+  function loadOlderNearTop() {
+    const el = scrollRef.current;
+    if (el && older === 'more' && !offline && el.scrollTop < el.clientHeight) void actions.loadOlder(id, keepPosition);
+  }
+  useEffect(loadOlderNearTop, [id, firstSeq, older, offline]);
 
   // Непрочитанное снимаем, когда конец ленты действительно виден.
   useEffect(() => {
     if (chat?.unread && stick.current && document.visibilityState === 'visible' && entries) void actions.markRead(id);
-  }, [chat?.unread, count, newCount]);
+  }, [chat?.unread, lastSeq, newCount]);
 
   // Лента меняет высоту без новой записи: догрузились картинки, появилось «пишет…»,
   // открылась/закрылась клавиатура, выросло поле ввода. Если ты внизу — остаёмся внизу.
@@ -560,8 +597,9 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     if (stick.current !== near) setPaused(!near);
     stick.current = near;
     anchor.current = near ? null : readingPosition(el);
+    loadOlderNearTop();
     if (near) {
-      seen.current = count;
+      seen.current = lastSeq;
       setNewCount(0);
       if (chat?.unread) void actions.markRead(id);
     }
@@ -579,7 +617,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     if (!el) return;
     setPaused(false);
     stick.current = true;
-    seen.current = count;
+    seen.current = lastSeq;
     setNewCount(0);
     const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     autoScrolling.current = animate;
@@ -663,6 +701,20 @@ export function ChatScreen({ id, listHidden, toggleList }: {
             if (e.deltaY < -Math.abs(e.deltaX) && e.currentTarget.scrollTop > 0) pauseFollow();
           }}
         >
+          {older && entries && !loadError && (
+            <div class="feed__older" role="status">
+              {older === 'error' ? (
+                <>
+                  <span>{t('chatScreen.olderFailed')}</span>
+                  <button type="button" class="btn btn--small" onClick={() => void actions.loadOlder(id, keepPosition)}>
+                    {t('common.retry')}
+                  </button>
+                </>
+              ) : (
+                <span class="spinner" style={{ width: 18, height: 18 }} aria-label={t('chatScreen.loadingOlder')} />
+              )}
+            </div>
+          )}
           {loadError ? (
             <Empty title={t('chatScreen.loadFailed')} text={loadError}>
               <button class="btn" onClick={() => actions.openChat(id).then(() => setLoadError(''), (e) => setLoadError(e.message))}>

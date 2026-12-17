@@ -62,6 +62,8 @@ export default {
   'chatScreen.compacting': 'сжимаю контекст…',
   'chatScreen.loadFailed': 'Не удалось загрузить историю',
   'chatScreen.loadingHistory': 'Загружаем историю…',
+  'chatScreen.loadingOlder': 'Загружаем более ранние сообщения…',
+  'chatScreen.olderFailed': 'Не удалось загрузить ранние сообщения',
   'chatScreen.firstTask': 'Задайте первую задачу',
   'chatScreen.firstTaskHint': '{agent} выполнит её на вашем компьютере',
   'chatScreen.newEntries': '↓ Новые записи · {count}',

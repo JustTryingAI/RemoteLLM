@@ -440,8 +440,20 @@ export function Feed(props: {
   useEffect(limitSelectAllToMessage, [props.chatId]);
   const previews = useApp(s => s.codexImagePreviews);
   // Пока настройка не загрузилась, показываем картинки, как по умолчанию на сервере.
-  const items: FeedItem[] = buildFeed(props.entries, agent.id === 'codex' ? previews !== false : undefined);
-  const lastUser = [...props.entries].reverse().find((e) => e.kind === 'user') as Extract<StoredEntry, { kind: 'user' }> | undefined;
+  const codexPreviews = agent.id === 'codex' ? previews !== false : undefined;
+  // Ленту пересобираем, только когда изменились записи: фрагменты ответа приходят часто.
+  const built = useMemo(() => buildFeed(props.entries, codexPreviews), [props.entries, codexPreviews]);
+  const items: FeedItem[] = props.streaming ? built.slice() : built;
+  const lastUser = useMemo(() => {
+    for (let i = props.entries.length - 1; i >= 0; i--) {
+      const e = props.entries[i];
+      if (e.kind === 'user') return e;
+    }
+  }, [props.entries]);
+  // Ключ ответа — его номер от первой записи, с которой чат открыли: ранние записи,
+  // вставленные сверху, получают отрицательные номера и не сдвигают ключи показанных ответов.
+  const pivot = useRef({ chat: '', seq: 0 });
+  if (pivot.current.chat !== props.chatId) pivot.current = { chat: props.chatId, seq: props.entries[0]?.seq ?? 0 };
   const lastItem = items[items.length - 1];
   // Последняя группа действий, пока Claude работает и ещё не пишет текст, сама
   // показывает крутилку — отдельное «Claude пишет…» под ней не нужно.
@@ -474,13 +486,14 @@ export function Feed(props: {
   } : undefined;
   if (pending) placeReply(items, pending);
   let answer = 0;
+  for (const item of items) if (item.type === 'assistant' && item !== pending && item.entry.seq < pivot.current.seq) answer--;
   let prevDay = '';
   return (
     <div class="feed" onClick={openInlineImage}>
       {items.map((item) => {
         const at = itemAt(item);
         const day = new Date(at).toDateString();
-        const datePill = item !== pending && day !== prevDay ? <div class="pill-note">{dayLabel(at)}</div> : null;
+        const datePill = item !== pending && day !== prevDay ? <div class="pill-note feed__day">{dayLabel(at)}</div> : null;
         if (item !== pending) prevDay = day;
         let body;
         switch (item.type) {

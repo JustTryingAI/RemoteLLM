@@ -19,6 +19,8 @@ const MAX_MESSAGE_BODY = 70 * 1024 * 1024;
 const MAX_IMAGES = 6;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT = 100_000;
+/** Больше записей за раз ленте не отдаём, сколько бы ни попросили. */
+const MAX_PAGE = 1000;
 
 /** Ответ-картинка вместо JSON. */
 class ImageReply {
@@ -265,8 +267,16 @@ export function createApi(
       pattern: /^\/api\/chats\/([\w-]+)\/entries$/,
       handler: ({ params, url }) => {
         runtime.chat(params[0]);
-        const after = Number(url.searchParams.get('after') ?? 0) || 0;
-        return store.entries(params[0], after);
+        const num = (name: string) => Math.max(0, Math.floor(Number(url.searchParams.get(name)) || 0));
+        const after = num('after');
+        const limit = Math.min(num('limit'), MAX_PAGE);
+        // Без limit — вся лента после after, как раньше (старые версии приложения).
+        if (!limit) return store.entries(params[0], after);
+        // before — догрузка ранних записей. Последняя порция всегда включает ожидающие запросы разрешения.
+        const before = num('before');
+        return before
+          ? store.page(params[0], { after, before, limit })
+          : store.page(params[0], { after, limit, keep: runtime.pendingFor(params[0]) });
       },
     },
     {

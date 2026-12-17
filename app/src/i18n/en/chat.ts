@@ -60,6 +60,8 @@ export default {
   'chatScreen.compacting': 'compacting context…',
   'chatScreen.loadFailed': "Couldn't load the history",
   'chatScreen.loadingHistory': 'Loading history…',
+  'chatScreen.loadingOlder': 'Loading earlier messages…',
+  'chatScreen.olderFailed': "Couldn't load earlier messages",
   'chatScreen.firstTask': 'Give the first task',
   'chatScreen.firstTaskHint': '{agent} will do it on your computer',
   'chatScreen.newEntries': '↓ New entries · {count}',

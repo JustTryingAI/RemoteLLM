@@ -97,7 +97,16 @@ export const api = {
       unread: false;
     }>,
   ) => request<Chat>('PATCH', `/api/chats/${id}`, patch),
-  entries: (id: string, after = 0) => request<StoredEntry[]>('GET', `/api/chats/${id}/entries?after=${after}`),
+  /**
+   * Порция ленты: последние limit записей после after (и до before). Если новых больше limit,
+   * приходят только последние — в начале будет разрыв. Старый сервер limit не знает и отдаёт всё.
+   */
+  entries: (id: string, q: { limit: number; after?: number; before?: number }) => {
+    const params = new URLSearchParams({ limit: String(q.limit) });
+    if (q.after) params.set('after', String(q.after));
+    if (q.before) params.set('before', String(q.before));
+    return request<StoredEntry[]>('GET', `/api/chats/${id}/entries?${params}`);
+  },
   send: (id: string, text: string, images: ImageUpload[] = [], steerTarget?: string) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/messages`, { text, images: images.length ? images : undefined, steerTarget }),
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),

@@ -12,8 +12,10 @@ export type State = {
   conn: ConnState;
   projects: Project[];
   chats: Record<string, Chat>;
-  /** Лента чата — загружается, когда чат открыли. */
+  /** Лента чата — загружается, когда чат открыли: последняя порция и то, что догрузили выше. */
   entries: Record<string, StoredEntry[] | undefined>;
+  /** Есть ли на сервере записи раньше загруженных: more — есть, loading — грузятся, error — не загрузились. */
+  older: Record<string, 'more' | 'loading' | 'error' | undefined>;
   /** Текст ответа, который агент набирает прямо сейчас. */
   streaming: Record<string, { text: string; startedAfterSeq?: number } | undefined>;
   /** Служебная активность, например «compacting». */
@@ -47,6 +49,7 @@ let state: State = {
   projects: [],
   chats: {},
   entries: {},
+  older: {},
   streaming: {},
   activity: {},
   loaded: false,
@@ -156,7 +159,7 @@ export function logout(): void {
   clearAttachmentDrafts();
   limitsByAgent.clear();
   token.clear();
-  set({ conn: 'offline', chats: {}, entries: {}, streaming: {}, activity: {}, loaded: false });
+  set({ conn: 'offline', chats: {}, entries: {}, older: {}, streaming: {}, activity: {}, loaded: false });
 }
 
 async function loadAll(): Promise<void> {
@@ -177,6 +180,17 @@ async function loadAll(): Promise<void> {
   for (const id of Object.keys(state.entries)) void syncEntries(id);
 }
 
+/** Записей в одной порции ленты: столько грузим при открытии чата и при прокрутке вверх. */
+const PAGE = 200;
+
+/** Записи чата идут с seq 1 подряд: если окно начинается позже, выше есть ещё. */
+function withWindow(s: State, chatId: string, list: StoredEntry[]): Partial<State> {
+  return {
+    entries: { ...s.entries, [chatId]: list },
+    older: { ...s.older, [chatId]: list.length && list[0].seq > 1 ? 'more' : undefined },
+  };
+}
+
 /** Догрузить записи после последней известной (после переподключения или пропуска). */
 const syncing = new Set<string>();
 async function syncEntries(chatId: string): Promise<void> {
@@ -185,12 +199,15 @@ async function syncEntries(chatId: string): Promise<void> {
   try {
     const have = state.entries[chatId] ?? [];
     const after = have.length ? have[have.length - 1].seq : 0;
-    const fresh = await api.entries(chatId, after);
+    const fresh = await api.entries(chatId, { after, limit: PAGE });
     if (!fresh.length && state.entries[chatId]) return;
     set((s) => {
       const cur = s.entries[chatId] ?? [];
       const last = cur.length ? cur[cur.length - 1].seq : 0;
-      return { entries: { ...s.entries, [chatId]: cur.concat(fresh.filter((e) => e.seq > last)) } };
+      const tail = fresh.filter((e) => e.seq > last);
+      // Пропущено больше порции — склеить не с чем: лента начинается заново с последних записей.
+      if (!cur.length || (tail.length && tail[0].seq > last + 1)) return withWindow(s, chatId, fresh);
+      return { entries: { ...s.entries, [chatId]: cur.concat(tail) } };
     });
   } finally {
     syncing.delete(chatId);
@@ -306,18 +323,54 @@ export const actions = {
   openChat: async (chatId: string) => {
     if (state.demo) return;
     if (!state.entries[chatId]) {
-      const all = await api.entries(chatId);
-      set((s) => ({ entries: { ...s.entries, [chatId]: all } }));
+      const page = await api.entries(chatId, { limit: PAGE });
+      set((s) => withWindow(s, chatId, page));
     } else {
       await syncEntries(chatId);
     }
   },
-  /** Заново загрузить чат и всю его ленту (если что-то выглядит застрявшим). */
+  /**
+   * Чат закрыли: в памяти оставляем последнюю порцию, чтобы следующее открытие не рисовало
+   * всю прочитанную историю. Ожидающие запросы разрешения остаются в окне.
+   */
+  closeChat: (chatId: string) => {
+    const cur = state.entries[chatId];
+    if (state.demo || !cur || cur.length <= PAGE) return;
+    const pending = new Set(state.chats[chatId]?.pendingPermissions);
+    const ask = pending.size ? cur.findIndex((e) => e.kind === 'permission' && pending.has(e.requestId)) : -1;
+    const cut = ask >= 0 ? Math.min(ask, cur.length - PAGE) : cur.length - PAGE;
+    set((s) => withWindow(s, chatId, cur.slice(cut)));
+  },
+  /**
+   * Догрузить порцию записей раньше загруженных. beforeApply вызывается прямо перед вставкой:
+   * лента запоминает, что ты читаешь, чтобы после вставки сверху оно осталось на месте.
+   */
+  loadOlder: async (chatId: string, beforeApply?: () => void) => {
+    const cur = state.entries[chatId];
+    const status = state.older[chatId];
+    if (state.demo || !cur?.length || (status !== 'more' && status !== 'error')) return;
+    const before = cur[0].seq;
+    set((s) => ({ older: { ...s.older, [chatId]: 'loading' } }));
+    try {
+      const page = await api.entries(chatId, { before, limit: PAGE });
+      // Пока ждали, ленту перезагрузили или обрезали — у неё уже своё «есть ли выше».
+      if (state.entries[chatId]?.[0]?.seq !== before) return;
+      const earlier = page.filter((e) => e.seq < before);
+      beforeApply?.();
+      set((s) => ({
+        entries: { ...s.entries, [chatId]: earlier.concat(s.entries[chatId]!) },
+        older: { ...s.older, [chatId]: earlier.length && earlier[0].seq > 1 ? 'more' : undefined },
+      }));
+    } catch {
+      if (state.older[chatId] === 'loading') set((s) => ({ older: { ...s.older, [chatId]: 'error' } }));
+    }
+  },
+  /** Заново загрузить чат и последнюю порцию ленты (если что-то выглядит застрявшим). */
   refreshChat: async (chatId: string) => {
     if (state.demo) return;
-    const [chat, all] = await Promise.all([api.chat(chatId), api.entries(chatId)]);
+    const [chat, page] = await Promise.all([api.chat(chatId), api.entries(chatId, { limit: PAGE })]);
     putChat(chat);
-    set((s) => ({ entries: { ...s.entries, [chatId]: all } }));
+    set((s) => withWindow(s, chatId, page));
     if (chat.status !== 'working' && chat.status !== 'waiting') clearStreaming(chatId);
   },
   markRead: async (chatId: string) => {
