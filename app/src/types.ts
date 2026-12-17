@@ -103,6 +103,12 @@ export type FoldersInfo = {
   projects: { name: string; path: string; auto: boolean }[];
 };
 
+/** Подключённые устройства: у каждого свой ключ, основной токен из config.json — отдельно. */
+export type DeviceInfo = { id: string; name: string; createdAt: string; lastSeenAt?: string; online: boolean; current: boolean };
+export type DevicesInfo = { owner: { current: boolean }; devices: DeviceInfo[] };
+/** Одноразовый код для QR-ссылки. id — открытое имя приглашения: по нему его отменяют и узнают о входе. */
+export type DeviceInvite = { id: string; code: string; expiresIn: number };
+
 export type ConnectInfo = {
   tailscale: { state: 'missing' | 'stopped' | 'running'; dnsName?: string; serveUrl?: string };
 };
@@ -180,4 +186,5 @@ export type ServerEvent =
   | { type: 'chat'; chat: Chat }
   | { type: 'entry'; chatId: string; entry: StoredEntry }
   | { type: 'delta'; chatId: string; text: string; startedAfterSeq?: number }
-  | { type: 'activity'; chatId: string; status: string | null };
+  | { type: 'activity'; chatId: string; status: string | null }
+  | { type: 'devices'; paired?: { invite: string; name: string } };

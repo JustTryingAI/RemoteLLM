@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { CONFIG_FILE, SERVER_ROOT, type Config } from './config.js';
+import type { Identity } from './devices.js';
 import { HttpError } from './errors.js';
 import { sniffImage } from './media.js';
 
@@ -67,9 +68,10 @@ async function openFile(cfg: Config, target: Target) {
   }
 }
 
-export function projectFiles(cfg: Config) {
-  const pending = new Map<string, { target: Target; expires: number; token: string }>();
-  async function inspect(target: Target, download: boolean) {
+/** stillValid: не отключили ли устройство, получившее билет, до скачивания. */
+export function projectFiles(cfg: Config, stillValid: (who: Identity) => boolean = () => true) {
+  const pending = new Map<string, { target: Target; expires: number; who: Identity }>();
+  async function inspect(target: Target, download: boolean, who: Identity = { kind: 'owner' }) {
     const { handle, project, name, size } = await openFile(cfg, target);
     try {
       if (download) {
@@ -77,7 +79,7 @@ export function projectFiles(cfg: Config) {
         for (const [id, entry] of pending) if (entry.expires <= now) pending.delete(id);
         if (pending.size >= 128) throw new HttpError(429, 'Повторите скачивание через минуту');
         const ticket = randomBytes(32).toString('base64url');
-        pending.set(ticket, { target, expires: now + 60_000, token: cfg.token });
+        pending.set(ticket, { target, expires: now + 60_000, who });
         return { ticket };
       }
       const image = /\.(?:png|jpe?g|webp|gif)$/i.test(name);
@@ -118,7 +120,7 @@ export function projectFiles(cfg: Config) {
     const id = new URLSearchParams(body).get('ticket') ?? '';
     const entry = pending.get(id);
     pending.delete(id);
-    if (!entry || entry.expires <= Date.now() || cfg.token !== entry.token) throw unavailable();
+    if (!entry || entry.expires <= Date.now() || !stillValid(entry.who)) throw unavailable();
     return openFile(cfg, entry.target);
   }
 

@@ -24,6 +24,12 @@ export type State = {
   demo: boolean;
   demoSessions?: SessionInfo[];
   demoModels?: ModelInfo[];
+  /** Растёт при каждом изменении списка устройств — открытый список перечитывается. */
+  devicesRev: number;
+  /** Последнее подключение по QR: окно с кодом узнаёт по invite, что телефон вошёл. */
+  paired?: { invite: string; name: string };
+  /** Вход по QR-ссылке: идёт обмен кода или он не удался. */
+  pairing?: 'busy' | { error: string };
 };
 
 const modelsByAgent = new Map<string, Promise<ModelInfo[]>>();
@@ -42,6 +48,7 @@ let state: State = {
   loaded: false,
   agent: FALLBACK_AGENT,
   demo: false,
+  devicesRev: 0,
 };
 
 const listeners = new Set<() => void>();
@@ -98,7 +105,30 @@ export function reconnect(): void {
   else socket.kick();
 }
 
+/** Вход по QR-ссылке /#/pair/<код>: обменять одноразовый код на собственный ключ этого браузера. */
+export async function pairDevice(code: string): Promise<void> {
+  set({ pairing: 'busy' });
+  try {
+    const { key } = await api.pair(code);
+    token.set(key);
+    set({ pairing: undefined });
+  } catch (err) {
+    const error = err instanceof ApiError && err.status === 410
+      ? 'QR-код устарел или уже использован. Покажите на компьютере новый: «Ещё → Устройства → Подключить телефон».'
+      : err instanceof ApiError && err.status !== 0 ? err.message : 'Не удалось связаться с компьютером. Проверьте, что Tailscale включён.';
+    set({ pairing: { error } });
+  }
+  boot();
+}
+
+/** Закрыть ошибку входа по QR и продолжить с прежним ключом, если он есть. */
+export function dismissPairing(): void {
+  set({ pairing: undefined });
+}
+
 export function logout(): void {
+  // Ключ устройства удаляем и на сервере, чтобы в списке не оставались брошенные ключи.
+  if (token.get()) void api.logout().catch(() => {});
   window.removeEventListener('pointerup', unlockOnInteraction, true);
   window.removeEventListener('keydown', unlockOnInteraction, true);
   socket.stop();
@@ -178,6 +208,9 @@ function handleEvent(ev: ServerEvent): void {
       return;
     case 'activity':
       set((s) => ({ activity: { ...s.activity, [ev.chatId]: ev.status } }));
+      return;
+    case 'devices':
+      set((s) => ({ devicesRev: s.devicesRev + 1, paired: ev.paired ?? s.paired }));
       return;
   }
 }

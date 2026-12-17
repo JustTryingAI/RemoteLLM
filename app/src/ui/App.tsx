@@ -16,6 +16,7 @@ export function App() {
   const conn = useApp((s) => s.conn);
   const demo = useApp((s) => s.demo);
   const agent = useApp((s) => s.agent);
+  const pairing = useApp((s) => s.pairing);
   const route = useRoute();
   const file = currentFile();
   const [compact, setCompact] = useState(false);
@@ -23,7 +24,9 @@ export function App() {
   const chatId = route.name === 'chat' ? route.id : undefined;
   const collapsed = !!chatId && hideList;
 
-  if (!demo && (!token.get() || conn === 'unauthorized')) return <ConnectScreen rejected={conn === 'unauthorized'} />;
+  if (!demo && (pairing || !token.get() || conn === 'unauthorized')) {
+    return <ConnectScreen rejected={conn === 'unauthorized'} pairing={pairing} />;
+  }
 
   // The route owns the detail screen. Resizing only changes which panes are visible.
   return (

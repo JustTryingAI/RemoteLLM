@@ -1,8 +1,8 @@
-import { timingSafeEqual, createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { CONFIG_FILE, type Config } from './config.js';
+import { Devices, type Identity } from './devices.js';
 import { errorText, HttpError } from './errors.js';
 import { IMAGE_TYPES, sniffImage, type ImageFile, type ImageType, type Media } from './media.js';
 import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
@@ -64,15 +64,7 @@ export function chatView(chat: Chat, runtime: Runtime): ChatView {
   };
 }
 
-/** Сравнение токена без утечки по времени. */
-export function tokenMatches(given: string | undefined, expected: string): boolean {
-  if (!given) return false;
-  const a = createHash('sha256').update(given).digest();
-  const b = createHash('sha256').update(expected).digest();
-  return timingSafeEqual(a, b);
-}
-
-type Ctx = { req: IncomingMessage; url: URL; params: string[]; body: unknown };
+type Ctx = { req: IncomingMessage; url: URL; params: string[]; body: unknown; who: Identity };
 type Handler = (ctx: Ctx) => Promise<unknown> | unknown;
 type Route = { method: string; pattern: RegExp; handler: Handler; status?: number; maxBody?: number };
 
@@ -118,8 +110,11 @@ function reqString(v: unknown, field: string, max = 200): string {
   return s;
 }
 
-export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Media) {
-  const files = projectFiles(cfg);
+export function createApi(
+  cfg: Config, store: Store, runtime: Runtime, media: Media,
+  devices = new Devices(cfg.dataDir, () => cfg.token),
+) {
+  const files = projectFiles(cfg, (who) => devices.isValid(who));
   const view = (c: Chat) => chatView(c, runtime);
 
   async function hooks(id: string, change?: { key: string; hash: string; enabled: boolean }) {
@@ -133,6 +128,19 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
   }
 
   const routes: Route[] = [
+    // Устройства: список виден всем подключённым, любое может отключить другое или выйти само.
+    { method: 'GET', pattern: /^\/api\/devices$/, handler: ({ who }) => devices.list(who) },
+    { method: 'POST', pattern: /^\/api\/devices\/invites$/, status: 201, handler: () => devices.createInvite() },
+    {
+      method: 'DELETE', pattern: /^\/api\/devices\/invites\/([\w-]+)$/,
+      handler: ({ params }) => (devices.cancelInvite(params[0]), { ok: true }),
+    },
+    {
+      // Выйти на этом устройстве: ключ устройства удаляется. Основной токен так не отзывается.
+      method: 'POST', pattern: /^\/api\/devices\/logout$/,
+      handler: ({ who }) => (who.kind === 'device' && devices.revoke(who.id), { ok: true }),
+    },
+    { method: 'DELETE', pattern: /^\/api\/devices\/([\w-]+)$/, handler: ({ params }) => (devices.revoke(params[0]), { ok: true }) },
     { method: 'GET', pattern: /^\/api\/chats\/([\w-]+)\/hooks$/, handler: ({ params }) => hooks(params[0]) },
     {
       method: 'POST',
@@ -371,14 +379,19 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
       if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
       if (method === 'POST' && url.pathname === '/api/files/download') return await files.download(req, res);
+      // Вход по QR: одноразовый код из ссылки меняется на ключ этого браузера. Токена у телефона ещё нет.
+      if (method === 'POST' && url.pathname === '/api/devices/pair') {
+        const body = obj(await readBody(req, 4096));
+        return send(res, 200, devices.redeem(body.code, req.headers['user-agent']));
+      }
       const auth = req.headers.authorization;
-      const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
-      if (!tokenMatches(token, cfg.token)) return send(res, 401, { error: 'Нужен токен' });
+      const who = devices.authenticate(auth?.startsWith('Bearer ') ? auth.slice(7) : undefined);
+      if (!who) return send(res, 401, { error: 'Нужен токен' });
 
       if (method === 'POST' && url.pathname === '/api/files') {
         const body = obj(await readBody(req, 16_384));
         const target = { project: reqString(body.project, 'project'), file: reqString(body.file, 'file', 4096) };
-        return send(res, 200, await files.inspect(target, body.download === true));
+        return send(res, 200, await files.inspect(target, body.download === true, who));
       }
 
       for (const route of routes) {
@@ -386,7 +399,7 @@ export function createApi(cfg: Config, store: Store, runtime: Runtime, media: Me
         const m = route.pattern.exec(url.pathname);
         if (!m) continue;
         const body = method === 'GET' ? undefined : await readBody(req, route.maxBody);
-        const result = await route.handler({ req, url, params: m.slice(1), body });
+        const result = await route.handler({ req, url, params: m.slice(1), body, who });
         if (result instanceof ImageReply) {
           res.writeHead(200, {
             'Content-Type': result.file.type,

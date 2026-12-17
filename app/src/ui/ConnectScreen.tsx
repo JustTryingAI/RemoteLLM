@@ -1,8 +1,9 @@
 import { useState } from 'preact/hooks';
 import { api, ApiError, token } from '../api';
+import { dismissPairing, type State } from '../store';
 import { Icon } from './common';
 
-export function ConnectScreen({ rejected }: { rejected: boolean }) {
+export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairing?: State['pairing'] }) {
   const [value, setValue] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,16 +39,48 @@ export function ConnectScreen({ rejected }: { rejected: boolean }) {
     }
   }
 
+  const hero = (
+    <div class="connect__hero">
+      <div class="connect__logo" aria-hidden="true">
+        <span>›_</span>
+      </div>
+      <h1 class="connect__title">Ваш компьютер.<br />У вас в руке.</h1>
+      <p class="connect__lead">Продолжайте работу ИИ-агента на компьютере — с телефона.</p>
+    </div>
+  );
+
+  // Открыли ссылку из QR-кода: обмен кода на ключ занимает доли секунды.
+  if (pairing === 'busy') {
+    return (
+      <main class="screen connect">
+        {hero}
+        <div class="connect__card" role="status">
+          <p class="connect__status">Подключаем это устройство…</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main class="screen connect">
-      <div class="connect__hero">
-        <div class="connect__logo" aria-hidden="true">
-          <span>›_</span>
-        </div>
-        <h1 class="connect__title">Ваш компьютер.<br />У вас в руке.</h1>
-        <p class="connect__lead">Продолжайте работу ИИ-агента на компьютере — с телефона.</p>
-      </div>
+      {hero}
       <form class="connect__card" onSubmit={connect} noValidate>
+        {pairing ? (
+          <div class="connect__pair">
+            <p class="form-error" role="alert">{pairing.error}</p>
+            {/* У этого браузера уже есть рабочий ключ — можно просто продолжить с ним. */}
+            {token.get() && !rejected && (
+              <button type="button" class="btn btn--block" onClick={dismissPairing}>
+                Продолжить с прежним подключением
+              </button>
+            )}
+          </div>
+        ) : (
+          <p class="sheet__note">
+            Проще всего по QR-коду: на компьютере откройте «Ещё → Устройства → Подключить телефон» и наведите камеру телефона
+            на код. Или вставьте токен вручную.
+          </p>
+        )}
         <label class="field">
           <span class="field__label">Адрес сервера</span>
           <input class="input input--mono" value={location.origin} readOnly />
