@@ -26,6 +26,11 @@ if (link) token.set(link[1]);
 if (import.meta.env.DEV && new URLSearchParams(location.search).has('demo')) void import('./demo').then((m) => m.startDemo());
 else if (pair) void pairDevice(pair[1]);
 else boot();
+// Ссылку из QR открыли во вкладке, где приложение уже запущено: сменился только #.
+// Перезагружаемся, чтобы код обработался так же, как при обычном открытии.
+window.addEventListener('hashchange', () => {
+  if (/^#\/(?:pair|connect)\//.test(location.hash)) location.reload();
+});
 render(<App />, document.getElementById('app')!);
 
 // Клавиатура. По идее страницу сжимает сам браузер (interactive-widget=resizes-content в index.html),
