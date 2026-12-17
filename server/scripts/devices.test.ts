@@ -39,10 +39,10 @@ async function setup(t: test.TestContext) {
   const addr = server.address();
   assert.ok(addr && typeof addr !== 'string');
   const base = `http://127.0.0.1:${addr.port}`;
-  const call = (method: string, url: string, token?: string, body?: unknown, ua = ANDROID) =>
+  const call = (method: string, url: string, token?: string, body?: unknown, ua = ANDROID, extra: Record<string, string> = {}) =>
     fetch(base + url, {
       method,
-      headers: { 'content-type': 'application/json', 'user-agent': ua, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { 'content-type': 'application/json', 'user-agent': ua, ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   const invite = async (token = config.token) => {
@@ -96,7 +96,7 @@ test('QR code is single-use and becomes a per-device key that survives restart',
   const pending = await invite();
   const restarted = new Devices(config.dataDir, () => config.token);
   assert.deepEqual(restarted.authenticate(key), { kind: 'device', id: fromPhone.devices[0].id });
-  assert.throws(() => restarted.redeem(pending.code), /устарел/);
+  assert.throws(() => restarted.redeem(pending.code), /expired/);
   assert.equal(devices.authenticate('wrong'), null);
 });
 
@@ -167,5 +167,29 @@ test('device names come from the browser', () => {
     'iPhone · Safari',
   );
   assert.equal(deviceName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'), 'Windows · Edge');
-  assert.equal(deviceName(''), 'Устройство');
+  assert.equal(deviceName(''), 'Device');
+  assert.equal(deviceName('', 'ru'), 'Устройство');
+  const yandex = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 YaBrowser/24.12 Mobile Safari/537.36';
+  assert.equal(deviceName(yandex), 'Android · Yandex Browser');
+  assert.equal(deviceName(yandex, 'ru'), 'Android · Яндекс Браузер');
+});
+
+test('errors and the paired device name follow the request language', async (t) => {
+  const { call, invite, config } = await setup(t);
+  const error = async (res: Response) => ((await res.json()) as { error: string }).error;
+  const pairBad = (headers: Record<string, string>) => call('POST', '/api/devices/pair', undefined, { code: 'x'.repeat(40) }, ANDROID, headers);
+
+  // Без заголовков — английский, X-Lang: ru — русский, Accept-Language — первый поддерживаемый язык.
+  assert.match(await error(await pairBad({})), /^The code has expired/);
+  assert.match(await error(await pairBad({ 'x-lang': 'ru' })), /^Код устарел или уже использован/);
+  assert.match(await error(await pairBad({ 'accept-language': 'de-DE,de;q=0.9,ru;q=0.8,en;q=0.7' })), /^Код устарел/);
+  assert.match(await error(await pairBad({ 'x-lang': 'fr', 'accept-language': 'fr, en;q=0.5' })), /^The code has expired/);
+  assert.equal(await error(await call('GET', '/api/devices', undefined, undefined, ANDROID, { 'x-lang': 'ru' })), 'Нужен токен');
+  assert.equal(await error(await call('GET', '/api/devices')), 'Token required');
+  assert.equal(await error(await call('GET', '/api/nope', config.token, undefined, ANDROID, { 'x-lang': 'ru' })), 'Не найдено');
+
+  // Имя нового устройства — на языке того, кто входит.
+  const inv = await invite();
+  const res = await call('POST', '/api/devices/pair', undefined, { code: inv.code }, 'curl/8', { 'x-lang': 'ru' });
+  assert.equal(((await res.json()) as { name: string }).name, 'Устройство');
 });

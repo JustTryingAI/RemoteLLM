@@ -40,7 +40,7 @@ async function run() {
   const browser = await chromium.launch({channel:'chrome'})
   try {
     for (const width of [320,390,1280]) {
-      const page = await browser.newPage({viewport:{width,height:780},hasTouch:true})
+      const page = await browser.newPage({ locale: 'ru-RU', viewport:{width,height:780},hasTouch:true})
       page.setDefaultTimeout(5000)
       const errors = []
       page.on('pageerror', e => errors.push(e.message))

@@ -1,13 +1,14 @@
 import { useState } from 'preact/hooks';
 import { api, ApiError, token } from '../api';
 import { dismissPairing, pairDevice, type State } from '../store';
+import { t } from '../i18n';
 import { Icon } from './common';
 
 export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairing?: State['pairing'] }) {
   const [value, setValue] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [tokenError, setTokenError] = useState(rejected ? 'Нужно подключиться заново' : '');
+  const [tokenError, setTokenError] = useState(rejected ? t('connect.reconnect') : '');
   const [netError, setNetError] = useState('');
 
   async function paste() {
@@ -15,26 +16,26 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
       setValue((await navigator.clipboard.readText()).trim());
       setTokenError('');
     } catch {
-      setTokenError('Не удалось прочитать буфер. Нажмите и удерживайте поле, чтобы вставить токен');
+      setTokenError(t('connect.clipboardFailed'));
     }
   }
 
   async function connect(e: Event) {
     e.preventDefault();
-    const t = value.trim();
+    const tok = value.trim();
     setNetError('');
-    if (!t) return setTokenError('Введите токен доступа');
+    if (!tok) return setTokenError(t('connect.enterToken'));
     setTokenError('');
     setBusy(true);
     try {
-      await api.check(t);
-      token.set(t);
+      await api.check(tok);
+      token.set(tok);
       location.hash = '#/';
       location.reload();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403))
-        setTokenError('Токен не подошёл. Скопируйте новый токен на компьютере');
-      else setNetError('Не удалось связаться с компьютером. Проверьте адрес и подключение');
+        setTokenError(t('connect.tokenRejected'));
+      else setNetError(t('connect.netFailed'));
       setBusy(false);
     }
   }
@@ -44,8 +45,8 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
       <div class="connect__logo" aria-hidden="true">
         <span>›_</span>
       </div>
-      <h1 class="connect__title">Ваш компьютер.<br />У вас в руке.</h1>
-      <p class="connect__lead">Продолжайте работу ИИ-агента на компьютере — с телефона.</p>
+      <h1 class="connect__title">{t('connect.heroTop')}<br />{t('connect.heroBottom')}</h1>
+      <p class="connect__lead">{t('connect.lead')}</p>
     </div>
   );
 
@@ -55,7 +56,7 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
       <main class="screen connect">
         {hero}
         <div class="connect__card" role="status">
-          <p class="connect__status">Подключаем это устройство…</p>
+          <p class="connect__status">{t('connect.pairing')}</p>
         </div>
       </main>
     );
@@ -70,16 +71,15 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
         {hero}
         <div class="connect__card">
           <div class="connect__pair">
-            <p class="connect__question">Этот браузер уже подключён основным токеном</p>
+            <p class="connect__question">{t('connect.alreadyMain')}</p>
             <p class="sheet__note">
-              Заменить его собственным ключом устройства? Тогда это устройство можно будет отключить отдельно, не трогая
-              остальные. Если это компьютер, на котором вы показываете QR-код, оставьте основной токен.
+              {t('connect.replaceNote')}
             </p>
             <button type="button" class="btn btn--primary btn--block" onClick={() => void pairDevice(code, true)}>
-              Заменить собственным ключом
+              {t('connect.replace')}
             </button>
             <button type="button" class="btn btn--block" onClick={dismissPairing}>
-              Оставить основной токен
+              {t('connect.keepMain')}
             </button>
           </div>
         </div>
@@ -97,24 +97,23 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
             {/* У этого браузера уже есть рабочий ключ — можно просто продолжить с ним. */}
             {token.get() && !rejected && (
               <button type="button" class="btn btn--block" onClick={dismissPairing}>
-                Продолжить с прежним подключением
+                {t('connect.continuePrev')}
               </button>
             )}
           </div>
         ) : (
           <p class="sheet__note">
-            Проще всего по QR-коду: на компьютере откройте «Ещё → Устройства → Подключить устройство» и наведите камеру на код
-            или откройте скопированную ссылку. Или вставьте токен вручную.
+            {t('connect.howTo')}
           </p>
         )}
         <label class="field">
-          <span class="field__label">Адрес сервера</span>
+          <span class="field__label">{t('connect.serverAddress')}</span>
           <input class="input input--mono" value={location.origin} readOnly />
         </label>
 
         <div class="field">
           <label class="field__label" for="token">
-            Токен доступа
+            {t('connect.token')}
           </label>
           <div class="field__row">
             <input
@@ -124,18 +123,18 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
               autoComplete="off"
               autoCapitalize="off"
               spellcheck={false}
-              placeholder="из server/config.json"
+              placeholder={t('connect.tokenPlaceholder')}
               value={value}
               disabled={busy}
               aria-invalid={!!tokenError}
               onInput={(e) => setValue((e.target as HTMLInputElement).value)}
             />
-            <button type="button" class="icon-btn" aria-label={show ? 'Скрыть токен' : 'Показать токен'} onClick={() => setShow(!show)}>
+            <button type="button" class="icon-btn" aria-label={show ? t('connect.hideToken') : t('connect.showToken')} onClick={() => setShow(!show)}>
               <Icon name={show ? 'eyeOff' : 'eye'} />
             </button>
           </div>
           <button type="button" class="btn btn--small" onClick={paste} disabled={busy}>
-            Вставить из буфера
+            {t('connect.paste')}
           </button>
           {tokenError && (
             <p class="form-error" role="alert">
@@ -151,7 +150,7 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
             </p>
           )}
           <button class="btn btn--primary btn--block" type="submit" disabled={busy}>
-            {busy ? 'Подключаемся…' : 'Подключиться'}
+            {busy ? t('connect.connecting') : t('connect.connect')}
           </button>
         </div>
       </form>

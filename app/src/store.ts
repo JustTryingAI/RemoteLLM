@@ -3,6 +3,7 @@ import { notifySound, unlockOnInteraction } from './sounds';
 import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, Socket, token, type ConnState } from './api';
+import { loc, t } from './i18n';
 import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
 
 export type State = {
@@ -132,8 +133,8 @@ export async function pairDevice(code: string, replaceOwner = false): Promise<vo
     set({ pairing: undefined });
   } catch (err) {
     const error = err instanceof ApiError && err.status === 410
-      ? 'Код устарел или уже использован. Покажите на компьютере новый: «Ещё → Устройства → Подключить устройство».'
-      : err instanceof ApiError && err.status !== 0 ? err.message : 'Не удалось связаться с компьютером. Проверьте, что Tailscale включён.';
+      ? t('store.codeExpired')
+      : err instanceof ApiError && err.status !== 0 ? err.message : t('store.cannotReach');
     set({ pairing: { error } });
   }
   boot();
@@ -169,8 +170,8 @@ async function loadAll(): Promise<void> {
     // Архивные чаты, которые уже были в памяти (открыт архив), не теряем.
     const next: Record<string, Chat> = {};
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
-    for (const c of chats) next[c.id] = c;
-    return { projects, chats: next, agent, loaded: true, codexImagePreviews: settings?.codexImagePreviews,
+    for (const c of chats) next[c.id] = localChat(c);
+    return { projects, chats: next, agent: localAgent(agent), loaded: true, codexImagePreviews: settings?.codexImagePreviews,
       codexImageScope: settings?.codexImageScope };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
@@ -205,7 +206,7 @@ function handleEvent(ev: ServerEvent): void {
       void loadAll();
       return;
     case 'chat':
-      set((s) => ({ chats: { ...s.chats, [ev.chat.id]: ev.chat } }));
+      set((s) => ({ chats: { ...s.chats, [ev.chat.id]: localChat(ev.chat) } }));
       if (ev.chat.status !== 'working' && ev.chat.status !== 'waiting') clearStreaming(ev.chat.id);
       return;
     case 'entry': {
@@ -240,7 +241,27 @@ function clearStreaming(chatId: string): void {
   set((s) => ({ streaming: { ...s.streaming, [chatId]: undefined } }));
 }
 
+/**
+ * Server texts on a chat (preview, sign-in label, Codex mode names) arrive in English with
+ * translations in l10n. Swap in the interface language once, when the chat enters the state.
+ */
+function localAgent<A extends Agent | undefined>(agent: A): A {
+  if (!agent?.modes) return agent;
+  return { ...agent, modes: agent.modes.map((m) => ({ ...m, title: loc(m, 'title', m.title), hint: loc(m, 'hint', m.hint) })) };
+}
+
+function localChat(chat: Chat): Chat {
+  if (!chat.l10n && !chat.agent?.modes) return chat;
+  return {
+    ...chat,
+    lastPreview: chat.lastPreview && loc(chat, 'lastPreview', chat.lastPreview),
+    auth: chat.auth && loc(chat, 'auth', chat.auth),
+    agent: localAgent(chat.agent),
+  };
+}
+
 function putChat(chat: Chat): Chat {
+  chat = localChat(chat);
   set((s) => ({ chats: { ...s.chats, [chat.id]: chat } }));
   return chat;
 }
@@ -345,7 +366,7 @@ export const actions = {
     const list = await api.chats(true);
     set((s) => {
       const next = { ...s.chats };
-      for (const c of list) next[c.id] = c;
+      for (const c of list) next[c.id] = localChat(c);
       return { chats: next };
     });
   },

@@ -1,4 +1,6 @@
 import { EFFORT_LEVELS, type EngineContext, type ModelView, type PermissionMode, type SessionEvents } from '../../engine.js';
+import { LocalizedError } from '../../errors.js';
+import { localized, texts, textsOf, type Text } from '../../i18n/index.js';
 
 export type Model = {
   model: string;
@@ -23,13 +25,13 @@ export function modelView(m: Model): ModelView {
 }
 
 export const modes = [
-  { id: 'default', title: 'Чтение с запросами', hint: 'Codex читает проект. Для выхода за пределы песочницы требуется ваше согласие.' },
-  { id: 'plan', title: 'Только чтение', hint: 'Без записи в проект и без запросов на расширение прав.' },
-  { id: 'acceptEdits', title: 'Работа в проекте', hint: 'Codex может менять файлы проекта. Команды вне доверенного списка требуют согласия.' },
+  { id: 'default', title: texts('codexModeDefault'), hint: texts('codexModeDefaultHint') },
+  { id: 'plan', title: texts('codexModePlan'), hint: texts('codexModePlanHint') },
+  { id: 'acceptEdits', title: texts('codexModeEdits'), hint: texts('codexModeEditsHint') },
 ] as const;
 
 export function policy(mode: PermissionMode, fullAuto = false, fullAccess = false) {
-  if (!modes.some((m) => m.id === mode)) throw new Error(`Режим ${mode} недоступен для Codex`);
+  if (!modes.some((m) => m.id === mode)) throw new LocalizedError('codexModeUnavailable', { mode });
   if (fullAuto && fullAccess) {
     return {
       sandbox: 'danger-full-access',
@@ -69,9 +71,9 @@ export type Item = {
   success?: boolean;
 };
 
-function toolDetail(item: Item): string {
-  if (item.type === 'imageView') return item.path || 'Просмотр изображения';
-  if (item.type === 'imageGeneration') return item.savedPath || 'Генерация изображения';
+function toolDetail(item: Item): Text {
+  if (item.type === 'imageView') return item.path || texts('imageView');
+  if (item.type === 'imageGeneration') return item.savedPath || texts('imageGeneration');
   if (item.type === 'commandExecution') return [item.cwd, item.command].filter(Boolean).join('\n');
   if (item.type === 'fileChange') return (item.changes ?? []).map((c) => c.path + '\n' + c.diff).join('\n');
   return [item.server, item.tool].filter(Boolean).join(' / ');
@@ -98,7 +100,8 @@ export class Items {
     this.draft = undefined;
     if (draft?.text.trim()) {
       if (draft.id) this.completed.add(draft.id);
-      this.events.entry({ kind: 'assistant', text: '**Ответ прерван**\n\n' + draft.text });
+      // Текст ответа одинаковый, переводится только пометка — но в l10n лежит весь текст целиком.
+      this.events.entry({ kind: 'assistant', ...localized({ text: textsOf((lang) => texts('answerInterrupted')[lang] + '\n\n' + draft.text) }) });
     }
   }
 
@@ -134,7 +137,7 @@ export class Items {
     return [...ids];
   }
 
-  detail(id: unknown): string {
+  detail(id: unknown): Text {
     const item = this.tools.get(String(id));
     return item ? toolDetail(item) : '';
   }
@@ -162,7 +165,11 @@ export class Items {
       : item.type === 'fileChange' ? 'Edit' : item.type === 'mcpToolCall' ? 'MCP' : undefined;
     if (!name) return;
     if (!this.tools.has(item.id)) {
-      this.events.entry({ kind: 'tool_use', toolUseId: item.id, name, summary: toolDetail(item).slice(0, 1000) });
+      const summary = toolDetail(item);
+      this.events.entry({
+        kind: 'tool_use', toolUseId: item.id, name,
+        ...localized({ summary: typeof summary === 'string' ? summary.slice(0, 1000) : summary }),
+      });
     }
     this.tools.set(item.id, item);
     if (done) {
@@ -173,7 +180,9 @@ export class Items {
         kind: 'tool_result', toolUseId: item.id,
         isError: failed,
         ...(images.length ? { images } : {}),
-        preview: missing && !failed ? 'Превью недоступно' : (item.aggregatedOutput || item.status || '').slice(0, 2000),
+        ...localized({
+          preview: missing && !failed ? texts('previewUnavailable') : (item.aggregatedOutput || item.status || '').slice(0, 2000),
+        }),
       });
       this.tools.delete(item.id);
     }

@@ -3,25 +3,26 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
 import { limitsByAgent, useApp } from '../store';
 import type { LimitWindow, UsageLimits } from '../types';
+import { locale, t } from '../i18n';
 
 const OPTIONS = {
-  auto: 'Авто',
-  none: 'Скрыть',
-  context: 'Только контекст',
-  limits: 'Только лимиты',
-  both: 'Контекст и лимиты',
-  fiveHour: 'Только пять часов',
-  week: 'Только неделя',
-  compact: 'Контекст и неделя в одной кнопке',
-  splitWeek: 'Контекст и неделя рядом',
-  compactShort: 'Контекст и пять часов в одной кнопке',
+  auto: t('usage.optAuto'),
+  none: t('usage.optNone'),
+  context: t('usage.optContext'),
+  limits: t('usage.optLimits'),
+  both: t('usage.optBoth'),
+  fiveHour: t('usage.optFiveHour'),
+  week: t('usage.optWeek'),
+  compact: t('usage.optCompact'),
+  splitWeek: t('usage.optSplitWeek'),
+  compactShort: t('usage.optCompactShort'),
 };
 export type DialMode = keyof typeof OPTIONS;
 const KEY = 'remotellm.headerDials';
 const POLL_MS = 60_000;
 const NAMES = ['fiveHour', 'week'] as const;
-const TITLES = { fiveHour: 'Лимит на 5 часов', week: 'Недельный лимит' };
-const SHORT = { fiveHour: '5 часов', week: 'неделя' };
+const TITLES = { fiveHour: t('usage.titleFiveHour'), week: t('usage.titleWeek') };
+const SHORT = { fiveHour: t('usage.shortFiveHour'), week: t('usage.shortWeek') };
 
 function readMode(engine: string): DialMode {
   const saved = localStorage.getItem(KEY + '.' + engine) ?? localStorage.getItem(KEY);
@@ -149,15 +150,15 @@ export function LimitsRing({ limits }: { limits: Pick<UsageLimits, 'fiveHour' | 
 }
 
 export function limitsLabel(limits: UsageLimits): string {
-  return 'Лимиты аккаунта: ' + NAMES.flatMap(n => (limits[n] ? [`${SHORT[n]} — ${percent(limits[n]!.usedPercent)}`] : [])).join(', ');
+  return t('usage.label', { list: NAMES.flatMap(n => (limits[n] ? [`${SHORT[n]} — ${percent(limits[n]!.usedPercent)}`] : [])).join(', ') });
 }
 
 function remaining(until: number) {
   const mins = Math.max(0, Math.ceil((until - Date.now()) / 60_000));
   const days = Math.floor(mins / 1440), hours = Math.floor(mins / 60) % 24, rest = mins % 60;
-  if (days) return `${days} д ${hours} ч`;
-  if (hours) return `${hours} ч ${rest} мин`;
-  return `${rest} мин`;
+  if (days) return t('usage.days', { d: days, h: hours });
+  if (hours) return t('usage.hours', { h: hours, m: rest });
+  return t('usage.minutes', { m: rest });
 }
 
 /** Содержимое карточки лимитов: по блоку на окно. */
@@ -174,28 +175,28 @@ export function LimitsDetails({ limits, agentName, offline }: { limits: UsageLim
               <LimitsRing limits={{ [name]: w }} />
               <div class="context-card__detail">
                 <h2 class="sheet__title">{TITLES[name]}</h2>
-                <span class="hint">{agentName} · общий для аккаунта</span>
+                <span class="hint">{t('usage.shared', { agent: agentName })}</span>
               </div>
             </div>
             <ul class="ctx__list context-card__detail" aria-label={TITLES[name]}>
-              <li class="ctx__row"><span>Использовано</span><span class="ctx__tokens">{percent(w.usedPercent)}</span></li>
+              <li class="ctx__row"><span>{t('usage.used')}</span><span class="ctx__tokens">{percent(w.usedPercent)}</span></li>
               <li class="ctx__row">
-                <span>Осталось</span>
+                <span>{t('usage.left')}</span>
                 <span class={w.usedPercent >= 90 ? 'ctx__tokens limits-left limits-left--low' : 'ctx__tokens limits-left'}>{percent(left)}</span>
               </li>
               <li class="ctx__row">
-                <span>Сброс</span>
+                <span>{t('usage.reset')}</span>
                 <span class="ctx__tokens">
-                  {new Date(w.resetsAt * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}
+                  {new Date(w.resetsAt * 1000).toLocaleString(locale, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}
                 </span>
               </li>
-              <li class="ctx__row"><span>До сброса</span><span class="ctx__tokens">{remaining(w.resetsAt * 1000)}</span></li>
+              <li class="ctx__row"><span>{t('usage.untilReset')}</span><span class="ctx__tokens">{remaining(w.resetsAt * 1000)}</span></li>
             </ul>
           </div>
         );
       })}
       <p class="sheet__note limits-note context-card__detail">
-        {offline ? 'Нет связи · ' : ''}Данные на {new Date(limits.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+        {offline ? `${t('common.offline')} · ` : ''}{t('usage.dataAt', { time: new Date(limits.at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })}
       </p>
     </>
   );
@@ -257,7 +258,7 @@ function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {
   };
   return (
     <fieldset class="dial-settings">
-      <legend>Индикаторы в шапке чата{mixed && (engine === 'codex' ? ' · Codex' : ' · Claude')}</legend>
+      <legend>{t('usage.header')}{mixed && (engine === 'codex' ? ' · Codex' : ' · Claude')}</legend>
       {options.map(option => {
         const { context, paired, separate } = dialLayout(option, sample);
         return (
@@ -278,9 +279,9 @@ function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {
       })}
       <p class="hint">
         {limits?.fiveHour && limits.week
-          ? 'В режиме «Авто» слева контекст, справа расход за пять часов внутри и за неделю снаружи.'
-          : limits ? 'В режиме «Авто» внутри контекст чата, снаружи расход ' + (limits.week ? 'за неделю.' : 'за пять часов.')
-          : 'Когда появятся данные о расходе, «Авто» добавит их к контексту чата.'}
+          ? t('usage.autoBoth')
+          : limits ? t(limits.week ? 'usage.autoWeek' : 'usage.autoFiveHour')
+          : t('usage.autoNoData')}
       </p>
     </fieldset>
   );

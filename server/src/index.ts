@@ -96,15 +96,15 @@ wss.on('connection', (ws: WebSocket) => {
 
 server.listen(cfg.port, cfg.host, () => {
   console.log(`RemoteLLM server: http://${cfg.host}:${cfg.port}`);
-  console.log(`Проекты: ${cfg.projects.map((p) => p.id).join(', ') || '(нет)'}`);
-  console.log(`Токен доступа — в ${CONFIG_FILE}`);
+  console.log(`Projects: ${cfg.projects.map((p) => p.id).join(', ') || '(none)'}`);
+  console.log(`Access token: in ${CONFIG_FILE}`);
 });
 
 let stopping = false;
 function stop(signal: string) {
   if (stopping) return;
   stopping = true;
-  console.log(`\n${signal}: останавливаюсь…`);
+  console.log(`\n${signal}: stopping…`);
   runtime.shutdown();
   devices.flush();
   for (const ws of clients.keys()) ws.close(1001, 'server stopping');

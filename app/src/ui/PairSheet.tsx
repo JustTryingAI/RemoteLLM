@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api';
 import { qrSvg } from '../qr';
+import { t } from '../i18n';
 import { useApp } from '../store';
 import type { ConnectInfo } from '../types';
 import { Icon, Sheet, type SheetNavigation } from './common';
@@ -45,7 +46,7 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
       setNow(Date.now());
       setCopied('');
     } catch (err) {
-      setInviteError(`Не удалось получить код: ${message(err)}`);
+      setInviteError(t('pair.codeFailed', { error: message(err) }));
     }
     setBusy(false);
   }
@@ -80,25 +81,25 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
     const ts = info.tailscale;
     problem =
       ts.state === 'missing'
-        ? 'На компьютере не установлен Tailscale. Поставьте его и войдите в аккаунт — тот же, что на телефоне.'
+        ? t('pair.noTailscale')
         : ts.state === 'stopped'
-          ? 'Tailscale на компьютере выключен. Включите его через значок в трее у часов.'
-          : `Tailscale работает${ts.dnsName ? ` (${ts.dnsName})` : ''}, но адрес для телефона ещё не открыт. Выполните на компьютере в PowerShell: tailscale serve --bg 8787`;
+          ? t('pair.tailscaleOff')
+          : t('pair.notServed', { dns: ts.dnsName ? ` (${ts.dnsName})` : '' });
   }
 
   return (
-    <Sheet title="Подключить устройство" onClose={onClose} onBack={onBack}>
+    <Sheet title={t('devices.connect')} onClose={onClose} onBack={onBack}>
       {!info && !error && <div class="skeleton" />}
       {error && (
         <p class="form-error" role="alert">
-          Не удалось узнать адрес: {error}
+          {t('pair.addressFailed', { error })}
         </p>
       )}
       {problem && (
         <div class="rows">
           <p class="sheet__note">{problem}</p>
           <button type="button" class="btn" onClick={load}>
-            Проверить ещё раз
+            {t('pair.checkAgain')}
           </button>
         </div>
       )}
@@ -107,47 +108,47 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
           <span class="pair__done-mark" aria-hidden="true">
             <Icon name="check" size={28} />
           </span>
-          <p class="pair__done-title">Подключено: {joined}</p>
-          <p class="sheet__note">Устройство появилось в списке. Там же его можно отключить, если оно потеряется.</p>
+          <p class="pair__done-title">{t('pair.connected', { name: joined })}</p>
+          <p class="sheet__note">{t('pair.connectedNote')}</p>
           <button type="button" class="btn btn--primary btn--block" onClick={onBack ?? onClose}>
-            Готово
+            {t('common.done')}
           </button>
           <button type="button" class="btn btn--block" onClick={show} disabled={busy}>
-            Подключить ещё одно
+            {t('pair.connectAnother')}
           </button>
         </div>
       )}
       {url && !joined && (
         <div class="pair">
           <ol class="pair__steps">
-            <li>На устройстве включите Tailscale.</li>
-            <li>Наведите камеру на код и откройте ссылку. Если камеры нет, скопируйте ссылку и откройте её на устройстве.</li>
-            <li>В браузере выберите «Добавить на главный экран».</li>
+            <li>{t('pair.step1')}</li>
+            <li>{t('pair.step2')}</li>
+            <li>{t('pair.step3')}</li>
           </ol>
           {invite && left > 0 ? (
             <>
               <div class="pair__qr" dangerouslySetInnerHTML={{ __html: svg }} />
               <p class="pair__timer" aria-live="off">
-                Код действует ещё {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+                {t('pair.timer', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` })}
               </p>
               <button type="button" class="btn btn--block" onClick={copy}>
-                <Icon name={copied === 'done' ? 'check' : 'copy'} /> {copied === 'done' ? 'Ссылка скопирована' : 'Скопировать ссылку'}
+                <Icon name={copied === 'done' ? 'check' : 'copy'} /> {copied === 'done' ? t('pair.copied') : t('pair.copy')}
               </button>
               {copied === 'manual' && (
                 <input
                   class="input input--mono"
                   readOnly
                   value={link}
-                  aria-label="Ссылка для подключения"
+                  aria-label={t('pair.linkLabel')}
                   onFocus={(e) => e.currentTarget.select()}
                 />
               )}
             </>
           ) : (
             <>
-              {invite && <p class="pair__timer">Код истёк. Покажите новый, когда телефон будет под рукой.</p>}
+              {invite && <p class="pair__timer">{t('pair.expired')}</p>}
               <button type="button" class="btn btn--primary btn--block" onClick={show} disabled={busy}>
-                {invite ? 'Показать новый код' : 'Показать QR-код'}
+                {invite ? t('pair.showNew') : t('pair.showQr')}
               </button>
             </>
           )}
@@ -158,9 +159,7 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
           )}
           <p class="pair__url">{url}</p>
           <p class="sheet__note">
-            Код одноразовый и действует минуту: кто первым откроет ссылку, тот и подключится. Не показывайте его посторонним и
-            не пересылайте ссылку в общие чаты. Если код или ссылку увидел кто-то чужой, просто закройте это окно — код сразу
-            перестанет действовать.
+            {t('pair.note')}
           </p>
         </div>
       )}

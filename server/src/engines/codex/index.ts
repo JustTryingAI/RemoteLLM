@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { LimitsReader } from './limits.js';
 import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, OutgoingImage, PermissionMode, SessionOptions } from '../../engine.js';
-import { errorText } from '../../errors.js';
+import { errorTexts, LocalizedError } from '../../errors.js';
+import { localized, texts, textsOf, type Text } from '../../i18n/index.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
 import { hookDetails } from './hookDetails.js';
@@ -73,7 +74,7 @@ class CodexSession implements EngineSession {
     });
     if (this.closing) return;
     const id = this.thread.thread.id;
-    if (!id || (resume && id !== sessionId)) throw new Error('Codex вернул неожиданный идентификатор диалога');
+    if (!id || (resume && id !== sessionId)) throw new LocalizedError('codexBadThreadId');
     for (const msg of this.earlyHooks.splice(0)) this.receive(msg);
     this.pump();
   }
@@ -114,7 +115,7 @@ class CodexSession implements EngineSession {
       this.announced = true;
     }
     void this.startTurn(active, next).catch(err => {
-      if (this.active === active && !this.closing) this.finish('failed', errorText(err));
+      if (this.active === active && !this.closing) this.finish('failed', errorTexts(err));
     });
   }
 
@@ -129,7 +130,7 @@ class CodexSession implements EngineSession {
       if (this.closing || this.active !== active) return;
       if (active.stopping) return this.finish('interrupted');
       if (result.status !== 'ok' || hookConfigVersion(this.cwd) !== version) {
-        throw new Error('Настройки Codex изменились во время обновления. Повторите отправку.');
+        throw new LocalizedError('codexSettingsChanged');
       }
       this.hooksVersion = version;
     }
@@ -144,7 +145,7 @@ class CodexSession implements EngineSession {
       sandboxPolicy, approvalPolicy, approvalsReviewer,
     });
     if (this.active !== active || this.closing) return;
-    if (!turn.id) throw new Error('Codex не вернул идентификатор хода');
+    if (!turn.id) throw new LocalizedError('codexNoTurnId');
     // Остановить сразу нельзя: ход ещё не активен. «Стоп» уйдёт с первым событием хода.
     active.id ??= turn.id;
   }
@@ -233,7 +234,7 @@ class CodexSession implements EngineSession {
     // Если инструмент всё же запрашивает дополнительные права, оставляем ограничения в силе.
     if (this.opts.fullAuto && (method === 'item/permissions/requestApproval' ||
         method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval')) {
-      this.opts.events.entry({ kind: 'system', text: 'В режиме «Авто» действие отклонено, поскольку требует дополнительных прав.' });
+      this.opts.events.entry({ kind: 'system', ...localized({ text: texts('codexAutoDenied') }) });
       return this.rpc.reply(id, method === 'item/permissions/requestApproval' ? { permissions: {} } : { decision: 'decline' });
     }
     if (method === 'item/permissions/requestApproval') return this.rpc.reply(id, { permissions: {} });
@@ -250,8 +251,10 @@ class CodexSession implements EngineSession {
     this.requests.set(id, controller);
     const answer = await this.opts.events.ask({
       toolName: command ? 'Shell' : 'Edit',
-      title: command ? 'Codex просит выполнить команду' : 'Codex просит изменить файлы',
-      detail: [p.reason, action].filter(Boolean).join('\n'),
+      title: texts(command ? 'codexWantsCommand' : 'codexWantsEdit'),
+      detail: typeof action === 'string'
+        ? [p.reason, action].filter(Boolean).join('\n')
+        : textsOf((lang) => [p.reason, action[lang]].filter(Boolean).join('\n')),
       // itemId — тот же id, что у записи tool_use этого действия (convert.ts).
       ...(typeof p.itemId === 'string' ? { toolUseId: p.itemId } : {}),
     }, controller.signal);
@@ -280,7 +283,7 @@ class CodexSession implements EngineSession {
     // Codex отвечает на turn/interrupt «no active turn to interrupt», а ход продолжается.
     if (!a.id || !a.running || a.interruptSent) return;
     a.interruptSent = true;
-    this.stopTimer = setTimeout(() => this.rpc.fail(new Error('Codex не подтвердил остановку')), 15_000);
+    this.stopTimer = setTimeout(() => this.rpc.fail(new LocalizedError('codexStopTimeout')), 15_000);
     void this.rpc.call('turn/interrupt', { threadId: this.thread!.thread.id, turnId: a.id })
       .catch((err) => { if (this.active === a) this.rpc.fail(err); });
   }
@@ -293,7 +296,7 @@ class CodexSession implements EngineSession {
     this.active = undefined;
   }
 
-  private finish(status: string, error?: string): void {
+  private finish(status: string, error?: Text): void {
     const active = this.active!;
     this.cleanup();
     const ok = status === 'completed';
@@ -366,7 +369,12 @@ export class CodexEngine implements Engine {
         for (const m of page.data) {
           if (m.hidden) continue;
           const view = modelView(m);
-          if (m.isDefault) models.unshift({ value: 'default', displayName: 'Настройки Codex CLI', description: '', effortLevels: view.effortLevels, supportsFast: view.supportsFast });
+          if (m.isDefault) {
+            models.unshift({
+              value: 'default', ...localized({ displayName: texts('codexDefaultModel') }), description: '',
+              effortLevels: view.effortLevels, supportsFast: view.supportsFast,
+            });
+          }
           models.push(view);
         }
         cursor = page.nextCursor ?? null;

@@ -4,9 +4,10 @@ import { back, go } from '../router';
 import { actions, useAgent, useApp } from '../store';
 import type { SessionInfo } from '../types';
 import { Empty, Icon, IconButton, TopBar } from './common';
+import { locale, t } from '../i18n';
 
 function fullDate(ms: number): string {
-  return new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return new Date(ms).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 export function ImportScreen({ projectId: initialProject }: { projectId: string }) {
@@ -26,7 +27,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
     setError('');
     actions.sessions(projectId).then(
       (list) => setSessions([...list].sort((a, b) => b.lastModified - a.lastModified)),
-      () => setError('Не удалось загрузить сессии. Попробуйте ещё раз'),
+      () => setError(t('importScreen.loadFailed')),
     );
   }
   useEffect(load, [projectId]);
@@ -39,16 +40,16 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
       const chat = await actions.importSession(projectId, picked);
       go({ name: 'chat', id: chat.id }, true);
     } catch {
-      setError('Не удалось импортировать сессию. Попробуйте ещё раз');
+      setError(t('importScreen.importFailed'));
       setBusy(false);
     }
   }
 
   return (
     <main class="screen">
-      <TopBar left={<IconButton icon="back" label="Назад" onClick={back} />} title="Сессии с компьютера" />
+      <TopBar left={<IconButton icon="back" label={t('common.back')} onClick={back} />} title={t('importScreen.title')} />
       <div class="scroll form-screen__body">
-        <div class="project-picker rows" role="radiogroup" aria-label="Проект">
+        <div class="project-picker rows" role="radiogroup" aria-label={t('importScreen.project')}>
           <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
             {projects.map((p) => (
               <button
@@ -63,7 +64,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
             ))}
           </div>
         </div>
-        <p class="hint">Продолжите чат с историей {agent.product}. Не пишите в одну сессию одновременно отсюда и на компьютере.</p>
+        <p class="hint">{t('importScreen.hint', { product: agent.product })}</p>
 
         {error && (
           <p class="form-error" role="alert">
@@ -71,21 +72,21 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
           </p>
         )}
         {sessions === null && !error && (
-          <div class="rows" aria-label="Ищем сессии…">
-            <p class="hint">Ищем сессии…</p>
+          <div class="rows" aria-label={t('importScreen.searching')}>
+            <p class="hint">{t('importScreen.searching')}</p>
             <div class="skeleton" />
             <div class="skeleton" />
             <div class="skeleton" />
           </div>
         )}
         {sessions?.length === 0 && (
-          <Empty title="Сессий пока нет" text={`Запустите ${agent.product} в этом проекте на компьютере`}>
+          <Empty title={t('importScreen.empty')} text={t('importScreen.emptyHint', { product: agent.product })}>
             <button class="btn" onClick={load}>
-              Обновить
+              {t('importScreen.refresh')}
             </button>
           </Empty>
         )}
-        <div class="rows" role="radiogroup" aria-label="Сессии">
+        <div class="rows" role="radiogroup" aria-label={t('importScreen.sessions')}>
           {sessions?.map((s) =>
             s.chatId ? (
               <button type="button" class="session-row" onClick={() => go({ name: 'chat', id: s.chatId! }, true)}>
@@ -93,10 +94,10 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
                 <span class="session-row__body">
                   <span class="session-row__title">{s.title}</span>
                   <span class="session-row__meta">
-                    {fullDate(s.lastModified)} <span class="tag">Уже в чатах</span>
+                    {fullDate(s.lastModified)} <span class="tag">{t('importScreen.inChats')}</span>
                   </span>
                 </span>
-                <span class="hint">Открыть чат</span>
+                <span class="hint">{t('importScreen.openChat')}</span>
               </button>
             ) : (
               <button
@@ -118,7 +119,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
       </div>
       <div class="bottom-action">
         <button class="btn btn--primary btn--block" disabled={!picked || busy || conn !== 'online'} onClick={doImport}>
-          {busy ? 'Импортируем историю…' : 'Импортировать сессию'}
+          {busy ? t('importScreen.importing') : t('importScreen.import')}
         </button>
       </div>
     </main>

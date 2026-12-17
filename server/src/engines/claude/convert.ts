@@ -1,4 +1,5 @@
 import type { AskQuestion } from '../../engine.js';
+import { t, textsOf, type Lang, type Text } from '../../i18n/index.js';
 import type { Entry } from '../../store.js';
 
 const PREVIEW_MAX = 1500;
@@ -73,22 +74,25 @@ function lines(text: string, prefix: string): string {
  * Что показать в запросе разрешения: не только путь, но и что именно будет сделано —
  * текст нового файла, правку «было/стало», команду с пояснением Claude.
  */
-export function permissionDetail(name: string, input: Record<string, unknown>, description?: string): string {
+export function permissionDetail(name: string, input: Record<string, unknown>, description?: string): Text {
   const summary = summarizeTool(name, input);
-  const parts = [summary];
+  const parts: (string | ((lang: Lang) => string))[] = [summary];
   const content = typeof input.content === 'string' ? input.content : undefined;
   const oldText = typeof input.old_string === 'string' ? input.old_string : undefined;
   const newText = typeof input.new_string === 'string' ? input.new_string : undefined;
   if (content !== undefined && str(input.file_path)) {
-    parts.push(content ? clip(content, DETAIL_MAX) : '(пустой файл)');
+    parts.push(content ? clip(content, DETAIL_MAX) : (lang) => t(lang, 'emptyFile'));
   } else if (oldText !== undefined && newText !== undefined) {
     parts.push(clip(`${lines(oldText, '- ')}\n${lines(newText, '+ ')}`, DETAIL_MAX));
   } else if (Array.isArray(input.edits)) {
-    parts.push(`Правок в файле: ${input.edits.length}`);
+    const n = input.edits.length;
+    parts.push((lang) => t(lang, 'fileEdits', { n }));
   }
   const note = description?.trim();
-  if (note && !parts.some((p) => p.includes(note))) parts.push(note);
-  return parts.join('\n\n');
+  if (note && !parts.some((p) => typeof p === 'string' && p.includes(note))) parts.push(note);
+  // Целиком на каждом языке, только если есть переведённая часть: diff дублировать незачем.
+  if (parts.every((p) => typeof p === 'string')) return (parts as string[]).join('\n\n');
+  return textsOf((lang) => parts.map((p) => (typeof p === 'string' ? p : p(lang))).join('\n\n'));
 }
 
 function blocks(content: unknown): Block[] {

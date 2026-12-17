@@ -2,13 +2,14 @@ import { render } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from './common';
+import { t } from '../i18n';
 import './messageBlocks.css';
 
 type Block = { element: HTMLElement; content: HTMLElement; frame: HTMLElement; chat: HTMLElement };
 
 function Controls({ element, content, frame, chat }: Block) {
   const code = element.tagName === 'PRE';
-  const label = code ? 'Копировать блок' : 'Копировать цитату';
+  const label = code ? t('messageBody.copyBlock') : t('messageBody.copyQuote');
   const [feedback, setFeedback] = useState<{ bottom: boolean; ok: boolean }>();
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -65,21 +66,21 @@ function Controls({ element, content, frame, chat }: Block) {
   function copyButton(bottom: boolean) {
     const active = feedback?.bottom === bottom;
     return <button type="button" class={'block-copy' + (bottom ? ' bottom' : '')}
-      title={label} aria-label={label + (bottom ? ' (снизу)' : ' (сверху)')}
+      title={label} aria-label={t(bottom ? 'messageBody.atBottom' : 'messageBody.atTop', { label })}
       data-feedback={active || undefined} onClick={() => copy(bottom)}>
       <Icon name="copy" size={19} />
       <Icon name={active && !feedback?.ok ? 'alert' : 'check'} size={19} />
     </button>;
   }
 
-  const action = open ? 'Свернуть' : 'Развернуть';
+  const action = open ? t('messageBody.collapse') : t('messageBody.expand');
   return <>
     {copyButton(false)}
     {limit > 0 && <button type="button" class="block-toggle" aria-expanded={open}
       aria-label={action} data-label={action} onClick={toggle}><Icon name="chevron" size={15} /></button>}
     {limit > 0 && open && copyButton(true)}
     {feedback && createPortal(<span class="block-notice" role="status">
-      {feedback.ok ? (code ? 'Блок скопирован' : 'Цитата скопирована') : 'Не удалось скопировать'}
+      {feedback.ok ? (code ? t('messageBody.blockCopied') : t('messageBody.quoteCopied')) : t('messageBody.copyFailed')}
     </span>, document.body)}
   </>;
 }

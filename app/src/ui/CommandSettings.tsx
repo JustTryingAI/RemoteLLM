@@ -3,6 +3,7 @@ import { actions, useApp } from '../store';
 import type { Chat } from '../types';
 import { Sheet } from './common';
 import { Switch } from './Switch';
+import { t } from '../i18n';
 
 export function CommandSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const [prefs, setPrefs] = useState(chat.confirmations ?? { double: true, scroll: true });
@@ -16,24 +17,24 @@ export function CommandSettings({ chat, onClose }: { chat: Chat; onClose: () => 
       onClose();
     } catch {
       setBusy(false);
-      setError('Не удалось сохранить настройки проекта.');
+      setError(t('commandSettings.saveFailed'));
     }
   }
   return (
-    <Sheet title="Подтверждение команд" onClose={onClose}>
-      <p class="sheet__note">Для всех чатов проекта. На выдачу постоянных разрешений эти настройки не влияют.</p>
+    <Sheet title={t('commandSettings.title')} onClose={onClose}>
+      <p class="sheet__note">{t('commandSettings.note')}</p>
       <div class="choice-list">
-        <Switch label="Дважды подтверждать команды" checked={prefs.double} disabled={busy}
-          hint={prefs.double ? 'После «Разрешить» откроется подтверждение.' : 'Одно нажатие сразу разрешит команду.'}
+        <Switch label={t('commandSettings.double')} checked={prefs.double} disabled={busy}
+          hint={prefs.double ? t('commandSettings.doubleOn') : t('commandSettings.doubleOff')}
           onChange={double => setPrefs({ ...prefs, double })} />
-        <Switch label="Требовать прокрутку до конца" checked={prefs.scroll} disabled={busy}
-          hint={prefs.scroll ? 'Просмотрите длинную команду до конца.' : 'Можно подтвердить без прокрутки.'}
+        <Switch label={t('commandSettings.scroll')} checked={prefs.scroll} disabled={busy}
+          hint={prefs.scroll ? t('commandSettings.scrollOn') : t('commandSettings.scrollOff')}
           onChange={scroll => setPrefs({ ...prefs, scroll })} />
       </div>
       {error && <p class="form-error" role="alert">{error}</p>}
       <div class="sheet__actions">
-        <button type="button" class="btn" onClick={onClose}>Отмена</button>
-        <button type="button" class="btn btn--primary" disabled={busy || !online} onClick={save}>Применить</button>
+        <button type="button" class="btn" onClick={onClose}>{t('common.cancel')}</button>
+        <button type="button" class="btn btn--primary" disabled={busy || !online} onClick={save}>{t('commandSettings.apply')}</button>
       </div>
     </Sheet>
   );

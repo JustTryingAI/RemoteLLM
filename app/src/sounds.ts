@@ -1,22 +1,23 @@
 import { isFanfare, playFanfare, type Fanfare } from './fanfares';
 import { playHero } from './hero';
+import { t } from './i18n';
 import type { StoredEntry } from './types';
 
 export const EVENTS = {
-  approval: 'Запрос разрешения',
-  error: 'Ошибка',
-  complete: 'Ответ завершён',
+  approval: t('sounds.approval'),
+  error: t('common.error'),
+  complete: t('sounds.complete'),
 };
 export const SOUNDS = {
-  glass: 'Стекло', chime: 'Перезвон', bell: 'Колокольчик', pop: 'Щелчок',
-  alert: 'Сигнал', triple: 'Тройной писк',
-  fanfare: 'Фанфары 8 бит',
-  parade: 'Фанфары Парад',
-  velvet: 'Фанфары Бархат',
-  crystal: 'Фанфары Хрусталь',
-  marimba: 'Фанфары Маримба',
-  radiance: 'Фанфары Сияние',
-  hero: 'Герой', off: 'Без звука',
+  glass: t('sounds.glass'), chime: t('sounds.chime'), bell: t('sounds.bell'), pop: t('sounds.pop'),
+  alert: t('sounds.alert'), triple: t('sounds.triple'),
+  fanfare: t('sounds.fanfare'),
+  parade: t('sounds.parade'),
+  velvet: t('sounds.velvet'),
+  crystal: t('sounds.crystal'),
+  marimba: t('sounds.marimba'),
+  radiance: t('sounds.radiance'),
+  hero: t('sounds.hero'), off: t('sounds.off'),
 };
 type Event = keyof typeof EVENTS;
 type Sound = keyof typeof SOUNDS;

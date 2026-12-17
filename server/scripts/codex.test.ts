@@ -216,7 +216,7 @@ async function until(test: () => boolean) {
 test('продолжение, однократное подтверждение и отказ в дополнительных правах', timeout, async (t) => {
   const prompts: string[] = [];
   const p = session(t, true, async (ask) => {
-    prompts.push(ask.detail);
+    prompts.push(typeof ask.detail === 'string' ? ask.detail : ask.detail.en);
     return { decision: prompts.length === 1 ? 'allow' : 'deny', always: true };
   });
   p.s.send('продолжить', []);
@@ -489,8 +489,10 @@ test('steer preserves unfinished messages across item changes and turn end', tim
   delta('four', 'хвост');
   p.event('turn/completed', {turn: {id: 'a', status: 'completed'}});
   await until(() => p.ends.length === 1);
-  assert.deepEqual(p.history, ['часть 1', 'часть 2', 'ответ целиком', 'хвост'].map((text, i) =>
-    ({kind: 'assistant', text: i === 2 ? text : '**Ответ прерван**\n\n' + text})));
+  // Пометка о прерванном ответе — по-английски в text и по-русски в l10n.
+  assert.deepEqual(p.history, ['часть 1', 'часть 2', 'ответ целиком', 'хвост'].map((text, i) => i === 2
+    ? {kind: 'assistant', text}
+    : {kind: 'assistant', text: '**Response interrupted**\n\n' + text, l10n: {ru: {text: '**Ответ прерван**\n\n' + text}}}));
 });
 
 test('steer disables instant interruption only for the RemoteLLM CLI process',

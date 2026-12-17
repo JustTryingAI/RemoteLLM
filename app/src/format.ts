@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it';
+import { locale, t } from './i18n';
 
 // html: false — HTML из ответа показывается как текст, а не вставляется в страницу.
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false, typographer: false });
@@ -22,7 +23,7 @@ md.renderer.rules.image = (tokens, idx, opts, env, self) => {
   if (env?.reader) {
     const src = md.utils.escapeHtml(String(tokens[idx].attrGet('src') || ''));
     const alt = md.utils.escapeHtml(self.renderInlineAsText(tokens[idx].children || [], opts, env));
-    if (/^(?:[a-z]+:|[/\\])/i.test(src)) return `<span class="reader__caption">${alt || 'Внешнее изображение'}</span>`;
+    if (/^(?:[a-z]+:|[/\\])/i.test(src)) return `<span class="reader__caption">${alt || md.utils.escapeHtml(t('format.externalImage'))}</span>`;
     return `<img loading="lazy" alt="${alt}" data-file="${src}">`;
   }
   const img = defaultImage(tokens, idx, opts, env, self);
@@ -30,8 +31,8 @@ md.renderer.rules.image = (tokens, idx, opts, env, self) => {
     if (tokens[i].type === 'link_open') return img;
     if (tokens[i].type === 'link_close' || tokens[i].level === 0) break;
   }
-  const alt = md.utils.escapeHtml(String(tokens[idx].attrGet('alt') || 'Изображение'));
-  return `<button type="button" class="inline-image" aria-label="Открыть на весь экран: ${alt}">${img}</button>`;
+  const label = md.utils.escapeHtml(t('format.openImage', { alt: String(tokens[idx].attrGet('alt') || t('format.image')) }));
+  return `<button type="button" class="inline-image" aria-label="${label}">${img}</button>`;
 };
 
 // В собственных сообщениях распознаём только явные веб-адреса, без разбора Markdown.
@@ -43,43 +44,35 @@ export function renderMarkdown(text: string, reader = false): string {
   return md.render(text, { reader }).replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 }
 
-function plural(n: number, one: string, few: string, many: string): string {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-}
+const shortDate = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+const fixed = (digits: number) => new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const oneDecimal = fixed(1);
+const whole = fixed(0);
 
-export function countLabel(n: number, one: string, few: string, many: string): string {
-  return `${n} ${plural(n, one, few, many)}`;
-}
-
-const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-
-/** «сейчас», «5 мин», «3 ч», «вчера», «12 дек». */
+/** «now», «5 min», «3 h», «yesterday», «Dec 12» — in the interface language. */
 export function relTime(iso: string | number, now = Date.now()): string {
-  const t = typeof iso === 'number' ? iso : Date.parse(iso);
-  const diff = Math.max(0, now - t) / 1000;
-  if (diff < 45) return 'сейчас';
-  if (diff < 3600) return `${Math.round(diff / 60)} мин`;
-  const d = new Date(t);
+  const at = typeof iso === 'number' ? iso : Date.parse(iso);
+  const diff = Math.max(0, now - at) / 1000;
+  if (diff < 45) return t('format.now');
+  if (diff < 3600) return t('format.minutes', { n: Math.round(diff / 60) });
+  const d = new Date(at);
   const today = new Date(now);
-  if (diff < 86_400 && d.getDate() === today.getDate()) return `${Math.round(diff / 3600)} ч`;
+  if (diff < 86_400 && d.getDate() === today.getDate()) return t('format.hours', { n: Math.round(diff / 3600) });
   const yesterday = new Date(now - 86_400_000);
-  if (d.toDateString() === yesterday.toDateString()) return 'вчера';
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  if (d.toDateString() === yesterday.toDateString()) return t('format.yesterday');
+  // Без точки сокращения: «12 дек», а не «12 дек.».
+  return shortDate.format(d).replace(/\./g, '');
 }
 
 export function duration(ms: number): string {
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0).replace('.', ',')} с`;
+  if (s < 60) return t('format.seconds', { s: (s < 10 ? oneDecimal : whole).format(s) });
   const m = Math.floor(s / 60);
   const rest = Math.round(s % 60);
-  return rest ? `${m} мин ${rest} с` : `${m} мин`;
+  return rest ? t('format.minSec', { m, s: rest }) : t('format.minutes', { n: m });
 }
 
 export function cost(usd: number | undefined): string {
   if (usd === undefined) return '';
-  return `≈ $${usd.toFixed(usd < 1 ? 3 : 2).replace('.', ',')}`;
+  return `≈ $${fixed(usd < 1 ? 3 : 2).format(usd)}`;
 }

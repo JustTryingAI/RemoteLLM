@@ -18,6 +18,7 @@ import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
 import { rememberMode, rememberModel } from './NewChatScreen';
 import { PermissionCard } from './Permission';
+import { t } from '../i18n';
 
 // Допуск на округление при масштабировании страницы.
 const NEAR_BOTTOM_PX = 2;
@@ -59,7 +60,7 @@ function ChatMenu({
       await actions.setMessageMode(chat.id, picked);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось сохранить режим');
+      setError(err instanceof Error ? err.message : t('chatScreen.saveModeFailed'));
     } finally {
       setSavingMode(false);
     }
@@ -67,7 +68,7 @@ function ChatMenu({
 
   async function rename(e: Event) {
     e.preventDefault();
-    if (!title.trim()) return setError('Введите название чата');
+    if (!title.trim()) return setError(t('chatScreen.enterTitle'));
     try {
       await actions.rename(chat.id, title.trim());
       onClose();
@@ -77,47 +78,47 @@ function ChatMenu({
   }
 
   if (view === 'file') return (
-    <Sheet title="Открыть файл" onClose={onClose} onBack={() => setView('menu')}>
+    <Sheet title={t('chatScreen.openFile')} onClose={onClose} onBack={() => setView('menu')}>
       <form onSubmit={e => {
         e.preventDefault();
         const file = resolveFile(path.trim(), { project: chat.projectId, file: '' }, projects);
-        if (!file) return setError('Проверьте ссылку или путь к файлу');
+        if (!file) return setError(t('chatScreen.checkPath'));
         navigateFromSheet({ name: 'chat', id: chat.id, file });
         onClose();
       }}>
         <label class="field">
-          <span class="field__label">Ссылка или путь в проекте {project}</span>
+          <span class="field__label">{t('chatScreen.pathLabel', { project })}</span>
           <input class="input" placeholder="researches/notes.md" autoFocus autoCapitalize="off" spellcheck={false}
             value={path} onInput={e => { setPath(e.currentTarget.value); setError(''); }} />
         </label>
         {error && <p class="form-error" role="alert">{error}</p>}
-        <div class="sheet__actions"><button type="submit" class="btn btn--primary" disabled={!path.trim()}>Открыть</button></div>
+        <div class="sheet__actions"><button type="submit" class="btn btn--primary" disabled={!path.trim()}>{t('chatScreen.open')}</button></div>
       </form>
     </Sheet>
   );
   if (view === 'delivery')
     return (
-      <Sheet title="Обработка последующих сообщений" onClose={onClose}>
-        <div class="choice-list" role="radiogroup" aria-label="Обработка последующих сообщений">
+      <Sheet title={t('chatScreen.delivery')} onClose={onClose}>
+        <div class="choice-list" role="radiogroup" aria-label={t('chatScreen.delivery')}>
           {(['queue', 'steer'] as const).map(value => (
             <button type="button" key={value} role="radio" aria-checked={picked === value}
               class={picked === value ? 'choice choice--on' : 'choice'} onClick={() => setPicked(value)}>
               <span class="choice__radio" aria-hidden="true" />
               <span class="choice__body">
-                <span class="choice__title">{value === 'queue' ? 'Поставить в очередь' : 'Скорректировать'}</span>
+                <span class="choice__title">{value === 'queue' ? t('chatScreen.queue') : t('chatScreen.steer')}</span>
                 <span class="choice__hint">{value === 'queue'
-                  ? 'Отправить после завершения текущей задачи.'
-                  : 'Сообщение появится в чате сразу. Агент прочитает его после текущего шага.'}</span>
+                  ? t('chatScreen.queueHint')
+                  : t('chatScreen.steerHint')}</span>
               </span>
             </button>
           ))}
         </div>
-        <p class="sheet__note">Для всех чатов проекта. Когда агент свободен, сообщение начнёт новую задачу.</p>
+        <p class="sheet__note">{t('chatScreen.deliveryNote')}</p>
         {error && <p class="form-error" role="alert">{error}</p>}
         <div class="sheet__actions">
-          <button type="button" class="btn" onClick={onClose}>Отмена</button>
+          <button type="button" class="btn" onClick={onClose}>{t('common.cancel')}</button>
           <button type="button" class="btn btn--primary" disabled={!online || savingMode} onClick={chooseMode}>
-            {savingMode ? 'Применяю…' : 'Применить'}
+            {savingMode ? t('chatScreen.applying') : t('chatScreen.apply')}
           </button>
         </div>
       </Sheet>
@@ -127,10 +128,10 @@ function ChatMenu({
   if (view === 'commands') return <CommandSettings chat={chat} onClose={onClose} />;
   if (view === 'rename')
     return (
-      <Sheet title="Переименовать" onClose={onClose}>
+      <Sheet title={t('chatScreen.rename')} onClose={onClose}>
         <form class="sheet__body" onSubmit={rename}>
           <label class="field">
-            <span class="field__label">Название чата</span>
+            <span class="field__label">{t('chatScreen.chatName')}</span>
             <input class="input" value={title} onInput={(e) => setTitle((e.target as HTMLInputElement).value)} />
           </label>
           {error && (
@@ -140,10 +141,10 @@ function ChatMenu({
           )}
           <div class="sheet__actions">
             <button type="button" class="btn" onClick={onClose}>
-              Отмена
+              {t('common.cancel')}
             </button>
             <button type="submit" class="btn btn--primary">
-              Сохранить
+              {t('common.save')}
             </button>
           </div>
         </form>
@@ -152,34 +153,39 @@ function ChatMenu({
 
   if (view === 'about')
     return (
-      <Sheet title="О сессии" onClose={onClose}>
-        <p class="sheet__note">Модель: {chat.model ?? 'станет известна после первого хода'}</p>
+      <Sheet title={t('chatScreen.about')} onClose={onClose}>
+        <p class="sheet__note">{t('chatScreen.aboutModel', { model: chat.model ?? t('chatScreen.modelUnknown') })}</p>
         {chat.context && (
           <p class="sheet__note">
-            Контекст: {chat.context.percentage}% ({Math.round(chat.context.totalTokens / 1000)} тыс. из{' '}
-            {Math.round(chat.context.maxTokens / 1000)} тыс. токенов)
+            {t('chatScreen.aboutContext', {
+              percent: chat.context.percentage,
+              used: Math.round(chat.context.totalTokens / 1000),
+              max: Math.round(chat.context.maxTokens / 1000),
+            })}
           </p>
         )}
-        <p class="sheet__note">Оценка сессии: {chat.costUsd === undefined ? 'оценка недоступна' : cost(chat.costUsd)}</p>
-        <p class="sheet__note">Расчёт по ценам API. При подписке это не сумма к оплате.</p>
+        <p class="sheet__note">{t('chatScreen.aboutCost', { cost: chat.costUsd === undefined ? t('chatScreen.costUnavailable') : cost(chat.costUsd) })}</p>
+        <p class="sheet__note">{t('chatScreen.costNote')}</p>
         <p class="sheet__note">
-          Вход:{' '}
-          {chat.auth ??
-            (chat.apiKeySource === 'none' ? 'аккаунт Claude (подписка)' : chat.apiKeySource ? `ключ API (${chat.apiKeySource})` : 'ещё неизвестен')}
+          {t('chatScreen.aboutAuth', {
+            auth: chat.auth ??
+              (chat.apiKeySource === 'none' ? t('chatScreen.authSubscription')
+                : chat.apiKeySource ? t('chatScreen.authApiKey', { source: chat.apiKeySource }) : t('chatScreen.authUnknown')),
+          })}
         </p>
       </Sheet>
     );
 
   return (
-    <Sheet title="Меню чата" onClose={onClose}>
+    <Sheet title={t('chatScreen.menu')} onClose={onClose}>
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => { setView('file'); setError(''); }}>
-          <Icon name="file" /><span class="menu__text">Открыть файл</span><Icon name="chevron" />
+          <Icon name="file" /><span class="menu__text">{t('chatScreen.openFile')}</span><Icon name="chevron" />
         </button>
         <button type="button" class="menu__item" onClick={onMode}>
           <Icon name="shield" />
           <span class="menu__text">
-            Режим разрешений
+            {t('chatScreen.permissionMode')}
             <span class="menu__value">{chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}</span>
           </span>
           <Icon name="chevron" />
@@ -188,29 +194,29 @@ function ChatMenu({
           onClick={() => { setPicked(mode); setError(''); setView('delivery'); }}>
           <Icon name="send" />
           <span class="menu__text">
-            Обработка последующих сообщений
-            <span class="menu__value">{chat.canSteer && mode === 'steer' ? 'Скорректировать' : 'Поставить в очередь'}</span>
+            {t('chatScreen.delivery')}
+            <span class="menu__value">{chat.canSteer && mode === 'steer' ? t('chatScreen.steer') : t('chatScreen.queue')}</span>
           </span>
           {chat.canSteer && <Icon name="chevron" />}
         </button>
         <button type="button" class="menu__item" onClick={() => setView('commands')}>
           <Icon name="terminal" />
-          <span class="menu__text">Подтверждение команд
-            <span class="menu__value">{chat.confirmations?.double === false ? 'Одно нажатие' : 'Два нажатия'}</span>
+          <span class="menu__text">{t('chatScreen.commandConfirm')}
+            <span class="menu__value">{chat.confirmations?.double === false ? t('chatScreen.oneTap') : t('chatScreen.twoTaps')}</span>
           </span>
           <Icon name="chevron" />
         </button>
         {chat.agent?.id === 'codex' && (
           <button type="button" class="menu__item" onClick={() => setView('hooks')}>
             <Icon name="gear" />
-            <span class="menu__text">Хуки проекта<span class="menu__value">{project}</span></span>
+            <span class="menu__text">{t('chatScreen.projectHooks')}<span class="menu__value">{project}</span></span>
             <Icon name="chevron" />
           </button>
         )}
         <button type="button" class="menu__item" onClick={onModel}>
           <Icon name="chip" />
           <span class="menu__text">
-            Модель
+            {t('chatScreen.model')}
             <span class="menu__value">{modelLabel(chat, models)}</span>
           </span>
           <Icon name="chevron" />
@@ -219,14 +225,14 @@ function ChatMenu({
           <button type="button" class="menu__item" onClick={onContext}>
             <Icon name="layers" />
             <span class="menu__text">
-              Контекст
-              <span class="menu__value">{chat.context ? `Занято ${chat.context.percentage}%` : 'Пока нет данных'}</span>
+              {t('chatScreen.context')}
+              <span class="menu__value">{chat.context ? t('chatScreen.contextUsed', { percent: chat.context.percentage }) : t('chatScreen.noData')}</span>
             </span>
             <Icon name="chevron" />
           </button>
         )}
         <button type="button" class="menu__item" onClick={() => setView('rename')}>
-          <Icon name="edit" /> Переименовать
+          <Icon name="edit" /> {t('chatScreen.rename')}
         </button>
         <button
           type="button"
@@ -236,14 +242,14 @@ function ChatMenu({
               await actions.refreshChat(chat.id);
               onClose();
             } catch (err) {
-              setError(`Не удалось обновить: ${err instanceof Error ? err.message : err}`);
+              setError(t('chatScreen.refreshFailed', { error: err instanceof Error ? err.message : String(err) }));
             }
           }}
         >
           <Icon name="restore" />
           <span class="menu__text">
-            Обновить чат
-            <span class="menu__hint">Заново загрузить историю с компьютера</span>
+            {t('chatScreen.refresh')}
+            <span class="menu__hint">{t('chatScreen.refreshHint')}</span>
           </span>
         </button>
         {error && view === 'menu' && (
@@ -252,12 +258,12 @@ function ChatMenu({
           </p>
         )}
         <button type="button" class="menu__item" onClick={() => setView('about')}>
-          <Icon name="clock" /> О сессии
+          <Icon name="clock" /> {t('chatScreen.about')}
         </button>
         <div class="menu__sep" />
         {chat.archived ? (
           <button type="button" class="menu__item" onClick={() => (actions.setArchived(chat.id, false), onClose())}>
-            <Icon name="restore" /> Вернуть в чаты
+            <Icon name="restore" /> {t('chatScreen.unarchive')}
           </button>
         ) : (
           <button
@@ -271,8 +277,8 @@ function ChatMenu({
           >
             <Icon name="archive" />
             <span class="menu__text">
-              В архив
-              {busy && <span class="menu__hint">Сначала остановите текущий ход</span>}
+              {t('chatScreen.archive')}
+              {busy && <span class="menu__hint">{t('chatScreen.archiveBusy')}</span>}
             </span>
           </button>
         )}
@@ -297,7 +303,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   // Одна кнопка справа: пока агент работает и поле пустое — это «Стоп»,
   // как только что-то набрано — «Отправить».
   const showStop = working && !sending && !hasDraft && !files.busy;
-  const sendLabel = steering ? 'Скорректировать' : working ? 'Поставить в очередь' : 'Отправить';
+  const sendLabel = steering ? t('chatScreen.steer') : working ? t('chatScreen.queue') : t('chatScreen.send');
 
   useEffect(() => {
     if (!working) setStopping(false);
@@ -335,7 +341,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
       files.clear();
     } catch (err) {
       draft.finish(false);
-      setError(`Не удалось отправить: ${err instanceof Error ? err.message : err}. Текст и картинки сохранены.`);
+      setError(t('chatScreen.sendFailed', { error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -361,9 +367,9 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
         </p>
       )}
       <AttachmentStrip items={files.items} busy={files.busy} onRemove={files.remove} />
-      {offline && text && <p class="composer__note">Черновик сохранён на телефоне</p>}
+      {offline && text && <p class="composer__note">{t('chatScreen.draftSaved')}</p>}
       {steering && !chat.steerTarget && hasDraft && (
-        <p class="composer__note">Ход недоступен. Дождитесь начала работы или выберите очередь в меню ⋮.</p>
+        <p class="composer__note">{t('chatScreen.steerUnavailable')}</p>
       )}
       <div class="composer__row">
         <div class="composer__field">
@@ -372,7 +378,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
             ref={ref}
             class="composer__input"
             rows={1}
-            placeholder={steering ? 'Скорректировать…' : working ? 'В очередь…' : 'Следующая задача…'}
+            placeholder={steering ? t('chatScreen.placeholderSteer') : working ? t('chatScreen.placeholderQueue') : t('chatScreen.placeholderNext')}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
             onPaste={(e) => {
@@ -383,15 +389,15 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
               }
             }}
             onKeyDown={e => onMessageKey(e, send)}
-            aria-label={`Сообщение для ${agent.name}`}
+            aria-label={t('chatScreen.messageFor', { agent: agent.name })}
           />
         </div>
         {/* Один и тот же элемент в обоих состояниях — цвет меняется плавно. */}
         <button
           type="button"
           class={showStop ? 'composer__send composer__send--stop' : 'composer__send'}
-          aria-label={showStop ? (stopping ? 'Останавливаем' : 'Стоп') : sendLabel}
-          title={showStop ? 'Стоп' : sendLabel}
+          aria-label={showStop ? (stopping ? t('chatScreen.stopping') : t('chatScreen.stop')) : sendLabel}
+          title={showStop ? t('chatScreen.stop') : sendLabel}
           disabled={showStop ? stopping || offline : !canSend}
           onPointerDown={e => { if (!showStop && e.button === 0) e.preventDefault(); }}
           onClick={showStop ? stop : send}
@@ -584,9 +590,9 @@ export function ChatScreen({ id, listHidden, toggleList }: {
 
   const navigation = (
     <>
-      <span class="phone-back"><IconButton icon="back" label="Назад" onClick={back} /></span>
+      <span class="phone-back"><IconButton icon="back" label={t('common.back')} onClick={back} /></span>
       <button type="button" class="icon-btn list-toggle" aria-expanded={!listHidden} aria-controls="chat-list"
-        aria-label={listHidden ? 'Показать чаты' : 'Скрыть чаты'} onClick={toggleList}>
+        aria-label={listHidden ? t('chatScreen.showChats') : t('chatScreen.hideChats')} onClick={toggleList}>
         <Icon name="list" />
       </button>
     </>
@@ -598,7 +604,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
         <header class="chat-head">
           {navigation}
         </header>
-        <Empty title={conn === 'online' ? 'Чат не найден' : 'Загружаем чат…'} />
+        <Empty title={conn === 'online' ? t('chatScreen.notFound') : t('chatScreen.loadingChat')} />
       </main>
     );
   }
@@ -622,14 +628,14 @@ export function ChatScreen({ id, listHidden, toggleList }: {
             <span class="chat-head__sub" aria-live="polite">
               <span class="chat-head__project">{projectName}</span>
               <span aria-hidden="true">·</span>
-              {activity === 'compacting' ? <span>сжимаю контекст…</span> : <StatusBadge status={chat.status} />}
+              {activity === 'compacting' ? <span>{t('chatScreen.compacting')}</span> : <StatusBadge status={chat.status} />}
             </span>
           </span>
         </button>
         <ContextDial key={chat.id} chat={chat} offline={offline}
           open={sheet === 'dial' || (sheet === 'context' && agent.id === 'codex')}
           onOpen={() => setSheet('dial')} onClose={() => setSheet('none')} />
-        <IconButton icon="more" label="Меню чата" size={24} onClick={() => setSheet('menu')} />
+        <IconButton icon="more" label={t('chatScreen.menu')} size={24} onClick={() => setSheet('menu')} />
       </header>
       <OfflineBanner conn={conn} onRetry={reconnect} />
 
@@ -658,16 +664,16 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           }}
         >
           {loadError ? (
-            <Empty title="Не удалось загрузить историю" text={loadError}>
+            <Empty title={t('chatScreen.loadFailed')} text={loadError}>
               <button class="btn" onClick={() => actions.openChat(id).then(() => setLoadError(''), (e) => setLoadError(e.message))}>
-                Повторить
+                {t('common.retry')}
               </button>
             </Empty>
           ) : !entries ? (
-            <Empty title="Загружаем историю…" />
+            <Empty title={t('chatScreen.loadingHistory')} />
           ) : entries.length === 0 && !streaming && !working ? (
             <div class="feed__empty">
-              <Empty title="Задайте первую задачу" text={`${agent.name} выполнит её на вашем компьютере`} />
+              <Empty title={t('chatScreen.firstTask')} text={t('chatScreen.firstTaskHint', { agent: agent.name })} />
             </div>
           ) : (
             <Feed
@@ -683,7 +689,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
         </div>
         {(paused || newCount > 0) && (
           <button type="button" class="jump" onClick={() => toBottom()}>
-            {newCount > 0 ? `↓ Новые записи · ${newCount}` : '↓ К последнему сообщению'}
+            {newCount > 0 ? t('chatScreen.newEntries', { count: newCount }) : t('chatScreen.toLatest')}
           </button>
         )}
       </div>
@@ -706,19 +712,19 @@ export function ChatScreen({ id, listHidden, toggleList }: {
         )}
         {chat.archived ? (
           <div class="archived-bar">
-            <span class="hint">Чат в архиве</span>
+            <span class="hint">{t('chatScreen.archived')}</span>
             <button type="button" class="btn btn--small" onClick={() => actions.setArchived(chat.id, false)}>
-              Вернуть в чаты
+              {t('chatScreen.unarchive')}
             </button>
           </div>
         ) : (
           <div class="composer-box">
             <Composer key={chat.id} chat={chat} offline={offline} onSent={() => toBottom(false)} />
             <div class="chat-tools">
-              <button type="button" aria-haspopup="dialog" title="Выбрать модель" onClick={() => setSheet('model')}>
+              <button type="button" aria-haspopup="dialog" title={t('chatScreen.pickModel')} onClick={() => setSheet('model')}>
                 <span>{modelLabel(chat)}</span><Icon name="down" size={15} />
               </button>
-              <button type="button" aria-haspopup="dialog" title="Выбрать режим" onClick={() => setSheet('mode')}>
+              <button type="button" aria-haspopup="dialog" title={t('chatScreen.pickMode')} onClick={() => setSheet('mode')}>
                 <span>{chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}</span>
                 <Icon name="down" size={15} />
               </button>
@@ -743,7 +749,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           fast={next?.fast ?? chat.fast}
           effort={next?.effort !== undefined ? next.effort ?? '' : chat.effort ?? ''}
           offline={offline}
-          note={working && agent.settingsBetweenTurns ? 'Модель и усилие изменятся после текущего хода.' : undefined}
+          note={working && agent.settingsBetweenTurns ? t('chatScreen.nextTurnNote') : undefined}
           onApply={async (m, e, fast) => {
             await actions.setModel(chat.id, m, e, fast);
             rememberModel(agent.id, m, e);
@@ -771,10 +777,10 @@ export function ChatScreen({ id, listHidden, toggleList }: {
         />
       )}
       {sheet === 'title' && (
-        <Sheet title="Название чата" onClose={() => dismissSheet(() => setSheet('none'))}>
+        <Sheet title={t('chatScreen.chatName')} onClose={() => dismissSheet(() => setSheet('none'))}>
           <p style={{ margin: 0 }}>{chat.title}</p>
           <p class="sheet__note">
-            {projectName} · режим: {chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title}
+            {t('chatScreen.modeLine', { project: projectName, mode: chat.fullAuto ? AUTO_MODES[chat.fullAccess ? 'full' : 'project'].title : modeInfo(chat.permissionMode, chat.agent).title })}
           </p>
         </Sheet>
       )}

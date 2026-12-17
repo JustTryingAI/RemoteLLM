@@ -55,9 +55,9 @@ export class Media {
 
   read(id: string): ImageFile {
     const m = /^[a-f0-9]{32}\.(png|jpg|webp|gif)$/.exec(id);
-    if (!m) throw new HttpError(400, 'Неверный id картинки');
+    if (!m) throw new HttpError(400, 'badImageId');
     const file = path.join(this.dir, id);
-    if (!existsSync(file)) throw new HttpError(404, 'Картинка не найдена');
+    if (!existsSync(file)) throw new HttpError(404, 'imageNotFound');
     return { data: readFileSync(file), type: TYPE_BY_EXT[m[1]] };
   }
 }
@@ -71,7 +71,7 @@ function inside(file: string, root: string): boolean {
 export function readViewedImage(requested: string, cwd: string): ImageFile {
   const absolute = path.resolve(cwd, requested);
   if (/^[\\/]{2}/.test(requested) || (process.platform === 'win32' && !/^[a-z]:[\\/][^:]*$/i.test(absolute)))
-    throw new HttpError(403, 'Нужен локальный путь');
+    throw new HttpError(403, 'localPathRequired');
   return readImageFile(absolute, cwd, [path.parse(absolute).root]);
 }
 
@@ -80,12 +80,12 @@ export function readViewedImage(requested: string, cwd: string): ImageFile {
  * (например, куда Codex сохраняет сгенерированное). Только картинки, не больше 30 МБ.
  */
 export function readImageFile(requested: string, baseDir: string, roots: string[]): ImageFile {
-  if (!IMAGE_EXT_RE.test(requested)) throw new HttpError(415, 'Показываю только картинки png, jpg, webp и gif');
+  if (!IMAGE_EXT_RE.test(requested)) throw new HttpError(415, 'imagesOnly');
   let file: string;
   try {
     file = realpathSync(path.resolve(baseDir, requested));
   } catch {
-    throw new HttpError(404, 'Файл не найден');
+    throw new HttpError(404, 'fileNotFound');
   }
   const allowed = roots.some((r) => {
     try {
@@ -94,12 +94,12 @@ export function readImageFile(requested: string, baseDir: string, roots: string[
       return false;
     }
   });
-  if (!allowed) throw new HttpError(403, 'Эта папка не открыта для телефона');
+  if (!allowed) throw new HttpError(403, 'folderNotShared');
   const st = statSync(file);
-  if (!st.isFile()) throw new HttpError(404, 'Файл не найден');
-  if (st.size > MAX_FILE_BYTES) throw new HttpError(413, 'Картинка больше 30 МБ');
+  if (!st.isFile()) throw new HttpError(404, 'fileNotFound');
+  if (st.size > MAX_FILE_BYTES) throw new HttpError(413, 'imageOver30');
   const data = readFileSync(file);
   const type = sniffImage(data);
-  if (!type) throw new HttpError(415, 'Файл не похож на картинку');
+  if (!type) throw new HttpError(415, 'notAnImage');
   return { data, type };
 }

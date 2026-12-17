@@ -3,11 +3,12 @@ import type { ComponentChildren, RefObject } from 'preact';
 import type { Chat, ContextSummary, EffortLevel } from '../types';
 import { useAgent } from '../store';
 import { useBackClose } from './common';
+import { locale, t } from '../i18n';
 import { EFFORT_TEXT } from './ModelContext';
 import { dialLayout, MeterRing, LimitsDetails, LimitsRing, limitsLabel, useDialMode, useLimits } from './UsageLimits';
 
 const DISPLAY_MS = 10_000;
-const number = new Intl.NumberFormat('ru-RU');
+const number = new Intl.NumberFormat(locale);
 
 function Ring({ summary, outer }: { summary?: ContextSummary; outer?: number }) {
   const pct = summary?.maxTokens ? Math.min(100, 100 * summary.totalTokens / summary.maxTokens) : 0;
@@ -25,7 +26,7 @@ export function ContextDial(props: Props & { open: boolean; onOpen: () => void }
   const mode = useDialMode(agent.id);
   const limits = useLimits(props.chat.id, agent.id, mode !== 'context' && mode !== 'none');
   const { context, paired, separate } = dialLayout(mode, limits);
-  const contextLabel = pct == null ? 'Контекст: пока нет данных' : `Контекст: занято ${pct}%`;
+  const contextLabel = pct == null ? t('contextDial.noData') : t('contextDial.used', { pct });
   useLayoutEffect(() => {
     if (!separate && limitsOpen) setLimitsOpen(false);
   }, [!!separate, limitsOpen]);
@@ -44,13 +45,13 @@ export function ContextDial(props: Props & { open: boolean; onOpen: () => void }
         </button>
       )}
       {props.open && (
-        <DialCard anchor={anchor} label="Контекст чата" onClose={props.onClose}>
+        <DialCard anchor={anchor} label={t('contextDial.chatContext')} onClose={props.onClose}>
           <ContextDetails chat={props.chat} offline={props.offline} />
           {paired && limits && <LimitsDetails limits={limits} agentName={agent.name} offline={props.offline} />}
         </DialCard>
       )}
       {limitsOpen && separate && limits && (
-        <DialCard anchor={limitsAnchor} label="Лимиты аккаунта" onClose={() => setLimitsOpen(false)}>
+        <DialCard anchor={limitsAnchor} label={t('contextDial.accountLimits')} onClose={() => setLimitsOpen(false)}>
           <LimitsDetails limits={limits} agentName={agent.name} offline={props.offline} />
         </DialCard>
       )}
@@ -62,13 +63,13 @@ function Metrics({ summary }: { summary: ContextSummary }) {
   const { maxTokens, totalTokens, percentage, modelWindow, compactAt } = summary;
   const remaining = compactAt ? Math.max(0, compactAt - totalTokens) : undefined;
   return (
-    <ul class="ctx__list" aria-label="Токены">
+    <ul class="ctx__list" aria-label={t('contextDial.tokens')}>
       {([
-        ['Занято', totalTokens, percentage],
-        ['Свободно', Math.max(0, maxTokens - totalTokens), 100 - percentage],
-        ['До автосжатия', remaining, remaining == null ? null : Math.round(100 * remaining / maxTokens)],
-        ['Размер модели', modelWindow, null],
-        ['Порог автосжатия', compactAt, null],
+        [t('contextDial.rowUsed'), totalTokens, percentage],
+        [t('contextDial.rowFree'), Math.max(0, maxTokens - totalTokens), 100 - percentage],
+        [t('contextDial.rowToCompact'), remaining, remaining == null ? null : Math.round(100 * remaining / maxTokens)],
+        [t('contextDial.rowWindow'), modelWindow, null],
+        [t('contextDial.rowCompactAt'), compactAt, null],
       ] as const).filter(([, count]) => count != null).map(([label, count, percent]) => (
         <li key={label} class="ctx__row">
           <span>{label}</span>
@@ -173,13 +174,13 @@ function ContextDetails({ chat, offline }: { chat: Chat; offline: boolean }) {
   const summary = chat.context;
   const effort = summary ? summary.effort : chat.effort;
   const effortText = effort && Object.hasOwn(EFFORT_TEXT, effort)
-    ? EFFORT_TEXT[effort as EffortLevel] : effort || 'По умолчанию';
+    ? EFFORT_TEXT[effort as EffortLevel] : effort || t('ui.default');
   return (
     <div class="context-card__body">
       <div class="context-card__head">
         <Ring summary={summary} />
         <div class="context-card__detail">
-          <h2 class="sheet__title">Контекст чата</h2>
+          <h2 class="sheet__title">{t('contextDial.chatContext')}</h2>
           <span class="hint">{summary?.model || chat.model || chat.modelChoice || agent.name} · {effortText}</span>
         </div>
       </div>
@@ -188,12 +189,12 @@ function ContextDetails({ chat, offline }: { chat: Chat; offline: boolean }) {
           <>
             <Metrics summary={summary} />
             <p class="sheet__note">
-              {offline ? 'Нет связи · ' : ''}{new Date(summary.at).toLocaleString('ru-RU', {
+              {offline ? `${t('common.offline')} · ` : ''}{new Date(summary.at).toLocaleString(locale, {
                 day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit',
               })}
             </p>
           </>
-        ) : <p class="sheet__note">{agent.name} пока не сообщил размер и заполненность окна.</p>}
+        ) : <p class="sheet__note">{t('contextDial.noSize', { agent: agent.name })}</p>}
       </div>
     </div>
   );

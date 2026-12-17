@@ -58,7 +58,7 @@ async function run(browser, hold, lock, round) {
     ['--require', './scripts/fixtures/idle-child.cjs', './dist/src/index.js'],
     { cwd: path.join(root, 'server'), env, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] },
   );
-  const page = await browser.newPage({ viewport: { width: 1150, height: 800 } });
+  const page = await browser.newPage({ locale: 'ru-RU',  viewport: { width: 1150, height: 800 } });
   page.setDefaultTimeout(5000);
   const api = async (p, body) => {
     const res = await fetch(url + '/api/' + p, {

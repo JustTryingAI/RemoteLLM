@@ -90,6 +90,6 @@ export function refreshProjects(cfg: Config, force = false): void {
   try {
     cfg.projects = [...cfg.configuredProjects, ...discoverProjects(cfg.autoProjectRoots, cfg.configuredProjects, allDirs())];
   } catch (err) {
-    console.warn('[projects] не удалось просмотреть историю движков:', err);
+    console.warn('[projects] could not scan engine history:', err);
   }
 }

@@ -3,6 +3,7 @@ import { ApiError, imageBlobUrl } from '../api';
 import type { Attachment } from '../attachments';
 import { MAX_ATTACHMENTS } from '../attachments';
 import { Icon, reserveBackEntry, useBackClose } from './common';
+import { t } from '../i18n';
 
 export type ImageItem = { url: string; alt: string };
 
@@ -23,12 +24,12 @@ const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
 
 function errorText(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 403) return 'папка закрыта для телефона';
-    if (err.status === 404) return 'файл не найден';
-    if (err.status === 413) return 'слишком большая';
+    if (err.status === 403) return t('images.folderClosed');
+    if (err.status === 404) return t('images.notFound');
+    if (err.status === 413) return t('images.tooLarge');
     return err.message;
   }
-  return 'не загрузилась';
+  return t('images.loadFailed');
 }
 
 /** Превью картинки с сервера (с токеном). Нажатие — открыть на весь экран. */
@@ -59,9 +60,9 @@ function Thumb(props: { item: ImageItem; hideMissing?: boolean; onOpen: (src: st
       </span>
     );
   }
-  if (!src) return <span class="thumb thumb--loading" aria-label="Загружаем картинку" />;
+  if (!src) return <span class="thumb thumb--loading" aria-label={t('images.loading')} />;
   return (
-    <button type="button" class="thumb" onClick={() => props.onOpen(src)} aria-label={`Открыть картинку ${baseName(props.item.alt)}`}>
+    <button type="button" class="thumb" onClick={() => props.onOpen(src)} aria-label={t('images.open', { name: baseName(props.item.alt) })}>
       <img src={src} alt={props.item.alt} />
     </button>
   );
@@ -186,14 +187,14 @@ export function ImageViewer(props: { src: string; alt: string; onClose: () => vo
   }
 
   return (
-    <div class="viewer" role="dialog" aria-modal="true" aria-label={baseName(props.alt) || 'Картинка'}>
+    <div class="viewer" role="dialog" aria-modal="true" aria-label={baseName(props.alt) || t('images.image')}>
       <div class="viewer__bar">
-        <button type="button" class="icon-btn viewer__btn" onClick={close} aria-label="Назад" title="Назад"
+        <button type="button" class="icon-btn viewer__btn" onClick={close} aria-label={t('common.back')} title={t('common.back')}
           onTouchEnd={e => { if (!e.touches.length) { e.preventDefault(); close(); } }}>
           <Icon name="back" />
         </button>
         <span class="viewer__title">{baseName(props.alt)}</span>
-        <a class="icon-btn viewer__btn" href={props.src} download={baseName(props.alt) || 'image'} aria-label="Сохранить картинку" title="Сохранить">
+        <a class="icon-btn viewer__btn" href={props.src} download={baseName(props.alt) || 'image'} aria-label={t('images.save')} title={t('common.save')}>
           <Icon name="download" />
         </a>
       </div>
@@ -202,8 +203,8 @@ export function ImageViewer(props: { src: string; alt: string; onClose: () => vo
         <img ref={image} src={props.src} alt={props.alt} draggable={false} />
       </div>
       <p class="viewer__hint">{FINE_POINTER
-        ? (zoom ? 'Перетаскивайте мышью · колесо меняет масштаб · нажмите для сброса' : 'Нажмите или прокрутите колесо для увеличения')
-        : (zoom ? 'Перемещайте одним пальцем · тап для сброса' : 'Разведите пальцы или нажмите для увеличения')}</p>
+        ? (zoom ? t('images.hintMouseZoomed') : t('images.hintMouse'))
+        : (zoom ? t('images.hintTouchZoomed') : t('images.hintTouch'))}</p>
     </div>
   );
 }
@@ -217,8 +218,8 @@ export function AttachButton(props: { onFiles: (files: FileList | null) => void;
       <button
         type="button"
         class="composer__attach"
-        aria-label={full ? `Уже ${MAX_ATTACHMENTS} картинок` : 'Прикрепить картинку'}
-        title="Прикрепить картинку"
+        aria-label={full ? t('images.full', { max: MAX_ATTACHMENTS }) : t('images.attach')}
+        title={t('images.attach')}
         disabled={props.disabled || full}
         onClick={() => input.current?.click()}
       >
@@ -244,16 +245,16 @@ export function AttachButton(props: { onFiles: (files: FileList | null) => void;
 export function AttachmentStrip(props: { items: Attachment[]; busy: boolean; onRemove: (id: string) => void }) {
   if (!props.items.length && !props.busy) return null;
   return (
-    <div class="attachments" aria-label="Прикреплённые картинки">
+    <div class="attachments" aria-label={t('images.attached')}>
       {props.items.map((a) => (
         <span class="attachment">
           <img src={a.preview} alt={a.name} />
-          <button type="button" class="attachment__remove" aria-label={`Убрать ${a.name}`} onClick={() => props.onRemove(a.id)}>
+          <button type="button" class="attachment__remove" aria-label={t('images.remove', { name: a.name })} onClick={() => props.onRemove(a.id)}>
             <Icon name="x" size={14} />
           </button>
         </span>
       ))}
-      {props.busy && <span class="attachment attachment--loading" aria-label="Готовим картинку" />}
+      {props.busy && <span class="attachment attachment--loading" aria-label={t('images.preparing')} />}
     </div>
   );
 }

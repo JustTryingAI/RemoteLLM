@@ -9,6 +9,7 @@ import type { Agent, EffortLevel, ModelInfo, PermissionMode } from '../types';
 import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar, dismissSheet } from './common';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
+import { t } from '../i18n';
 
 const LAST_PROJECT = 'remotellm.lastProject';
 const LAST_MODEL = 'remotellm.lastModel';
@@ -81,7 +82,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
       files.clear();
       if (draft.ref.current) go({ name: 'chat', id: chat.id }, true);
     } catch {
-      setError('Не удалось создать чат. Задача сохранена, попробуйте ещё раз');
+      setError(t('newChat.createFailed'));
       draft.finish(false);
     }
   }
@@ -92,11 +93,11 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
   return (
     <main class="screen">
-      <TopBar left={<IconButton icon="back" label="Назад" onClick={back} />} title="Новый чат" />
+      <TopBar left={<IconButton icon="back" label={t('common.back')} onClick={back} />} title={t('newChat.title')} />
       <form class="scroll form-screen__body" onSubmit={start}>
         <fieldset class="group">
-          <legend class="group__title">Проект</legend>
-          <div class="rows" role="radiogroup" aria-label="Проект">
+          <legend class="group__title">{t('newChat.project')}</legend>
+          <div class="rows" role="radiogroup" aria-label={t('newChat.project')}>
             {(pickProject ? projects : project ? [project] : []).map((p) => {
               const on = project?.id === p.id;
               return (
@@ -124,14 +125,14 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
               aria-expanded={pickProject}
               onClick={() => setPickProject(!pickProject)}
             >
-              {pickProject ? 'Свернуть' : `Сменить проект · ${projects.length}`}
+              {pickProject ? t('newChat.collapse') : t('newChat.changeProject', { count: projects.length })}
             </button>
           )}
         </fieldset>
 
         <div class="group">
-          <span class="group__title">Режим разрешений</span>
-          <button type="button" class="select-row" aria-label={`Режим разрешений: ${m.title}. Изменить`} onClick={() => setSheet('mode')}>
+          <span class="group__title">{t('newChat.permissionMode')}</span>
+          <button type="button" class="select-row" aria-label={t('newChat.modeAria', { mode: m.title })} onClick={() => setSheet('mode')}>
             <span class="select-row__body">
               <span class="select-row__title">{m.title}</span>
               <span class="select-row__hint">{m.hint}</span>
@@ -141,11 +142,11 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         </div>
 
         <div class="group">
-          <span class="group__title">Модель</span>
+          <span class="group__title">{t('newChat.model')}</span>
           <button
             type="button"
             class="select-row"
-            aria-label={`Модель: ${modelLabel({ modelChoice: model || undefined, effort: effort || undefined, fast }, models)}. Изменить`}
+            aria-label={t('newChat.modelAria', { model: modelLabel({ modelChoice: model || undefined, effort: effort || undefined, fast }, models) })}
             onClick={() => setSheet('model')}
           >
             <span class="select-row__body">
@@ -156,7 +157,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         </div>
 
         <label class="group">
-          <span class="group__title">Первая задача</span>
+          <span class="group__title">{t('newChat.firstTask')}</span>
           <textarea
             ref={draft.ref}
             class="input textarea"
@@ -165,7 +166,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
               const form = e.currentTarget.form;
               onMessageKey(e, () => form?.requestSubmit());
             }}
-            placeholder="Что нужно сделать в проекте?"
+            placeholder={t('newChat.placeholder')}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
             onPaste={(e) => {
@@ -179,7 +180,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         </label>
         <div class="attach-row">
           <AttachButton onFiles={(f) => void files.add(f)} disabled={offline || busy} count={files.items.length} />
-          <span class="hint">{files.items.length ? `Картинок: ${files.items.length}` : 'Прикрепить картинку'}</span>
+          <span class="hint">{files.items.length ? t('newChat.images', { count: files.items.length }) : t('newChat.attach')}</span>
         </div>
         <AttachmentStrip items={files.items} busy={files.busy} onRemove={files.remove} />
         {files.error && (
@@ -192,8 +193,8 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           <a class="link-row" href={href({ name: 'import', projectId: project.id })}>
             <Icon name="link" />
             <span class="link-row__body">
-              <span class="link-row__title">Продолжить сессию с компьютера</span>
-              <span class="link-row__hint">Чат с историей {agent.product} из {project.name}</span>
+              <span class="link-row__title">{t('newChat.continue')}</span>
+              <span class="link-row__hint">{t('newChat.continueHint', { product: agent.product, project: project.name })}</span>
             </span>
             <Icon name="chevron" />
           </a>
@@ -210,9 +211,9 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
           disabled={busy || !project || (!text.trim() && !files.items.length) || offline || files.busy}
         >
-          {busy ? 'Создаём…' : 'Создать чат и отправить'}
+          {busy ? t('newChat.creating') : t('newChat.create')}
         </button>
-        {offline && <p class="hint">Нужна связь с компьютером.</p>}
+        {offline && <p class="hint">{t('newChat.offline')}</p>}
       </form>
 
       {sheet === 'mode' && (

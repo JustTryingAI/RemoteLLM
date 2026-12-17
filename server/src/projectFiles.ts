@@ -9,7 +9,7 @@ import { HttpError } from './errors.js';
 import { sniffImage } from './media.js';
 
 type Target = { project: string; file: string };
-const unavailable = () => new HttpError(404, 'Файл не найден или недоступен');
+const unavailable = () => new HttpError(404, 'fileUnavailable');
 // Части пути, похожие на служебные файлы и секреты. Запасная защита: содержимое обычных
 // документов не проверяется, поэтому в проекты стоит добавлять только то, что можно читать с телефона.
 const blocked = new RegExp([
@@ -77,7 +77,7 @@ export function projectFiles(cfg: Config, stillValid: (who: Identity) => boolean
       if (download) {
         const now = Date.now();
         for (const [id, entry] of pending) if (entry.expires <= now) pending.delete(id);
-        if (pending.size >= 128) throw new HttpError(429, 'Повторите скачивание через минуту');
+        if (pending.size >= 128) throw new HttpError(429, 'downloadLater');
         const ticket = randomBytes(32).toString('base64url');
         pending.set(ticket, { target, expires: now + 60_000, who });
         return { ticket };

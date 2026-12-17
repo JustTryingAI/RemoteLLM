@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 
 async function test(browser, engine, width) {
-  const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:'block'})
+  const page = await browser.newPage({ locale: 'ru-RU', viewport:{width,height:844},serviceWorkers:'block'})
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', err => errors.push(err.message))

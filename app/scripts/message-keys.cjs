@@ -5,7 +5,7 @@ const path = require('node:path')
 
 async function test(browser, engine, width, touch) {
   // touch — телефон (pointer: coarse): без выбора Enter переносит строку. На компьютере — отправляет.
-  const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:'block',hasTouch:touch,isMobile:touch})
+  const page = await browser.newPage({ locale: 'ru-RU', viewport:{width,height:844},serviceWorkers:'block',hasTouch:touch,isMobile:touch})
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', err => errors.push(err.message))

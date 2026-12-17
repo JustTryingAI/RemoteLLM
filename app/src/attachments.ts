@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'preact/hooks';
 import type { ImageUpload } from './types';
+import { t } from './i18n';
 
 /** Сколько картинок за раз (как на сервере). */
 export const MAX_ATTACHMENTS = 6;
@@ -18,7 +19,7 @@ function toBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
-    r.onerror = () => reject(r.error ?? new Error('Не удалось прочитать файл'));
+    r.onerror = () => reject(r.error ?? new Error(t('attachments.readFailed')));
     r.readAsDataURL(blob);
   });
 }
@@ -30,7 +31,7 @@ function loadImage(blob: Blob): Promise<HTMLImageElement> {
     img.onload = () => resolve(img);
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Телефон не смог открыть эту картинку'));
+      reject(new Error(t('attachments.openFailed')));
     };
     img.src = url;
   });
@@ -38,17 +39,17 @@ function loadImage(blob: Blob): Promise<HTMLImageElement> {
 
 function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Не удалось сжать картинку'))), type, quality),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('attachments.compressFailed')))), type, quality),
   );
 }
 
 /** Файл с телефона → картинка для Claude: маленькие как есть, большие ужимаем. */
 export async function prepareImage(file: File): Promise<Attachment> {
-  if (!file.type.startsWith('image/')) throw new Error(`${file.name}: это не картинка`);
+  if (!file.type.startsWith('image/')) throw new Error(t('attachments.notImage', { name: file.name }));
   const known = (TYPES as readonly string[]).includes(file.type);
 
   if (file.type === 'image/gif') {
-    if (file.size > KEEP_BYTES) throw new Error(`${file.name}: GIF больше 3,7 МБ`);
+    if (file.size > KEEP_BYTES) throw new Error(t('attachments.gifTooBig', { name: file.name }));
     return done(file, file, 'image/gif');
   }
 
@@ -62,7 +63,7 @@ export async function prepareImage(file: File): Promise<Attachment> {
   canvas.width = Math.max(1, Math.round(w * scale));
   canvas.height = Math.max(1, Math.round(h * scale));
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Не удалось сжать картинку');
+  if (!ctx) throw new Error(t('attachments.compressFailed'));
 
   // PNG может быть прозрачным (спрайты) — сначала пробуем PNG, иначе JPEG на белом фоне.
   if (file.type === 'image/png') {
@@ -81,7 +82,7 @@ export async function prepareImage(file: File): Promise<Attachment> {
 async function done(file: File, blob: Blob, mediaType: UploadType): Promise<Attachment> {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    name: file.name || 'картинка',
+    name: file.name || t('attachments.defaultName'),
     preview: URL.createObjectURL(blob),
     upload: { mediaType, data: await toBase64(blob) },
   };
@@ -113,8 +114,8 @@ export function useAttachments(chatId?: string) {
     if (!list.length) return;
     setError('');
     const room = MAX_ATTACHMENTS - items.length;
-    if (room <= 0) return setError(`Не больше ${MAX_ATTACHMENTS} картинок за раз`);
-    if (list.length > room) setError(`Добавил первые ${room}: не больше ${MAX_ATTACHMENTS} картинок за раз`);
+    if (room <= 0) return setError(t('attachments.tooMany', { max: MAX_ATTACHMENTS }));
+    if (list.length > room) setError(t('attachments.addedFirst', { room, max: MAX_ATTACHMENTS }));
     setBusy(true);
     const ready: Attachment[] = [];
     for (const f of list.slice(0, room)) {

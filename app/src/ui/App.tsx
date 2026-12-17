@@ -11,6 +11,7 @@ import { ListScreen } from './ListScreen';
 import { NewChatScreen } from './NewChatScreen';
 import { currentFile } from '../files';
 import { Reader } from './Reader';
+import { t } from '../i18n';
 
 export function App() {
   const conn = useApp((s) => s.conn);
@@ -48,7 +49,7 @@ export function App() {
         {route.name === 'list' && (
           <div class="welcome">
             <Icon name="layers" size={40} />
-            <Empty title="Выберите чат" text="Откройте переписку из списка или начните новый чат." />
+            <Empty title={t('app.pickChat')} text={t('app.pickChatText')} />
           </div>
         )}
       </div>

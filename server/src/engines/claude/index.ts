@@ -33,52 +33,56 @@ import {
   type UsageLimits,
 } from '../../engine.js';
 import { HttpError } from '../../errors.js';
+import { localized, texts, textsOf, type Key, type Text } from '../../i18n/index.js';
 import { ClaudeLimits } from './limits.js';
 import { AsyncQueue } from '../../queue.js';
 import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
 
 const PROBE_TIMEOUT_MS = 60_000;
 
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+/** what — что спрашивали: «Контекст», «Список моделей», «Лимиты». */
+function withTimeout<T>(p: Promise<T>, ms: number, what: Key): Promise<T> {
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new HttpError(504, `${what}: Claude Code не ответил`)), ms);
+    const timer = setTimeout(() => reject(new HttpError(504, 'engineTimeout', { what: texts(what) })), ms);
     p.then(
-      (v) => (clearTimeout(t), resolve(v)),
-      (e) => (clearTimeout(t), reject(e)),
+      (v) => (clearTimeout(timer), resolve(v)),
+      (e) => (clearTimeout(timer), reject(e)),
     );
   });
 }
 
-const SCOPE_TEXT: Record<string, string> = {
-  session: 'до конца этой сессии',
-  localSettings: 'в этом проекте, только на этом компьютере',
-  projectSettings: 'в этом проекте',
-  userSettings: 'во всех проектах',
-  cliArg: 'для этого запуска',
+const SCOPE_TEXT: Record<string, Key> = {
+  session: 'scopeSession',
+  localSettings: 'scopeLocal',
+  projectSettings: 'scopeProject',
+  userSettings: 'scopeUser',
+  cliArg: 'scopeCli',
 };
 
 /**
  * Что именно сохранит «Разрешать всегда» — показываем человеку точное правило,
  * как его предложил Claude Code. Если правило описать нельзя, опцию не даём.
  */
-function describeAlways(suggestions: PermissionUpdate[] | undefined): { rule: string; scope: string } | undefined {
+function describeAlways(suggestions: PermissionUpdate[] | undefined): { rule: Text; scope: Text } | undefined {
   if (!suggestions?.length) return undefined;
-  const rules: string[] = [];
-  const scopes = new Set<string>();
+  const rules: Text[] = [];
+  const scopes = new Map<string, Text>();
   for (const s of suggestions) {
     if (s.type === 'addRules' && s.behavior === 'allow') {
       for (const r of s.rules) rules.push(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
     } else if (s.type === 'addDirectories') {
-      rules.push(`доступ к папкам: ${s.directories.join(', ')}`);
+      rules.push(texts('alwaysDirs', { dirs: s.directories.join(', ') }));
     } else if (s.type === 'setMode') {
-      rules.push(`режим: ${s.mode}`);
+      rules.push(texts('alwaysMode', { mode: s.mode }));
     } else {
       return undefined; // замена/удаление правил — не показываем как «разрешать всегда»
     }
-    scopes.add(SCOPE_TEXT[s.destination] ?? s.destination);
+    const key = SCOPE_TEXT[s.destination];
+    scopes.set(s.destination, key ? texts(key) : s.destination);
   }
   if (!rules.length) return undefined;
-  return { rule: rules.join('\n'), scope: [...scopes].join('; ') };
+  const join = (list: Text[], sep: string) => textsOf((lang) => list.map((x) => (typeof x === 'string' ? x : x[lang])).join(sep));
+  return { rule: join(rules, '\n'), scope: join([...scopes.values()], '; ') };
 }
 
 /** Служебные строки SDK вроде «[ede_diagnostic] …» человеку не нужны. */
@@ -196,7 +200,7 @@ class ClaudeSession implements EngineSession {
   }
 
   async contextUsage(): Promise<ContextDetail> {
-    const u = await withTimeout(this.q.getContextUsage({ detail: 'full' }), PROBE_TIMEOUT_MS, 'Контекст');
+    const u = await withTimeout(this.q.getContextUsage({ detail: 'full' }), PROBE_TIMEOUT_MS, 'probeContext');
     return {
       summary: { percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() },
       model: u.model,
@@ -240,15 +244,17 @@ class ClaudeSession implements EngineSession {
             sessionId: msg.session_id,
             model: msg.model,
             apiKeySource: msg.apiKeySource,
-            auth: msg.apiKeySource === 'none' ? 'аккаунт Claude (подписка)' : `ключ API (${msg.apiKeySource})`,
+            auth: msg.apiKeySource === 'none' ? texts('authSubscription') : texts('authApiKey', { source: msg.apiKeySource }),
           });
         } else if (msg.subtype === 'status') {
           ev.activity(msg.status);
         } else if (msg.subtype === 'compact_boundary') {
           const m = msg.compact_metadata;
-          const k = (n: number) => `${Math.round(n / 1000)} тыс.`;
-          const sizes = m.post_tokens ? `${k(m.pre_tokens)} → ${k(m.post_tokens)} токенов` : `было ${k(m.pre_tokens)} токенов`;
-          ev.entry({ kind: 'system', text: `${m.trigger === 'auto' ? 'Контекст сжат автоматически' : 'Контекст сжат'}: ${sizes}.` });
+          const k = (n: number) => texts('thousands', { n: Math.round(n / 1000) });
+          const sizes = m.post_tokens
+            ? texts('compactSizes', { from: k(m.pre_tokens), to: k(m.post_tokens) })
+            : texts('compactWas', { from: k(m.pre_tokens) });
+          ev.entry({ kind: 'system', ...localized({ text: texts(m.trigger === 'auto' ? 'compactedAuto' : 'compacted', { sizes }) }) });
         }
         return;
 
@@ -307,7 +313,7 @@ class ClaudeSession implements EngineSession {
     const reply = await this.opts.events.ask(
       {
         toolName,
-        title: o.title || `Claude хочет использовать ${o.displayName || toolName}`,
+        title: o.title || texts('claudeWantsTool', { tool: o.displayName || toolName }),
         detail: permissionDetail(toolName, input, o.description),
         toolUseId: o.toolUseID,
         ...(always ? { always } : {}),
@@ -319,7 +325,7 @@ class ClaudeSession implements EngineSession {
         ? { behavior: 'allow', ...(reply.always && always && o.suggestions ? { updatedPermissions: o.suggestions } : {}) }
         : {
             behavior: 'deny',
-            message: reply.message?.trim() || 'Пользователь отклонил это действие',
+            message: reply.message?.trim() || 'The user denied this action',
             ...(reply.interrupt ? { interrupt: true } : {}),
           };
     return { ...result, toolUseID: o.toolUseID };
@@ -338,7 +344,7 @@ class ClaudeSession implements EngineSession {
     const reply = await this.opts.events.ask(
       {
         toolName: 'AskUserQuestion',
-        title: questions.length > 1 ? 'Claude задаёт вопросы' : 'Claude задаёт вопрос',
+        title: texts(questions.length > 1 ? 'claudeAsksQuestions' : 'claudeAsksQuestion'),
         detail: questions.map((q) => q.question).join('\n'),
         toolUseId: o.toolUseID,
         questions,
@@ -350,7 +356,7 @@ class ClaudeSession implements EngineSession {
     }
     return {
       behavior: 'deny',
-      message: reply.message?.trim() || 'Пользователь не стал отвечать на вопрос. Реши сам или спроси обычным сообщением.',
+      message: reply.message?.trim() || 'The user chose not to answer the question. Decide yourself or ask in a regular message.',
       ...(reply.interrupt ? { interrupt: true } : {}),
       toolUseID: o.toolUseID,
     };
@@ -359,7 +365,7 @@ class ClaudeSession implements EngineSession {
   /** После хода запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
   private async refreshContext(): Promise<void> {
     try {
-      const u = await withTimeout(this.q.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS, 'Контекст');
+      const u = await withTimeout(this.q.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS, 'probeContext');
       this.opts.events.context({ percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() });
     } catch {
       /* процесс мог закрыться — покажем прошлое значение */
@@ -392,12 +398,12 @@ export class ClaudeEngine implements Engine {
 
   async models(): Promise<ModelView[]> {
     const live = [...this.open][0];
-    const models = await (live ? live.q.supportedModels() : this.probe((q) => q.supportedModels(), 'Список моделей'));
+    const models = await (live ? live.q.supportedModels() : this.probe((q) => q.supportedModels(), 'probeModels'));
     return models.map(modelView);
   }
 
   usageLimits(): Promise<UsageLimits | null> {
-    return this.limits.read([...this.open][0]?.q, (fn) => this.probe(fn, 'Лимиты'));
+    return this.limits.read([...this.open][0]?.q, (fn) => this.probe(fn, 'probeLimits'));
   }
 
   async listSessions(cwd: string): Promise<SessionSummary[]> {
@@ -421,7 +427,7 @@ export class ClaudeEngine implements Engine {
       .filter((m) => !m.parent_tool_use_id)
       .flatMap((m) => historyEntries(m.type, m.message, save))
       .slice(-limit);
-    return { title: info.customTitle || info.summary || info.firstPrompt || 'Импортированный чат', entries };
+    return { title: info.customTitle || info.summary || info.firstPrompt || texts('importedChat'), entries };
   }
 
   /** Папки, где запускали Claude Code: ~/.claude/projects/<папка>/<сессия>.jsonl, поле cwd. */
@@ -458,9 +464,9 @@ export class ClaudeEngine implements Engine {
   }
 
   /** Короткий процесс Claude Code без сообщений — спросить список моделей или лимиты. */
-  private async probe<T>(fn: (q: Query) => Promise<T>, what: string): Promise<T> {
+  private async probe<T>(fn: (q: Query) => Promise<T>, what: Key): Promise<T> {
     const cwd = this.ctx.anyProjectDir();
-    if (!cwd) throw new HttpError(500, 'Нет ни одного проекта в настройках');
+    if (!cwd) throw new HttpError(500, 'noProjects');
     const input = new AsyncQueue<SDKUserMessage>();
     const q = query({ prompt: input, options: { cwd, settingSources: ['user', 'project', 'local'], env: childEnv() } });
     try {

@@ -19,10 +19,11 @@ import {
   type SessionEvents,
 } from './engine.js';
 import { ENGINES } from './engines/index.js';
-import { errorText, HttpError } from './errors.js';
+import { errorTexts, HttpError } from './errors.js';
+import { dropL10n, inLang, l10nOf, LANGS, localized, mergeL10n, t, textsOf, type L10n, type Lang, type Texts } from './i18n/index.js';
 import { readImageFile, readViewedImage, sniffImage, type ImageFile, type Media } from './media.js';
 import { engineCwd, refreshProjects, registerDirSource } from './projects.js';
-import type { Chat, ImageScope, Store } from './store.js';
+import { errorEntry, notice, type Chat, type ImageScope, type Store } from './store.js';
 
 export type { ModelView, OutgoingImage } from './engine.js';
 
@@ -30,13 +31,15 @@ const MODELS_TTL_MS = 60 * 60 * 1000;
 const IMPORT_HISTORY_LIMIT = 400;
 const CLOSE_GRACE_MS = 10_000;
 const SEND_WAIT_MS = 2_000;
-const DEFAULT_TITLE = 'Новый чат';
+/** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
+const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
 export type AgentInfo = {
   id: string; name: string; product: string;
-  modes?: Engine['modeDescriptions'];
+  /** Подписи режимов движка: в полях английский, переводы — в l10n (видят устройства с разными языками). */
+  modes?: { id: PermissionMode; title: string; hint: string; l10n?: L10n }[];
   defaultMode?: PermissionMode;
   canImport: boolean;
   canDenyWithMessage?: boolean;
@@ -90,7 +93,7 @@ export class Runtime {
   ) {
     const engine = this.engine(cfg.engine); // неизвестный движок в config.json — ошибка при старте
     if (!engine.permissionModes.includes(cfg.defaultPermissionMode)) {
-      throw new Error(`defaultPermissionMode "${cfg.defaultPermissionMode}" не поддерживается движком ${engine.id}`);
+      throw new Error(`defaultPermissionMode "${cfg.defaultPermissionMode}" is not supported by engine ${engine.id}`);
     }
   }
 
@@ -99,7 +102,7 @@ export class Runtime {
     let engine = this.engines.get(id);
     if (engine) return engine;
     const make = ENGINES[id];
-    if (!make) throw new HttpError(500, `Движок "${id}" не подключён (есть: ${Object.keys(ENGINES).join(', ')})`);
+    if (!make) throw new HttpError(500, 'engineMissing', { id, list: Object.keys(ENGINES).join(', ') });
     engine = make({
       anyProjectDir: () => {
         const first = this.cfg.projects[0];
@@ -129,7 +132,7 @@ export class Runtime {
     const engine = chat ? this.engineOf(chat) : this.engine(this.cfg.engine);
     return {
       id: engine.id, name: engine.agentName, product: engine.displayName,
-      modes: engine.modeDescriptions,
+      modes: engine.modeDescriptions?.map((m) => ({ id: m.id, ...localized({ title: m.title, hint: m.hint }) })),
       canDenyWithMessage: engine.canDenyWithMessage,
       canShowContext: engine.canShowContext,
       defaultMode: chat ? undefined : this.cfg.defaultPermissionMode,
@@ -151,13 +154,13 @@ export class Runtime {
       refreshProjects(this.cfg, true);
       p = this.cfg.projects.find((x) => x.id === id);
     }
-    if (!p) throw new HttpError(404, `Проект ${id} не найден`);
+    if (!p) throw new HttpError(404, 'projectNotFound', { id });
     return p;
   }
 
   chat(id: string): Chat {
     const c = this.store.get(id);
-    if (!c) throw new HttpError(404, 'Чат не найден');
+    if (!c) throw new HttpError(404, 'chatNotFound');
     return c;
   }
 
@@ -170,7 +173,7 @@ export class Runtime {
     // не должен давать доступ к настройкам постороннего проекта.
     if (/^[A-Za-z]:[\\/]/.test(cwd) && live[0].toUpperCase() === cwd[0].toUpperCase()
         && live.slice(1) === cwd.slice(1)) return live;
-    throw new HttpError(409, 'Каталог сессии Codex отличается от проекта. Проверьте путь проекта.');
+    throw new HttpError(409, 'codexCwdMismatch');
   }
 
   setToolPreviews(enabled?: boolean, scope?: ImageScope) {
@@ -188,12 +191,13 @@ export class Runtime {
     return [...this.pending].filter(([, p]) => p.chatId === chatId).map(([id]) => id);
   }
 
-  createChat(projectId: string, title?: string, mode?: PermissionMode): Chat {
+  /** lang — язык того, кто создаёт чат: на нём заголовок по умолчанию. */
+  createChat(projectId: string, title?: string, mode?: PermissionMode, lang: Lang = 'en'): Chat {
     this.project(projectId);
     const engine = this.engine(this.cfg.engine);
     const permissionMode = mode ?? this.cfg.defaultPermissionMode;
     this.assertMode(engine, permissionMode);
-    return this.store.create({ projectId, engine: engine.id, title: title?.trim() || DEFAULT_TITLE, permissionMode });
+    return this.store.create({ projectId, engine: engine.id, title: title?.trim() || t(lang, 'newChat'), permissionMode });
   }
 
   steering(chat: Chat) {
@@ -203,23 +207,24 @@ export class Runtime {
     };
   }
 
-  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string): Promise<void> {
+  /** lang — язык отправителя: на нём заголовок чата из одной картинки. */
+  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en'): Promise<void> {
     const chat = this.chat(chatId);
-    if (chat.archived) throw new HttpError(409, 'Чат в архиве — сначала верни его из архива');
+    if (chat.archived) throw new HttpError(409, 'chatArchived');
 
     let live = this.live.get(chatId);
     if (target !== undefined) {
       const busy = chat.status === 'working' || chat.status === 'waiting';
       // Не запускать новый ход и не перенаправлять уточнение в очередь при гонке с завершением.
       if (!this.engineOf(chat).canSteer || !live?.session.steer) {
-        throw new HttpError(409, 'Уточнение недоступно. Проверьте ход или выберите очередь');
+        throw new HttpError(409, 'steerUnavailable');
       }
       if (!busy || live.closing || live.interrupted || live.session.steerTarget !== target) {
-        throw new HttpError(409, 'Ход уже сменился. Отправьте сообщение отдельно');
+        throw new HttpError(409, 'turnChanged');
       }
       const saved = images.map((img) => this.media.save(img.data, img.type));
       const accepted = await live.session.steer(target, text, images);
-      if (!accepted) throw new HttpError(409, 'Ход недоступен. Повторите позже или выберите очередь');
+      if (!accepted) throw new HttpError(409, 'turnUnavailable');
       this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...(saved.length ? { images: saved } : {}) });
       return;
     }
@@ -236,8 +241,8 @@ export class Runtime {
         clearTimeout(timer);
       }
       live = this.live.get(chatId);
-      if (live?.closing) throw new HttpError(409, 'Предыдущая сессия ещё закрывается. Повторите отправку позже');
-      if (this.chat(chatId).archived) throw new HttpError(409, 'Чат в архиве — сначала верни его из архива');
+      if (live?.closing) throw new HttpError(409, 'sessionClosing');
+      if (this.chat(chatId).archived) throw new HttpError(409, 'chatArchived');
     }
     live ??= this.start(chat);
     clearTimeout(live.idleTimer);
@@ -248,9 +253,9 @@ export class Runtime {
     this.store.append(chatId, {
       kind: 'user', text, ...(busy ? { delivery: 'queue' as const } : {}), ...(ids.length ? { images: ids } : {}),
     });
-    if (chat.title === DEFAULT_TITLE) {
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? 'Картинка' : '');
-      this.store.update(chatId, { title: title || DEFAULT_TITLE });
+    if (isDefaultTitle(chat.title)) {
+      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
+      if (title) this.store.update(chatId, { title });
     }
     if ((chat.status === 'working' || chat.status === 'waiting') && this.restartsForSettings(chat, live)) {
       (live.backlog ??= []).push({ text, images });
@@ -265,7 +270,7 @@ export class Runtime {
   async interrupt(chatId: string): Promise<boolean> {
     this.chat(chatId);
     for (const id of this.pendingFor(chatId)) {
-      this.finishPending(id, { decision: 'deny', always: false, message: 'Пользователь остановил выполнение', interrupt: true }, 'deny');
+      this.finishPending(id, { decision: 'deny', always: false, message: 'The user stopped the run', interrupt: true }, 'deny');
     }
     const live = this.live.get(chatId);
     if (!live) return false;
@@ -285,16 +290,16 @@ export class Runtime {
     answers?: Record<string, string>,
   ): void {
     const p = this.pending.get(requestId);
-    if (!p || p.chatId !== chatId) throw new HttpError(404, 'Запрос уже обработан или не найден');
+    if (!p || p.chatId !== chatId) throw new HttpError(404, 'requestNotFound');
     if (p.questions && decision === 'allow') {
       // Ответить — значит ответить на каждый вопрос, и только на них.
       const given = answers ?? {};
       const extra = Object.keys(given).filter((q) => !p.questions!.includes(q));
-      if (extra.length) throw new HttpError(400, 'Ответ на вопрос, которого агент не задавал');
+      if (extra.length) throw new HttpError(400, 'answerUnknownQuestion');
       for (const q of p.questions) {
         const a = given[q]?.trim();
-        if (!a) throw new HttpError(400, `Нет ответа на вопрос «${q}»`);
-        if (a.length > ANSWER_MAX) throw new HttpError(400, `Ответ длиннее ${ANSWER_MAX} символов`);
+        if (!a) throw new HttpError(400, 'answerMissing', { q });
+        if (a.length > ANSWER_MAX) throw new HttpError(400, 'answerTooLong', { max: ANSWER_MAX });
       }
       const clean = Object.fromEntries(p.questions.map((q) => [q, given[q].trim()]));
       this.finishPending(requestId, { decision, always: false, answers: clean }, decision);
@@ -304,22 +309,26 @@ export class Runtime {
     this.finishPending(requestId, { decision, always: decision === 'allow' && always && !p.questions, message }, decision);
   }
 
-  private describeSettings(chat: Chat, next: NonNullable<Chat['nextSettings']>): string {
-    const labels: Record<PermissionMode, string> = {
-      default: 'обычный', plan: 'план', acceptEdits: 'правки без вопросов', auto: 'автопроверка', dontAsk: 'без запросов',
-    };
-    const parts: string[] = [];
-    if (next.mode) {
-      const m = next.mode;
-      // У движка свои названия режимов (у Codex «Чтение с запросами» и т. п.) — те же, что в меню.
-      const name = m.fullAccess ? 'Авто (полный доступ)' : m.fullAuto ? 'Авто в проекте'
-        : this.engineOf(chat).modeDescriptions?.find((d) => d.id === m.permissionMode)?.title ?? labels[m.permissionMode];
-      parts.push('режим «' + name + '»');
-    }
-    if (next.model !== undefined) parts.push('модель ' + (next.model ?? 'по умолчанию'));
-    if (next.fast !== undefined) parts.push(next.fast ? 'скорость Fast' : 'обычная скорость');
-    if (next.effort !== undefined) parts.push('усилие ' + (next.effort ?? 'по умолчанию'));
-    return parts.join(' · ');
+  /** Что меняется, на каждом языке; пустые строки — ничего. */
+  private describeSettings(chat: Chat, next: NonNullable<Chat['nextSettings']>): Texts {
+    const labels = {
+      default: 'modeNameDefault', plan: 'modeNamePlan', acceptEdits: 'modeNameAcceptEdits', auto: 'modeNameAuto', dontAsk: 'modeNameDontAsk',
+    } as const;
+    return textsOf((lang) => {
+      const parts: string[] = [];
+      if (next.mode) {
+        const m = next.mode;
+        // У движка свои названия режимов (у Codex «Чтение с запросами» и т. п.) — те же, что в меню.
+        const own = this.engineOf(chat).modeDescriptions?.find((d) => d.id === m.permissionMode)?.title;
+        const name = m.fullAccess ? t(lang, 'modeAutoFull') : m.fullAuto ? t(lang, 'modeAutoProject')
+          : own !== undefined ? inLang(own, lang) : t(lang, labels[m.permissionMode]);
+        parts.push(t(lang, 'settingMode', { name }));
+      }
+      if (next.model !== undefined) parts.push(t(lang, 'settingModel', { model: next.model ?? t(lang, 'settingDefault') }));
+      if (next.fast !== undefined) parts.push(t(lang, next.fast ? 'settingFast' : 'settingNormalSpeed'));
+      if (next.effort !== undefined) parts.push(t(lang, 'settingEffort', { effort: next.effort ?? t(lang, 'settingDefault') }));
+      return parts.join(' · ');
+    });
   }
 
   /** Отложенные настройки применяются перезапуском сессии (нет configureNextTurn). */
@@ -343,8 +352,8 @@ export class Runtime {
     if (next.effort === (chat.effort ?? null)) delete next.effort;
     const text = this.describeSettings(chat, next);
     if (JSON.stringify(next) === JSON.stringify(chat.nextSettings ?? {})) return true;
-    this.store.update(chat.id, { nextSettings: text ? next : undefined });
-    this.store.append(chat.id, { kind: 'system', text: text ? 'В очереди: ' + text : 'Изменения в очереди отменены.' });
+    this.store.update(chat.id, { nextSettings: text.en ? next : undefined });
+    this.store.append(chat.id, text.en ? notice('queuedSettings', { settings: text }) : notice('queuedCancelled'));
     return true;
   }
 
@@ -368,7 +377,7 @@ export class Runtime {
       this.close(live);
     }
     this.store.update(chat.id, { ...patch, nextSettings: undefined });
-    this.store.append(chat.id, { kind: 'system', text: 'Применено для следующего хода: ' + this.describeSettings(chat, next) });
+    this.store.append(chat.id, notice('appliedSettings', { settings: this.describeSettings(chat, next) }));
   }
 
   private checkAutoChange(chat: Chat): void {
@@ -380,16 +389,13 @@ export class Runtime {
     const chat = this.chat(chatId);
     const engine = this.engineOf(chat);
     if (chat.archived || chat.projectId !== projectId || engine.id !== engineId || !engine.canFullAuto) {
-      throw new HttpError(409, 'Режим «Авто» недоступен для этого чата');
+      throw new HttpError(409, 'autoUnavailable');
     }
-    if (fullAccess && !engine.canFullAccess) throw new HttpError(409, 'Движок не поддерживает полный доступ');
+    if (fullAccess && !engine.canFullAccess) throw new HttpError(409, 'fullAccessUnsupported');
     if (this.defer(chat, { mode: { permissionMode: chat.permissionMode, fullAuto: true, fullAccess } })) return chat;
     if (chat.fullAuto && !!chat.fullAccess === fullAccess) return chat;
     this.checkAutoChange(chat);
-    const text = fullAccess
-      ? 'Включён режим «Авто» с полным доступом к файлам и сети.'
-      : 'Включён режим «Авто в проекте».';
-    this.store.append(chat.id, { kind: 'system', text });
+    this.store.append(chat.id, notice(fullAccess ? 'autoFullOn' : 'autoProjectOn'));
     return this.store.update(chat.id, { fullAuto: true, fullAccess });
   }
 
@@ -399,7 +405,7 @@ export class Runtime {
     if (this.defer(chat, { mode: { permissionMode: mode, fullAuto: false, fullAccess: false } })) return;
     if (chat.fullAuto) {
       this.checkAutoChange(chat);
-      this.store.append(chat.id, { kind: 'system', text: 'Режим «Авто» выключен.' });
+      this.store.append(chat.id, notice('autoOff'));
     }
     this.store.update(chatId, { permissionMode: mode, fullAuto: false, fullAccess: false });
     const live = this.live.get(chatId);
@@ -410,12 +416,12 @@ export class Runtime {
   async setModel(chatId: string, model: string | undefined, fast?: boolean): Promise<void> {
     const chat = this.chat(chatId);
     const engine = this.engineOf(chat);
-    if (fast !== undefined && engine.id !== 'codex') throw new HttpError(400, 'Fast доступен только в Codex');
+    if (fast !== undefined && engine.id !== 'codex') throw new HttpError(400, 'fastCodexOnly');
     const known = model || fast
       ? (await this.modelsOf(engine)).find(m => m.value === (model ?? 'default'))
       : undefined;
-    if (model && !known) throw new HttpError(400, `Модель ${model} недоступна`);
-    if (fast && !known?.supportsFast) throw new HttpError(400, 'Модель не поддерживает Fast');
+    if (model && !known) throw new HttpError(400, 'modelUnavailable', { model });
+    if (fast && !known?.supportsFast) throw new HttpError(400, 'modelNoFast');
     // Старый клиент при смене модели не должен переносить Fast на другую модель.
     const previous = chat.nextSettings?.fast ?? chat.fast;
     const selected = chat.nextSettings?.model === undefined ? chat.modelChoice : chat.nextSettings.model ?? undefined;
@@ -430,7 +436,7 @@ export class Runtime {
   /** Усилие (effort); undefined — по умолчанию для модели. */
   async setEffort(chatId: string, effort: EffortLevel | undefined): Promise<void> {
     this.chat(chatId);
-    if (effort && !EFFORT_LEVELS.includes(effort)) throw new HttpError(400, `Усилие ${effort} не поддерживается`);
+    if (effort && !EFFORT_LEVELS.includes(effort)) throw new HttpError(400, 'effortUnsupported', { effort });
     if (this.defer(this.chat(chatId), { effort: effort ?? null })) return;
     const live = this.live.get(chatId);
     if (live && !live.closing) await live.session.setEffort(effort);
@@ -492,15 +498,16 @@ export class Runtime {
     return sessions.map((s) => ({ ...s, chatId: this.store.findBySession(s.sessionId)?.id ?? null }));
   }
 
-  async importSession(projectId: string, sessionId: string): Promise<Chat> {
+  /** lang — язык того, кто импортирует: на нём заголовок, если у сессии своего нет. */
+  async importSession(projectId: string, sessionId: string, lang: Lang = 'en'): Promise<Chat> {
     const project = this.project(projectId);
     const existing = this.store.findBySession(sessionId);
     if (existing) return existing;
 
     const engine = this.engine(this.cfg.engine);
-    if (!engine.loadSession) throw new HttpError(501, `${engine.displayName} не умеет продолжать сессии с компьютера`);
+    if (!engine.loadSession) throw new HttpError(501, 'importUnsupported', { engine: engine.displayName });
     const session = await engine.loadSession(engineCwd(project, engine.id), sessionId, IMPORT_HISTORY_LIMIT);
-    if (!session) throw new HttpError(404, 'Сессия не найдена в этом проекте');
+    if (!session) throw new HttpError(404, 'sessionNotFound');
     // Пока грузилась история, эту же сессию мог импортировать другой запрос (двойное нажатие,
     // второе устройство). Хранилище синхронное, так что после этой проверки чат создаст только один.
     const imported = this.store.findBySession(sessionId);
@@ -509,22 +516,19 @@ export class Runtime {
     const chat = this.store.create({
       projectId,
       engine: engine.id,
-      title: session.title.slice(0, 80),
+      title: inLang(session.title, lang).slice(0, 80),
       permissionMode: this.cfg.defaultPermissionMode,
       sessionId,
       started: true,
     });
     for (const e of session.entries) this.store.append(chat.id, e);
-    this.store.append(chat.id, {
-      kind: 'system',
-      text: 'Импортировано. Не пиши в эту сессию одновременно отсюда и с компьютера.',
-    });
+    this.store.append(chat.id, notice('imported'));
     return chat;
   }
 
   shutdown(): void {
     for (const id of [...this.pending.keys()]) {
-      this.finishPending(id, { decision: 'deny', always: false, message: 'Сервер останавливается' }, 'cancelled');
+      this.finishPending(id, { decision: 'deny', always: false, message: 'The server is stopping' }, 'cancelled');
     }
     for (const live of this.live.values()) this.close(live, 0);
   }
@@ -532,14 +536,14 @@ export class Runtime {
   // ---------------------------------------------------------------------------
 
   private assertMode(engine: Engine, mode: PermissionMode): void {
-    if (!engine.permissionModes.includes(mode)) throw new HttpError(400, `Режим ${mode} недоступен для ${engine.displayName}`);
+    if (!engine.permissionModes.includes(mode)) throw new HttpError(400, 'modeUnavailable', { mode, engine: engine.displayName });
   }
 
   private start(chat: Chat): Live {
     const project = this.project(chat.projectId);
     const engine = this.engineOf(chat);
-    if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'Выберите обычный режим разрешений');
-    if (chat.fullAccess && (!chat.fullAuto || !engine.canFullAccess)) throw new HttpError(409, 'Перепроверьте режим доступа');
+    if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'chooseRegularMode');
+    if (chat.fullAccess && (!chat.fullAuto || !engine.canFullAccess)) throw new HttpError(409, 'recheckAccessMode');
     const chatId = chat.id;
     const live: Live = { closing: false } as Live;
 
@@ -552,7 +556,10 @@ export class Runtime {
           started: true,
           ...(info.model ? { model: info.model } : {}),
           ...(info.apiKeySource ? { apiKeySource: info.apiKeySource } : {}),
-          ...(info.auth ? { auth: info.auth } : {}),
+          ...(info.auth ? {
+            auth: inLang(info.auth, 'en'),
+            l10n: mergeL10n(dropL10n(this.store.get(chatId)?.l10n, ['auth']), l10nOf({ auth: info.auth })),
+          } : {}),
         }),
       entry: (entry) => {
         if (entry.kind === 'assistant' && startedAfterSeq !== undefined) {
@@ -571,7 +578,7 @@ export class Runtime {
       },
       ask: (request, signal) => {
         if (!chat.fullAuto) return this.ask(chatId, request, signal);
-        this.store.append(chatId, { kind: 'system', text: 'Действие требует дополнительных прав и отклонено.' });
+        this.store.append(chatId, notice('autoDenied'));
         return Promise.resolve({ decision: 'deny', always: false });
       },
       turnEnd: (r, queued) => {
@@ -583,6 +590,8 @@ export class Runtime {
         const prior = this.store.get(chatId)?.costUsd;
         const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
         this.applyDeferred(chat, live);
+        const errors = r.errors?.length && !stopped ? r.errors : undefined;
+        const l10n = errors && l10nOf(Object.fromEntries(errors.map((e, i) => [`errors.${i}`, e])));
         this.store.append(chatId, {
           kind: 'result',
           ok,
@@ -591,7 +600,8 @@ export class Runtime {
           costUsd: r.costUsd,
           durationMs: r.durationMs,
           numTurns: r.numTurns,
-          ...(r.errors?.length && !stopped ? { errors: r.errors } : {}),
+          ...(errors ? { errors: errors.map((e) => inLang(e, 'en')) } : {}),
+          ...(l10n ? { l10n } : {}),
         });
         const more = queued || !!live.backlog?.length;
         this.store.update(chatId, { status: more ? 'working' : ok ? 'idle' : 'error', unread: !more, costUsd: total });
@@ -636,14 +646,14 @@ export class Runtime {
     if (!this.store.get(chatId)) return;
     if (this.store.get(chatId)?.nextSettings) {
       this.store.update(chatId, { nextSettings: undefined });
-      this.store.append(chatId, { kind: 'system', text: 'Сессия закрылась до применения настроек. Изменения отменены.' });
+      this.store.append(chatId, notice('sessionClosedSettings'));
     }
     if (err !== undefined && !live.closing) {
-      this.store.append(chatId, { kind: 'error', text: errorText(err) });
+      this.store.append(chatId, errorEntry(err));
       this.store.update(chatId, { status: 'error', unread: true });
     }
     for (const id of this.pendingFor(chatId)) {
-      this.finishPending(id, { decision: 'deny', always: false, message: 'Сессия завершилась' }, 'cancelled');
+      this.finishPending(id, { decision: 'deny', always: false, message: 'The session ended' }, 'cancelled');
     }
     const chat = this.store.get(chatId);
     if (chat && !chat.archived && live.resumeBacklog && live.backlog?.length) {
@@ -654,13 +664,13 @@ export class Runtime {
         replacement.session.send(next.text, next.images);
         return;
       } catch (error) {
-        this.store.append(chatId, { kind: 'error', text: errorText(error) });
+        this.store.append(chatId, errorEntry(error));
         this.store.update(chatId, { status: 'error', unread: true });
         return;
       }
     }
     if (chat && (chat.status === 'working' || chat.status === 'waiting')) {
-      if (!live.closing) this.store.append(chatId, { kind: 'system', text: 'Процесс агента завершился посреди хода.' });
+      if (!live.closing) this.store.append(chatId, notice('agentDiedMidTurn', undefined, 'interrupted'));
       this.store.update(chatId, { status: 'idle' });
     }
   }
@@ -670,21 +680,26 @@ export class Runtime {
       const requestId = randomUUID();
       const questions = request.questions?.length ? request.questions : undefined;
       this.pending.set(requestId, { chatId, resolve, ...(questions ? { questions: questions.map((q) => q.question) } : {}) });
+      const always = request.always && !questions ? request.always : undefined;
+      const l10n = l10nOf({
+        title: request.title, detail: request.detail, 'always.rule': always?.rule, 'always.scope': always?.scope,
+      });
       this.store.append(chatId, {
         kind: 'permission',
         requestId,
         toolName: request.toolName,
-        title: request.title,
-        detail: request.detail,
-        canAlways: !!request.always && !questions,
-        ...(request.always && !questions ? { always: request.always } : {}),
+        title: inLang(request.title, 'en'),
+        detail: inLang(request.detail, 'en'),
+        canAlways: !!always,
+        ...(always ? { always: { rule: inLang(always.rule, 'en'), scope: inLang(always.scope, 'en') } } : {}),
         ...(request.toolUseId ? { toolUseId: request.toolUseId } : {}),
         ...(questions ? { questions } : {}),
+        ...(l10n ? { l10n } : {}),
       });
       this.store.update(chatId, { status: 'waiting', unread: true });
       signal?.addEventListener(
         'abort',
-        () => this.finishPending(requestId, { decision: 'deny', always: false, message: 'Запрос отменён' }, 'cancelled'),
+        () => this.finishPending(requestId, { decision: 'deny', always: false, message: 'The request was cancelled' }, 'cancelled'),
         { once: true },
       );
     });

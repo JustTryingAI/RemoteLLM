@@ -1,8 +1,8 @@
 {
   "name": "RemoteLLM",
   "short_name": "RemoteLLM",
-  "description": "Чаты Claude Code на компьютере — с телефона",
-  "lang": "ru",
+  "description": "Your coding agent on the computer, steered from your phone",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -1,4 +1,5 @@
 import { encode } from 'uqr';
+import { t } from './i18n';
 
 /** QR-код как SVG: чёрные модули на белом, с полем — так его читает любая камера. */
 export function qrSvg(text: string): string {
@@ -10,7 +11,7 @@ export function qrSvg(text: string): string {
     }),
   );
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${qr.size} ${qr.size}" shape-rendering="crispEdges" role="img" aria-label="QR-код для входа с телефона">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${qr.size} ${qr.size}" shape-rendering="crispEdges" role="img" aria-label="${t('qr.label')}">` +
     `<rect width="${qr.size}" height="${qr.size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`
   );
 }

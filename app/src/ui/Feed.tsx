@@ -4,7 +4,8 @@ import { memo } from 'preact/compat';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
 import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
-import { cost, countLabel, duration, renderMarkdown, webLinks } from '../format';
+import { cost, duration, renderMarkdown, webLinks } from '../format';
+import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
 import { useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
@@ -25,35 +26,36 @@ function userText(text: string) {
 }
 
 const KIND: Record<string, string> = {
-  Hook: 'Хук',
-  ImageView: 'Просмотр изображения',
-  ImageGeneration: 'Генерация изображения',
-  Bash: 'Команда',
-  PowerShell: 'Команда',
-  Read: 'Чтение',
-  Edit: 'Правка',
-  MultiEdit: 'Правка',
-  Write: 'Правка',
-  NotebookEdit: 'Правка',
-  Grep: 'Поиск',
-  Glob: 'Поиск',
-  Task: 'Подзадача',
-  Agent: 'Подзадача',
-  Skill: 'Навык',
-  WebFetch: 'Запрос в интернете',
-  WebSearch: 'Запрос в интернете',
-  AskUserQuestion: 'Вопрос',
+  Hook: t('feed.kindHook'),
+  ImageView: t('feed.kindImageView'),
+  ImageGeneration: t('feed.kindImageGeneration'),
+  Bash: t('feed.kindCommand'),
+  PowerShell: t('feed.kindCommand'),
+  Read: t('feed.kindRead'),
+  Edit: t('feed.kindEdit'),
+  MultiEdit: t('feed.kindEdit'),
+  Write: t('feed.kindEdit'),
+  NotebookEdit: t('feed.kindEdit'),
+  Grep: t('feed.kindSearch'),
+  Glob: t('feed.kindSearch'),
+  Task: t('feed.kindSubtask'),
+  Agent: t('feed.kindSubtask'),
+  Skill: t('feed.kindSkill'),
+  WebFetch: t('feed.kindWeb'),
+  WebSearch: t('feed.kindWeb'),
+  AskUserQuestion: t('feed.kindQuestion'),
 };
 
-const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const dayDate = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
 
 function dayLabel(iso: string): string {
   const d = new Date(iso);
   const today = new Date();
   const yesterday = new Date(Date.now() - 86_400_000);
-  if (d.toDateString() === today.toDateString()) return 'Сегодня';
-  if (d.toDateString() === yesterday.toDateString()) return 'Вчера';
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  if (d.toDateString() === today.toDateString()) return t('feed.today');
+  if (d.toDateString() === yesterday.toDateString()) return t('feed.yesterday');
+  // Без точки сокращения: «12 дек», а не «12 дек.».
+  return dayDate.format(d).replace(/\./g, '');
 }
 
 function itemAt(item: FeedItem): string {
@@ -71,21 +73,21 @@ async function copy(text: string): Promise<boolean> {
   }
 }
 
-const clock = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const fullTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'medium' });
+const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
+const fullTime = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' });
 
 function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boolean }) {
   const [feedback, setFeedback] = useState('');
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const timestamp = at ? Date.parse(at) : NaN;
-  const label = mine ? 'Копировать моё сообщение' : 'Копировать ответ агента';
-  const failed = feedback === 'Не удалось скопировать';
+  const label = mine ? t('feed.copyMine') : t('feed.copyReply');
+  const failed = feedback === t('feed.copyFailed');
 
   async function copyMessage() {
     const ok = await copy(text);
     window.clearTimeout(timer.current);
-    setFeedback(ok ? 'Скопировано' : 'Не удалось скопировать');
+    setFeedback(ok ? t('feed.copied') : t('feed.copyFailed'));
     timer.current = window.setTimeout(() => setFeedback(''), ok ? 1500 : 3000);
   }
 
@@ -126,28 +128,31 @@ function AssistantItem({ chatId, text, cursor }: { chatId: string; text: string;
 /** Заметки сервера о ходе, оборванном не тобой: перезапуск сервера, падение процесса Claude. */
 const INTERRUPTED_RE = /ход прерван|посреди хода/i;
 
-/** Текст, с которым «Продолжить» досылает Claude: сессия та же, он помнит, что успел сделать. */
-export const CONTINUE_TEXT = 'Продолжай с того места, где остановился.';
+/**
+ * Текст, с которым «Продолжить» досылает Claude: сессия та же, он помнит, что успел сделать.
+ * На языке интерфейса: английская фраза посреди русской переписки может переключить язык ответов.
+ */
+export const CONTINUE_TEXT = t('feed.continueMessage');
 
-const mediaItems = (ids: string[] | undefined) => (ids ?? []).map((id) => ({ url: mediaUrl(id), alt: 'Картинка' }));
+const mediaItems = (ids: string[] | undefined) => (ids ?? []).map((id) => ({ url: mediaUrl(id), alt: t('feed.picture') }));
 
 const isQuestion = (a: Action) => !!a.permission?.questions?.length;
 
 function actionState(a: Action): { cls: string; text: string; icon?: string } {
   if (a.hook) {
     switch (a.hook.status) {
-      case 'running': return { cls: 'run', text: 'Выполняется' };
-      case 'failed': return { cls: 'error', text: 'Ошибка', icon: 'alert' };
-      case 'blocked': return { cls: 'deny', text: 'Блокировка', icon: 'x' };
-      case 'stopped': return { cls: 'deny', text: 'Остановлен', icon: 'stop' };
-      case 'completed': return { cls: 'ok', text: a.hook.durationMs == null ? 'Готово' : a.hook.durationMs + ' мс', icon: 'check' };
+      case 'running': return { cls: 'run', text: t('feed.running') };
+      case 'failed': return { cls: 'error', text: t('common.error'), icon: 'alert' };
+      case 'blocked': return { cls: 'deny', text: t('feed.blocked'), icon: 'x' };
+      case 'stopped': return { cls: 'deny', text: t('feed.stopped'), icon: 'stop' };
+      case 'completed': return { cls: 'ok', text: a.hook.durationMs == null ? t('common.done') : t('feed.ms', { n: a.hook.durationMs }), icon: 'check' };
     }
   }
-  if (a.outcome === 'deny') return isQuestion(a) ? { cls: 'deny', text: 'Без ответа', icon: 'x' } : { cls: 'deny', text: 'Запрещено', icon: 'x' };
-  if (a.outcome === 'cancelled' && !a.result) return { cls: 'deny', text: 'Отменено', icon: 'x' };
-  if (a.permission && !a.outcome) return { cls: 'wait', text: isQuestion(a) ? 'Ждёт ответа' : 'Ждёт решения', icon: 'alert' };
-  if (!a.result) return { cls: 'run', text: 'Выполняется' };
-  if (a.result.isError) return { cls: 'error', text: 'Ошибка', icon: 'alert' };
+  if (a.outcome === 'deny') return isQuestion(a) ? { cls: 'deny', text: t('feed.noAnswer'), icon: 'x' } : { cls: 'deny', text: t('feed.denied'), icon: 'x' };
+  if (a.outcome === 'cancelled' && !a.result) return { cls: 'deny', text: t('feed.cancelled'), icon: 'x' };
+  if (a.permission && !a.outcome) return { cls: 'wait', text: isQuestion(a) ? t('feed.awaitingAnswer') : t('feed.awaitingDecision'), icon: 'alert' };
+  if (!a.result) return { cls: 'run', text: t('feed.running') };
+  if (a.result.isError) return { cls: 'error', text: t('common.error'), icon: 'alert' };
   return { cls: 'ok', text: '', icon: 'check' };
 }
 
@@ -156,7 +161,9 @@ function ActionItem({ action }: { action: Action }) {
   const [full, setFull] = useState(false);
   const st = actionState(action);
   const kind = KIND[action.use.name] ?? action.use.name;
+  const summary = loc(action.use, 'summary', action.use.summary);
   const result = action.result;
+  const preview = result ? loc(result, 'preview', result.preview) : '';
   const question = isQuestion(action);
   // У вопроса «ошибка» — это просто «не стал отвечать», строка под действием уже это говорит.
   const showOutput = open || (!question && (result?.isError ?? false));
@@ -167,7 +174,7 @@ function ActionItem({ action }: { action: Action }) {
         type="button"
         class="action__row"
         aria-expanded={open}
-        aria-label={`${kind}: ${action.use.summary}. ${st.text || 'Готово'}. ${open ? 'Свернуть' : 'Показать подробности'}`}
+        aria-label={`${kind}: ${summary}. ${st.text || t('common.done')}. ${open ? t('feed.collapse') : t('feed.showDetails')}`}
         onClick={() => setOpen(!open)}
       >
         <span class="action__icon">
@@ -175,7 +182,7 @@ function ActionItem({ action }: { action: Action }) {
         </span>
         <span class="action__body">
           <span class="action__kind">{kind}</span>
-          <span class="action__summary">{action.use.summary}</span>
+          <span class="action__summary">{summary}</span>
         </span>
         <span class={`action__state action__state--${st.cls}`}>
           {st.cls === 'run' ? <span class="spinner" style={{ width: 14, height: 14 }} /> : st.icon && <Icon name={st.icon} size={16} />}
@@ -204,35 +211,35 @@ function ActionItem({ action }: { action: Action }) {
         <p class={`action__perm action__perm--${action.outcome ?? 'wait'}`}>
           {isQuestion(action)
             ? action.outcome === 'deny'
-              ? 'Ты не стал отвечать'
+              ? t('feed.youSkipped')
               : action.outcome === 'cancelled'
-                ? 'Вопрос отменён'
-                : 'Ждёт твоего ответа'
+                ? t('feed.questionCancelled')
+                : t('feed.awaitingYourAnswer')
             : action.outcome === 'allow'
-              ? 'Разрешено тобой'
+              ? t('feed.allowedByYou')
               : action.outcome === 'deny'
-                ? 'Запрещено тобой'
+                ? t('feed.deniedByYou')
                 : action.outcome === 'cancelled'
-                  ? 'Запрос отменён'
-                  : 'Запрошено разрешение'}
+                  ? t('feed.requestCancelled')
+                  : t('feed.permissionRequested')}
         </p>
       )}
 
       {showOutput && result && (
         <div class={`output${full ? ' output--full' : ''}`}>
           <div class={`output__label${result.isError && !question ? ' output__label--error' : ''}`}>
-            {question ? 'Что получил агент' : result.isError ? 'Ошибка команды' : 'Вывод'}
+            {question ? t('feed.agentGot') : result.isError ? t('feed.commandError') : t('feed.output')}
           </div>
-          <pre>{result.preview || '(пусто)'}</pre>
+          <pre>{preview || t('feed.empty')}</pre>
           <div class="output__tools">
             <button type="button" class="btn btn--ghost btn--small" onClick={() => setFull(!full)}>
-              {full ? 'Свернуть' : 'Показать вывод'}
+              {full ? t('feed.collapse') : t('feed.showOutput')}
             </button>
-            <button type="button" class="btn btn--ghost btn--small" onClick={() => copy(result.preview)}>
-              Копировать
+            <button type="button" class="btn btn--ghost btn--small" onClick={() => copy(preview)}>
+              {t('feed.copy')}
             </button>
           </div>
-          {result.preview.length >= 1500 && <p class="perm__note">Показан фрагмент до 1500 символов. Полный вывод — на компьютере.</p>}
+          {result.preview.length >= 1500 && <p class="perm__note">{t('feed.truncated')}</p>}
         </div>
       )}
     </div>
@@ -253,22 +260,21 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
   const errors = actions.filter(a => a.hook?.status === 'failed' || (a.result?.isError && a.outcome !== 'deny')).length;
   const first = actions[0];
   const single = actions.length === 1;
-  const base = hooks ? countLabel(actions.length, 'хук', 'хука', 'хуков') : single
+  const base = hooks ? t('feed.hooks', { n: actions.length }) : single
     ? `${KIND[first.use.name] ?? first.use.name}`
-    : countLabel(actions.length, 'действие', 'действия', 'действий');
-  const label =
-    base +
-    (waiting
-      ? asking ? ' · ждёт ответа' : ' · ждёт решения'
-      : busy
-        ? ' · выполняется'
-        : errors
-          ? ` · ${countLabel(errors, 'ошибка', 'ошибки', 'ошибок')}`
-          : denied
-            ? single
-              ? isQuestion(first) ? ' · без ответа' : ' · запрещено'
-              : ` · ${countLabel(denied, 'запрет', 'запрета', 'запретов')}`
-            : '');
+    : t('feed.actions', { n: actions.length });
+  const state = waiting
+    ? asking ? t('feed.groupAwaitingAnswer') : t('feed.groupAwaitingDecision')
+    : busy
+      ? t('feed.groupRunning')
+      : errors
+        ? t('feed.errors', { n: errors })
+        : denied
+          ? single
+            ? isQuestion(first) ? t('feed.groupNoAnswer') : t('feed.groupDenied')
+            : t('feed.denials', { n: denied })
+          : '';
+  const label = state ? `${base} · ${state}` : base;
   const last = actions.find(a => a.hook?.status === 'running') ?? actions[actions.length - 1];
 
   return (
@@ -277,7 +283,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
         type="button"
         class={`actions__head${errors ? ' actions__head--error' : ''}`}
         aria-expanded={open}
-        aria-label={`${open ? 'Свернуть' : 'Раскрыть'}: ${label}`}
+        aria-label={`${open ? t('feed.collapse') : t('feed.expand')}: ${label}`}
         onClick={onToggle}
       >
         {busy ? (
@@ -323,7 +329,7 @@ function ContinueButton({ onContinue }: { onContinue: () => Promise<unknown> }) 
           });
         }}
       >
-        {busy ? 'Отправляю…' : 'Продолжить'}
+        {busy ? t('feed.sending') : t('feed.continue')}
       </button>
       {error && (
         <span class="composer__error" role="alert">
@@ -336,16 +342,16 @@ function ContinueButton({ onContinue }: { onContinue: () => Promise<unknown> }) 
 
 function ResultNote({ entry }: { entry: Extract<StoredEntry, { kind: 'result' }> }) {
   const parts = [
-    entry.stopped ? 'Остановлено тобой' : entry.ok ? 'Готово' : 'Ход завершён с ошибкой',
+    entry.stopped ? t('feed.stoppedByYou') : entry.ok ? t('common.done') : t('feed.turnFailed'),
     duration(entry.durationMs),
-    entry.numTurns > 0 && countLabel(entry.numTurns, 'шаг', 'шага', 'шагов'),
+    entry.numTurns > 0 && t('feed.steps', { n: entry.numTurns }),
     entry.costUsd !== undefined && cost(entry.costUsd),
   ].filter(Boolean);
   return (
     <div class={`pill-note${entry.ok ? '' : ' pill-note--error'}`}>
       <Icon name={entry.stopped ? 'stop' : entry.ok ? 'check' : 'alert'} size={14} />
       {parts.join(' · ')}
-      {entry.errors?.length ? ` — ${entry.errors.join('; ')}` : ''}
+      {entry.errors?.length ? ` — ${entry.errors.map((e, i) => loc(entry, `errors.${i}`, e)).join('; ')}` : ''}
     </div>
   );
 }
@@ -427,7 +433,7 @@ export function Feed(props: {
     const image = event.target.closest('.inline-image')?.querySelector('img');
     if (!image?.naturalWidth) return;
     reserveBackEntry();
-    setPreview({ src: image.currentSrc || image.src, alt: image.alt || 'Изображение' });
+    setPreview({ src: image.currentSrc || image.src, alt: image.alt || t('format.image') });
   }
 
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
@@ -460,7 +466,8 @@ export function Feed(props: {
     !!props.onContinue &&
     !props.working &&
     !!lastEntry &&
-    ((lastEntry.kind === 'system' && INTERRUPTED_RE.test(lastEntry.text)) || (lastEntry.kind === 'result' && !!lastEntry.stopped));
+    ((lastEntry.kind === 'system' && (lastEntry.code === 'interrupted' || INTERRUPTED_RE.test(lastEntry.text))) ||
+      (lastEntry.kind === 'result' && !!lastEntry.stopped));
 
   const pending: FeedItem | undefined = props.streaming ? {
     type: 'assistant', entry: { kind: 'assistant', seq: -1, at: '', ...props.streaming },
@@ -482,7 +489,7 @@ export function Feed(props: {
               <div class="bubble bubble--claude tool-image" key={id}>
                 <span class="tool-image__label">
                   <Icon name={item.generated ? 'image' : 'eye'} size={16} />
-                  {item.generated ? 'Codex создал изображение' : 'Codex · просмотр изображения'}
+                  {item.generated ? t('feed.codexCreatedImage') : t('feed.codexViewedImage')}
                 </span>
                 <ImageStrip items={[{ url: mediaUrl(id), alt: item.file ?? id }]} />
               </div>
@@ -492,13 +499,13 @@ export function Feed(props: {
             body = /^\/compact\b/.test(item.entry.text.trim()) ? (
               <div class="pill-note">
                 <Icon name="layers" size={14} />
-                Ты попросил сжать контекст
+                {t('feed.compactRequested')}
               </div>
             ) : (
               <>
                 {item.entry.delivery && (
                   <span class="feed__delivery">
-                    {item.entry.delivery === 'steer' ? 'Уточнение к текущей задаче' : 'Отправлено в очередь'}
+                    {item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue')}
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
@@ -512,7 +519,7 @@ export function Feed(props: {
             );
             break;
           case 'assistant':
-            body = <AssistantItem chatId={props.chatId} text={item.entry.text} cursor={item === pending} />;
+            body = <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} />;
             break;
           case 'actions':
             body = (
@@ -531,18 +538,18 @@ export function Feed(props: {
             body =
               item.entry.kind === 'error' ? (
                 <div class="bubble bubble--claude bubble--error" role="alert">
-                  <strong>Не удалось завершить задачу</strong>
-                  <div>{item.entry.text}</div>
+                  <strong>{t('feed.taskFailed')}</strong>
+                  <div>{loc(item.entry, 'text', item.entry.text)}</div>
                   {props.onRetry && lastUser && !props.working && (
                     <button type="button" class="btn btn--small" style={{ marginTop: 8 }} onClick={() => props.onRetry!(lastUser.text)}>
-                      Повторить задачу
+                      {t('feed.retryTask')}
                     </button>
                   )}
                 </div>
               ) : (
                 <div class="pill-note">
                   <Icon name="clock" size={14} />
-                  {item.entry.text}
+                  {loc(item.entry, 'text', item.entry.text)}
                 </div>
               );
             break;
@@ -553,7 +560,7 @@ export function Feed(props: {
             {item.type === 'assistant' ? (
               <div class="message-line">
                 {body}
-                <MessageTools mine={false} text={item.entry.text} at={item.entry.at} />
+                <MessageTools mine={false} text={loc(item.entry, 'text', item.entry.text)} at={item.entry.at} />
               </div>
             ) : body}
             {canContinue && item === lastItem && <ContinueButton onContinue={props.onContinue!} />}
@@ -569,7 +576,7 @@ export function Feed(props: {
               <i />
               <i />
             </span>
-            {agent.name} пишет…
+            {t('feed.typing', { agent: agent.name })}
           </span>
         </div>
       )}

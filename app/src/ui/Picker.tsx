@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon, Sheet, type SheetNavigation } from './common';
+import { t } from '../i18n';
 
 export type PickerOption<T extends string> = { value: T; label: string; hint?: string };
 
@@ -19,7 +20,7 @@ export function PickerField(props: { label: string; value: string; disabled?: bo
   }, []);
   return (
     <button ref={ref} type="button" class="input picker-field" disabled={props.disabled} aria-haspopup="dialog"
-      aria-label={`${props.label}: ${props.value}. Изменить`} onClick={props.onOpen}>
+      aria-label={`${props.label}: ${props.value}. ${t('common.change')}`} onClick={props.onOpen}>
       <span class="picker-field__value">{props.value}</span>
       <Icon name="down" size={18} />
     </button>
@@ -75,8 +76,8 @@ export function PickerSheet<T extends string>(props: SheetNavigation & {
   return (
     <Sheet title={props.title} onClose={props.onClose} onBack={props.onBack}>
       {props.options.length >= SEARCH_FROM && (
-        <input class="input picker__search" type="search" value={query} placeholder={props.searchLabel ?? 'Найти'}
-          aria-label={props.searchLabel ?? 'Найти'} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="input picker__search" type="search" value={query} placeholder={props.searchLabel ?? t('picker.search')}
+          aria-label={props.searchLabel ?? t('picker.search')} onInput={(e) => setQuery(e.currentTarget.value)} />
       )}
       <div ref={list} class="choice-list picker" role="radiogroup" aria-label={props.title} onKeyDown={onKeyDown}>
         {shown.map((o) => {
@@ -92,7 +93,7 @@ export function PickerSheet<T extends string>(props: SheetNavigation & {
             </button>
           );
         })}
-        {!shown.length && <p class="sheet__note picker__empty">Ничего не найдено</p>}
+        {!shown.length && <p class="sheet__note picker__empty">{t('picker.nothingFound')}</p>}
       </div>
     </Sheet>
   );

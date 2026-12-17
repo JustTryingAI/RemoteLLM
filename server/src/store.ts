@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AskQuestion, ContextSummary, EffortLevel, PermissionMode } from './engine.js';
+import { errorTexts } from './errors.js';
+import { dropL10n, l10nOf, localized, mergeL10n, t, texts, textsOf, type Key, type L10n, type Params } from './i18n/index.js';
 
 /** idle — ждёт тебя, working — агент работает, waiting — нужен ответ на запрос разрешения. */
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
@@ -55,6 +57,8 @@ export type Chat = {
   costUsd?: number;
   lastPreview?: string;
   lastSeq: number;
+  /** Переводы lastPreview и auth: в полях английский, здесь остальные языки (i18n). */
+  l10n?: L10n;
 };
 
 export type HookDetails = {
@@ -68,7 +72,7 @@ export type HookDetails = {
   counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
 };
 
-export type Entry =
+type EntryBody =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number }
@@ -107,9 +111,26 @@ export type Entry =
       errors?: string[];
     }
   | { kind: 'error'; text: string }
-  | { kind: 'system'; text: string };
+  /** code 'interrupted' — ход оборвался (перезапуск сервера, процесс агента упал): приложение предложит «Продолжить». */
+  | { kind: 'system'; text: string; code?: 'interrupted' };
+
+/**
+ * Запись ленты. Тексты для людей, которые пишет сам сервер, хранятся на всех языках:
+ * в поле — английский, в l10n.<язык>.<поле> — остальные ('title', 'always.scope', 'errors.0').
+ */
+export type Entry = EntryBody & { l10n?: L10n };
 
 export type StoredEntry = Entry & { seq: number; at: string };
+
+/** Служебное сообщение в чате на всех языках. */
+export function notice(key: Key, params?: Params, code?: 'interrupted'): Entry {
+  return { kind: 'system', ...localized({ text: texts(key, params) }), ...(code ? { code } : {}) };
+}
+
+/** Ошибка в чате на всех языках. */
+export function errorEntry(err: unknown): Entry {
+  return { kind: 'error', ...localized({ text: errorTexts(err) }) };
+}
 
 type Listeners = {
   onChat: (chat: Chat) => void;
@@ -148,7 +169,7 @@ export class Store {
         if (isImageScope(settings?.codexImageScope)) this.imageScope = settings.codexImageScope;
       } catch (err) {
         // Испорченный файл настроек не должен мешать запуску — берём значения по умолчанию.
-        console.warn(`tool-settings.json не прочитан, настройки по умолчанию: ${(err as Error).message}`);
+        console.warn(`tool-settings.json is unreadable, using defaults: ${(err as Error).message}`);
       }
     }
     this.chatsFile = path.join(dataDir, 'chats.json');
@@ -170,8 +191,8 @@ export class Store {
   recoverAfterRestart(): void {
     for (const chat of this.chats.values()) {
       if (chat.status === 'working' || chat.status === 'waiting') {
-        this.append(chat.id, { kind: 'system', text: 'Сервер перезапустился, ход прерван. Можно написать снова.' });
-        if (chat.nextSettings) this.append(chat.id, { kind: 'system', text: 'Изменения в очереди отменены при перезапуске.' });
+        this.append(chat.id, notice('serverRestarted', undefined, 'interrupted'));
+        if (chat.nextSettings) this.append(chat.id, notice('queuedCancelledRestart'));
         this.update(chat.id, { status: 'idle', nextSettings: undefined });
       }
     }
@@ -267,8 +288,13 @@ export class Store {
     appendFileSync(this.entriesFile(chatId), JSON.stringify(stored) + '\n', 'utf8');
     chat.updatedAt = stored.at;
     if (entry.kind === 'user' || entry.kind === 'assistant') {
-      const text = plainText(entry.text) || (entry.kind === 'user' && entry.images?.length ? 'картинка' : '');
-      chat.lastPreview = (entry.kind === 'user' ? 'Ты: ' : '') + text.slice(0, PREVIEW_LEN);
+      const preview = textsOf((lang) => {
+        const source = entry.l10n?.[lang]?.text ?? entry.text;
+        const text = (plainText(source) || (entry.kind === 'user' && entry.images?.length ? t(lang, 'previewImage') : '')).slice(0, PREVIEW_LEN);
+        return entry.kind === 'user' ? t(lang, 'previewYou', { text }) : text;
+      });
+      chat.lastPreview = preview.en;
+      chat.l10n = mergeL10n(dropL10n(chat.l10n, ['lastPreview']), l10nOf({ lastPreview: preview }));
     }
     this.persist();
     this.listeners.onEntry(chatId, stored);

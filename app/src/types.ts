@@ -10,7 +10,8 @@ export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: Imag
 /** Агент (движок на компьютере): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
 export type Agent = {
   id: string; name: string; product: string;
-  modes?: { id: PermissionMode; title: string; hint: string }[];
+  /** Режимы движка (Codex). Переводы title/hint — в l10n; store подставляет язык интерфейса. */
+  modes?: { id: PermissionMode; title: string; hint: string; l10n?: L10n }[];
   defaultMode?: PermissionMode;
   canImport?: boolean;
   canDenyWithMessage?: boolean;
@@ -62,6 +63,8 @@ export type Chat = {
   lastSeq: number;
   live: boolean;
   pendingPermissions: string[];
+  /** Переводы lastPreview и auth; store подставляет язык интерфейса, когда чат приходит с сервера. */
+  l10n?: L10n;
 };
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -174,9 +177,17 @@ export type Entry =
       errors?: string[];
     }
   | { kind: 'error'; text: string }
-  | { kind: 'system'; text: string };
+  /** code 'interrupted' — the turn was cut off (server restart, agent process died): offer «Continue». */
+  | { kind: 'system'; text: string; code?: 'interrupted' };
 
-export type StoredEntry = Entry & { seq: number; at: string };
+/**
+ * Server-made text in other languages: l10n.ru.title is the Russian for the entry's English title.
+ * Entries are shared by devices with different languages, so the server stores every language.
+ * Read with loc(entry, 'title', entry.title) from i18n. Older entries have no l10n.
+ */
+export type L10n = Partial<Record<string, Record<string, string>>>;
+
+export type StoredEntry = Entry & { seq: number; at: string; l10n?: L10n };
 
 export type SessionInfo = { sessionId: string; title: string; lastModified: number; chatId: string | null };
 

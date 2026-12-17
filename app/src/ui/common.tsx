@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ConnState } from '../api';
 import { go, type Route } from '../router';
 import type { Agent, ChatStatus, PermissionMode } from '../types';
+import { t } from '../i18n';
 
 // --- Иконки (inline SVG, без внешних ресурсов) ---------------------------------
 
@@ -88,10 +89,10 @@ export function toolIcon(name: string): string {
 // --- Статусы ------------------------------------------------------------------
 
 export const STATUS_TEXT: Record<ChatStatus, string> = {
-  working: 'Работает',
-  waiting: 'Нужно разрешение',
-  error: 'Ошибка',
-  idle: 'Готово',
+  working: t('ui.statusWorking'),
+  waiting: t('ui.statusWaiting'),
+  error: t('common.error'),
+  idle: t('common.done'),
 };
 
 /** Знак статуса: различается формой, не только цветом (DESIGN.md → «Статус и связь»). */
@@ -161,10 +162,10 @@ export function StatusBadge({ status }: { status: ChatStatus }) {
 }
 
 const CONN_TEXT: Record<ConnState, string> = {
-  online: 'Компьютер на связи',
-  connecting: 'Переподключение…',
-  offline: 'Нет связи',
-  unauthorized: 'Нужно подключиться заново',
+  online: t('ui.connOnline'),
+  connecting: t('ui.connConnecting'),
+  offline: t('common.offline'),
+  unauthorized: t('ui.connUnauthorized'),
 };
 
 export function ConnIndicator({ conn }: { conn: ConnState }) {
@@ -182,12 +183,12 @@ export function OfflineBanner({ conn, onRetry }: { conn: ConnState; onRetry?: ()
   return (
     <div class="banner" role="status" aria-live="polite">
       <div>
-        <div class="banner__title">{reconnecting ? 'Переподключение…' : 'Нет связи с компьютером'}</div>
-        <div class="banner__text">{reconnecting ? 'Восстанавливаем связь. История сохранена' : 'История доступна для чтения'}</div>
+        <div class="banner__title">{reconnecting ? t('ui.connConnecting') : t('ui.bannerOffline')}</div>
+        <div class="banner__text">{reconnecting ? t('ui.bannerReconnecting') : t('ui.bannerReadOnly')}</div>
       </div>
       {!reconnecting && onRetry && (
         <button type="button" class="btn btn--ghost btn--small" onClick={onRetry}>
-          Повторить
+          {t('common.retry')}
         </button>
       )}
     </div>
@@ -197,11 +198,11 @@ export function OfflineBanner({ conn, onRetry }: { conn: ConnState; onRetry?: ()
 // --- Режимы разрешений (тексты — DESIGN.md → «Лист режима») ----------------------
 
 export const MODES: { id: PermissionMode; title: string; hint: string; chip: string }[] = [
-  { id: 'default', title: 'Спрашивать перед изменениями', hint: 'Спрашивать перед правками файлов и командами.', chip: 'Спрашивать всё' },
-  { id: 'acceptEdits', title: 'Правки без вопросов', hint: 'Править файлы без вопросов. Перед командами спрашивать.', chip: 'Правки разрешены' },
-  { id: 'plan', title: 'Только план', hint: 'Изучать проект и составлять план. Ничего не менять.', chip: 'Только план' },
-  { id: 'auto', title: 'Автопроверка', hint: 'Решает автоматическая проверка безопасности. Вопросы появляются редко.', chip: 'Автопроверка' },
-  { id: 'dontAsk', title: 'Только разрешённое заранее', hint: 'Не спрашивать. Всё, что не разрешено заранее, запрещается.', chip: 'Без запросов' },
+  { id: 'default', title: t('ui.modeDefaultTitle'), hint: t('ui.modeDefaultHint'), chip: t('ui.modeDefaultChip') },
+  { id: 'acceptEdits', title: t('ui.modeAcceptEditsTitle'), hint: t('ui.modeAcceptEditsHint'), chip: t('ui.modeAcceptEditsChip') },
+  { id: 'plan', title: t('ui.modePlanTitle'), hint: t('ui.modePlanHint'), chip: t('ui.modePlanChip') },
+  { id: 'auto', title: t('ui.modeAutoTitle'), hint: t('ui.modeAutoHint'), chip: t('ui.modeAutoChip') },
+  { id: 'dontAsk', title: t('ui.modeDontAskTitle'), hint: t('ui.modeDontAskHint'), chip: t('ui.modeDontAskChip') },
 ];
 
 export const modeInfo = (mode: PermissionMode, agent?: Agent) => (agent?.modes ?? MODES).find((m) => m.id === mode) ?? MODES[1];
@@ -322,13 +323,13 @@ export function Sheet(props: SheetNavigation & { title: string; children: Compon
           <div class="sheet__grip" aria-hidden="true" />
           <div class="sheet__head">
             {props.onBack && (
-              <button type="button" class="icon-btn sheet__back" aria-label="Назад" title="Назад" onClick={props.onBack}>
+              <button type="button" class="icon-btn sheet__back" aria-label={t('common.back')} title={t('common.back')} onClick={props.onBack}>
                 <Icon name="back" size={24} />
               </button>
             )}
             <h2 class="sheet__title">{props.title}</h2>
             <button type="button" class="btn btn--ghost btn--small" onClick={close}>
-              Закрыть
+              {t('common.close')}
             </button>
           </div>
         </div>
@@ -339,8 +340,8 @@ export function Sheet(props: SheetNavigation & { title: string; children: Compon
 }
 
 export const AUTO_MODES = {
-  project: { title: 'Авто в проекте', hint: 'Команды и правки в песочнице проекта без запросов. Без доступа к сети.' },
-  full: { title: 'Авто', hint: 'Полный доступ к компьютеру и сети без подтверждения команд.' },
+  project: { title: t('ui.autoProjectTitle'), hint: t('ui.autoProjectHint') },
+  full: { title: t('ui.autoFullTitle'), hint: t('ui.autoFullHint') },
 };
 
 export function ModeSheet(props: {
@@ -367,12 +368,12 @@ export function ModeSheet(props: {
       else await props.onApply(picked);
       props.onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось сменить режим. Попробуйте ещё раз');
+      setError(err instanceof Error ? err.message : t('ui.modeChangeFailed'));
       setBusy(false);
     }
   }
   return (
-    <Sheet title="Режим разрешений" onClose={props.onClose}>
+    <Sheet title={t('ui.permissionMode')} onClose={props.onClose}>
       <ModePicker modes={props.agent?.modes} value={automatic ? undefined : picked}
         onPick={m => { setAutomatic(undefined); setPicked(m); }}>
         {props.auto && (['project', 'full'] as const).map(scope => scope === 'full' && !props.agent?.canFullAccess ? null : (
@@ -388,14 +389,12 @@ export function ModeSheet(props: {
       </ModePicker>
       {automatic && props.auto && (
         <p class="sheet__note">
-          Проект «{props.auto.project}». {automatic === 'full'
-            ? 'Агент сможет читать, изменять и удалять файлы за пределами проекта и отправлять данные через интернет с правами пользователя сервера.'
-            : 'Агент может удалить файлы проекта или перезаписать изменения.'} Режим сохранится только в этом чате.
+          {t(automatic === 'full' ? 'ui.autoNoteFull' : 'ui.autoNoteProject', { project: props.auto.project })}
         </p>
       )}
-      {props.agent?.modes && !props.auto?.working && <p class="sheet__note">Изменения действуют со следующего сообщения.</p>}
-      {props.auto?.working && <p class="sheet__note">Режим изменится после текущего хода. Уже запущенные команды сохранят прежние права.</p>}
-      {props.pending && <p class="sheet__note">Текущий запрос останется открытым.</p>}
+      {props.agent?.modes && !props.auto?.working && <p class="sheet__note">{t('ui.modeNextMessage')}</p>}
+      {props.auto?.working && <p class="sheet__note">{t('ui.modeAfterTurn')}</p>}
+      {props.pending && <p class="sheet__note">{t('ui.requestStaysOpen')}</p>}
       {error && (
         <p class="form-error" role="alert">
           {error}
@@ -403,11 +402,11 @@ export function ModeSheet(props: {
       )}
       <div class="sheet__actions">
         <button type="button" class="btn" onClick={props.onClose}>
-          Отмена
+          {t('common.cancel')}
         </button>
         <button type="button" class="btn btn--primary" onClick={apply} disabled={busy || props.offline}>
-          {busy ? 'Применяю…' : switching && automatic === 'full' ? 'Дать полный доступ' :
-            props.auto?.working ? 'В очередь' : automatic && switching ? 'Включить' : 'Применить'}
+          {busy ? t('ui.applying') : switching && automatic === 'full' ? t('ui.grantFullAccess') :
+            props.auto?.working ? t('ui.queue') : automatic && switching ? t('ui.enable') : t('ui.apply')}
         </button>
       </div>
     </Sheet>
@@ -416,7 +415,7 @@ export function ModeSheet(props: {
 
 export function ModePicker(props: { modes?: Agent['modes']; children?: ComponentChildren; value?: PermissionMode; onPick: (m: PermissionMode) => void; defaultMode?: PermissionMode }) {
   return (
-    <div class="choice-list" role="radiogroup" aria-label="Режим разрешений">
+    <div class="choice-list" role="radiogroup" aria-label={t('ui.permissionMode')}>
       {(props.modes ?? MODES).map((m) => (
         <button
           type="button"
@@ -429,7 +428,7 @@ export function ModePicker(props: { modes?: Agent['modes']; children?: Component
           <span class="choice__body">
             <span class="choice__title">{m.title}</span>
             <span class="choice__hint">{m.hint}</span>
-            {props.defaultMode === m.id && <span class="choice__tag">По умолчанию</span>}
+            {props.defaultMode === m.id && <span class="choice__tag">{t('ui.default')}</span>}
           </span>
         </button>
       ))}

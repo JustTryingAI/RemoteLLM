@@ -3,6 +3,7 @@ import { activateSounds, EVENTS, playSound, readSounds, saveSounds, SOUNDS, stop
 import { Icon, Sheet, type SheetNavigation } from './common';
 import { PickerField, PickerSheet } from './Picker';
 import { Switch } from './Switch';
+import { t } from '../i18n';
 
 type SoundEvent = keyof typeof EVENTS;
 type SoundId = keyof typeof SOUNDS;
@@ -19,7 +20,7 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
       setPrefs(next);
       setError('');
       stopSound();
-    } catch { setError('Не удалось сохранить выбор в этом браузере.'); }
+    } catch { setError(t('sounds.saveFailed')); }
   }
 
   async function activate(event?: SoundEvent) {
@@ -28,22 +29,22 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
       if (event && !playSound(prefs[event])) throw new Error();
       setError('');
     } catch {
-      setError('Браузер не разрешил воспроизведение. Проверьте настройки звука сайта.');
+      setError(t('sounds.blocked'));
     }
   }
 
   if (picking) {
     const row = prefs[picking];
     return (
-      <PickerSheet title={EVENTS[picking]} value={row.sound} options={SOUND_OPTIONS} searchLabel="Найти звук"
+      <PickerSheet title={EVENTS[picking]} value={row.sound} options={SOUND_OPTIONS} searchLabel={t('sounds.find')}
         onPick={(sound) => update({ ...prefs, [picking]: { ...row, sound } })}
         onBack={() => { setReturned(picking); setPicking(null); }} onClose={onClose} />
     );
   }
 
   return (
-    <Sheet title="Звуковые оповещения" onClose={onClose} onBack={onBack}>
-      <Switch label="Звуковые оповещения" hint="Для всех чатов в этом браузере"
+    <Sheet title={t('list.soundAlerts')} onClose={onClose} onBack={onBack}>
+      <Switch label={t('list.soundAlerts')} hint={t('sounds.forAllChats')}
         checked={prefs.enabled} onChange={enabled => {
           update({ ...prefs, enabled });
           if (enabled) void activate();
@@ -61,10 +62,10 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
               </div>
               <div class="field__row">
                 <input type="range" min={0} max={100} value={row.volume} disabled={silent}
-                  aria-label={'Громкость · ' + EVENTS[id]}
+                  aria-label={t('sounds.volume', { event: EVENTS[id] })}
                   onInput={e => update({ ...prefs, [id]: { ...row, volume: e.currentTarget.valueAsNumber } })} />
                 <span class="sound-row__value">{row.volume}%</span>
-                <button type="button" class="icon-btn" aria-label={'Прослушать · ' + EVENTS[id]}
+                <button type="button" class="icon-btn" aria-label={t('sounds.play', { event: EVENTS[id] })}
                   disabled={silent || row.volume === 0} onClick={() => void activate(id)}>
                   <Icon name="speaker" />
                 </button>
@@ -74,7 +75,7 @@ export function SoundSheet({ onClose, onBack }: SheetNavigation) {
         })}
       </div>
       {error && <p class="form-error" role="alert">{error}</p>}
-      <p class="sheet__note">Изменения сохраняются сразу. Звук работает на открытой странице после первого касания. В фоне браузер может приостановить воспроизведение.</p>
+      <p class="sheet__note">{t('sounds.note')}</p>
     </Sheet>
   );
 }

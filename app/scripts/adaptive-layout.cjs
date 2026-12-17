@@ -19,7 +19,7 @@ const entries = Array.from({ length: 80 }, (_, i) => ({
 
 async function run(browser, engine) {
   Object.assign(agent, { id: engine, name: engine === 'claude' ? 'Claude' : 'Codex', product: engine })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  const page = await browser.newPage({ locale: 'ru-RU',  viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))

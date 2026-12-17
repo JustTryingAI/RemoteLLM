@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { relTime } from '../format';
+import { t } from '../i18n';
 import { back, href } from '../router';
 import { actions, useApp } from '../store';
 import { Avatar, Empty, Icon, IconButton, TopBar } from './common';
@@ -24,15 +25,15 @@ export function ArchiveScreen() {
 
   return (
     <main class="screen">
-      <TopBar left={<IconButton icon="back" label="Назад" onClick={back} />} title="Архив" />
+      <TopBar left={<IconButton icon="back" label={t('common.back')} onClick={back} />} title={t('list.archive')} />
       <div class="scroll form-screen__body">
-        <p class="hint">Здесь чаты, которые вы убрали с главного экрана.</p>
+        <p class="hint">{t('archive.hint')}</p>
         {error && (
           <p class="form-error" role="alert">
             {error}
           </p>
         )}
-        {loaded && archived.length === 0 && <Empty title="Архив пуст" text="Здесь появятся чаты, которые вы уберёте с главного экрана" />}
+        {loaded && archived.length === 0 && <Empty title={t('archive.emptyTitle')} text={t('archive.emptyText')} />}
         <div class="rows">
           {archived.map((c) => (
             <div class="archive-row">
@@ -47,7 +48,7 @@ export function ArchiveScreen() {
               </a>
               <button type="button" class="btn btn--ghost btn--small" onClick={() => actions.setArchived(c.id, false)}>
                 <Icon name="restore" size={16} />
-                Вернуть
+                {t('archive.restore')}
               </button>
             </div>
           ))}

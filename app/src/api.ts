@@ -17,6 +17,7 @@ import type {
   ToolSettings,
   UsageLimits,
 } from './types';
+import { lang, t } from './i18n';
 
 const TOKEN_KEY = 'remotellm.token';
 
@@ -41,11 +42,12 @@ async function request<T>(method: string, path: string, body?: unknown, tok = to
     res = await fetch(path, {
       method,
       signal,
-      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      // X-Lang: the server answers errors in the interface language.
+      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', 'X-Lang': lang },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, 'Нет связи с компьютером');
+    throw new ApiError(0, t('api.offline'));
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText);
@@ -139,7 +141,7 @@ const blobs = new Map<string, Promise<string>>();
 export function imageBlobUrl(url: string): Promise<string> {
   let p = blobs.get(url);
   if (!p) {
-    p = fetch(url, { headers: { Authorization: `Bearer ${token.get()}` } }).then(async (res) => {
+    p = fetch(url, { headers: { Authorization: `Bearer ${token.get()}`, 'X-Lang': lang } }).then(async (res) => {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText);

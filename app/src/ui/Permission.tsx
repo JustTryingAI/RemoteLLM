@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Agent, AskQuestion, StoredEntry } from '../types';
 import { Icon } from './common';
+import { ApiError } from '../api';
+import { loc, t } from '../i18n';
 
 type PermEntry = Extract<StoredEntry, { kind: 'permission' }>;
 type Step = 'start' | 'confirm' | 'deny' | 'always';
@@ -19,8 +21,10 @@ type CardProps = {
 
 /** Ошибка отправки решения — понятным текстом. */
 function decideError(err: unknown): string {
+  // 404 — запрос уже закрыт. Текст ошибки зависит от языка, поэтому смотрим на код; regex — для старых серверов.
   const msg = err instanceof Error ? err.message : String(err);
-  return /не найден|обработан/i.test(msg) ? 'Запрос уже закрыт на компьютере' : 'Не удалось отправить решение. Запрос ещё открыт';
+  const closed = (err instanceof ApiError && err.status === 404) || /не найден|обработан/i.test(msg);
+  return closed ? t('permission.closed') : t('permission.sendFailed');
 }
 
 /** Запрос от агента: вопрос с вариантами или разрешение на действие. */
@@ -86,18 +90,18 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
   }
 
   const disabled = sending || props.offline;
-  const agentName = props.agent?.name ?? 'агента';
+  const agentName = props.agent?.name ?? t('permission.agentFallback');
 
   return (
-    <section class="perm perm--ask" aria-label={perm.title} aria-live="polite">
+    <section class="perm perm--ask" aria-label={loc(perm, 'title', perm.title)} aria-live="polite">
       <div class="perm__top">
         <span class="perm__label perm__label--ask">
           <Icon name="agent" size={16} />
-          {questions.length > 1 ? 'Вопросы' : 'Вопрос'}
+          {questions.length > 1 ? t('permission.questions') : t('permission.question')}
         </span>
         {props.total > 1 && (
           <span class="perm__count">
-            {props.index + 1} из {props.total}
+            {t('permission.count', { i: props.index + 1, total: props.total })}
           </span>
         )}
       </div>
@@ -111,7 +115,7 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
                   {q.header && <span class="ask__chip">{q.header}</span>}
                   <span class="ask__text">{q.question}</span>
                 </legend>
-                {q.multiSelect && <p class="perm__note">Можно выбрать несколько</p>}
+                {q.multiSelect && <p class="perm__note">{t('permission.multi')}</p>}
                 <div class="choice-list" role={q.multiSelect ? 'group' : 'radiogroup'} aria-label={q.question}>
                   {q.options.map((o) => {
                     const on = picked[i].includes(o.label);
@@ -142,7 +146,7 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
                   >
                     <span class={`choice__radio${q.multiSelect ? ' choice__radio--check' : ''}`} aria-hidden="true" />
                     <span class="choice__body">
-                      <span class="choice__title">Свой ответ</span>
+                      <span class="choice__title">{t('permission.ownAnswer')}</span>
                     </span>
                   </button>
                 </div>
@@ -151,8 +155,8 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
                     class="input"
                     rows={2}
                     maxLength={2000}
-                    placeholder="Напишите ответ"
-                    aria-label={`Свой ответ: ${q.question}`}
+                    placeholder={t('permission.writeAnswer')}
+                    aria-label={t('permission.ownAnswerFor', { question: q.question })}
                     value={own[i]}
                     onInput={(e) => setOwn(update(own, i, (e.target as HTMLTextAreaElement).value))}
                   />
@@ -162,41 +166,41 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
           </div>
           <div class="perm__row">
             <button type="button" class="btn" disabled={sending} onClick={() => setSkipping(true)}>
-              Не отвечать
+              {t('permission.skip')}
             </button>
             <button type="button" class="btn btn--primary" disabled={disabled || !ready} onClick={() => decide('allow')}>
-              {sending ? 'Отправляем…' : 'Ответить'}
+              {sending ? t('permission.sendingShort') : t('permission.answer')}
             </button>
           </div>
-          {!ready && <p class="perm__note">{questions.length > 1 ? 'Ответьте на каждый вопрос' : 'Выберите вариант или напишите свой ответ'}</p>}
+          {!ready && <p class="perm__note">{questions.length > 1 ? t('permission.answerEach') : t('permission.pickOrWrite')}</p>}
         </>
       )}
 
       {skipping && (
         <>
-          <p class="perm__question">Не отвечать на {questions.length > 1 ? 'вопросы' : 'вопрос'}?</p>
+          <p class="perm__question">{questions.length > 1 ? t('permission.skipQuestions') : t('permission.skipQuestion')}</p>
           <label class="field">
-            <span class="field__label">Комментарий для {agentName} (необязательно)</span>
+            <span class="field__label">{t('permission.commentFor', { agent: agentName })}</span>
             <textarea
               class="input"
               rows={2}
-              placeholder="Реши сам: …"
+              placeholder={t('permission.decidePlaceholder')}
               value={comment}
               onInput={(e) => setComment((e.target as HTMLTextAreaElement).value)}
             />
           </label>
           <div class="perm__row">
             <button type="button" class="btn" disabled={sending} onClick={() => setSkipping(false)}>
-              Назад
+              {t('common.back')}
             </button>
             <button type="button" class="btn btn--danger" disabled={disabled} onClick={() => decide('deny')}>
-              {sending ? 'Отправляем…' : 'Не отвечать'}
+              {sending ? t('permission.sendingShort') : t('permission.skip')}
             </button>
           </div>
         </>
       )}
 
-      {props.offline && <p class="perm__note">Дождитесь связи с компьютером.</p>}
+      {props.offline && <p class="perm__note">{t('permission.waitConnection')}</p>}
       {error && (
         <p class="form-error" role="alert">
           {error}
@@ -256,9 +260,9 @@ function ApprovalCard(props: CardProps) {
     setChecking(true);
     setNotice('');
     try {
-      if (await props.onCheck()) setNotice('Сервер всё ещё ждёт решения.');
+      if (await props.onCheck()) setNotice(t('permission.stillWaiting'));
     } catch {
-      setNotice('Не удалось проверить статус. Попробуйте ещё раз.');
+      setNotice(t('permission.checkFailed'));
     } finally {
       setChecking(false);
     }
@@ -270,7 +274,7 @@ function ApprovalCard(props: CardProps) {
     try {
       await props.onDecide(decision, always, decision === 'deny' ? comment.trim() || undefined : undefined);
     } catch (err) {
-      setError('Не удалось подтвердить доставку решения. Проверьте статус запроса.');
+      setError(t('permission.deliveryFailed'));
       setSending(false);
     }
   }
@@ -278,42 +282,42 @@ function ApprovalCard(props: CardProps) {
   const disabled = sending || props.offline;
   const needsScroll = scroll && !readToEnd;
   const detail = (
-    <pre class="perm__detail" ref={detailRef} tabIndex={0} aria-label="Подробности запроса">
-      {perm.detail}
+    <pre class="perm__detail" ref={detailRef} tabIndex={0} aria-label={t('permission.details')}>
+      {loc(perm, 'detail', perm.detail)}
     </pre>
   );
 
   return (
-    <section class="perm" aria-label="Нужно разрешение" aria-live="polite">
+    <section class="perm" aria-label={t('permission.needed')} aria-live="polite">
       <div class="perm__top">
         <span class="perm__label">
           <Icon name="alert" size={16} />
-          Нужно разрешение
+          {t('permission.needed')}
         </span>
         {props.total > 1 && (
           <span class="perm__count">
-            {props.index + 1} из {props.total}
+            {t('permission.count', { i: props.index + 1, total: props.total })}
           </span>
         )}
       </div>
-      <p class="perm__title">{perm.title}</p>
+      <p class="perm__title">{loc(perm, 'title', perm.title)}</p>
 
       {step === 'start' && (
         <>
           {detail}
-          {!double && needsScroll && <p class="perm__note">Прокрутите, чтобы прочитать всю команду</p>}
+          {!double && needsScroll && <p class="perm__note">{t('permission.scrollToRead')}</p>}
           <div class="perm__row">
             <button type="button" class="btn btn--danger" disabled={disabled} onClick={() => setStep('deny')}>
-              Запретить
+              {t('permission.deny')}
             </button>
             <button type="button" class="btn btn--primary" disabled={disabled || (!double && needsScroll)}
               onClick={() => double ? setStep('confirm') : void decide('allow')}>
-              {double ? 'Разрешить' : 'Разрешить один раз'}
+              {double ? t('permission.allow') : t('permission.allowOnce')}
             </button>
           </div>
           {perm.canAlways && perm.always && (
             <button type="button" class="btn btn--ghost btn--block" disabled={disabled} onClick={() => setStep('always')}>
-              Разрешать всегда…
+              {t('permission.alwaysAllow')}
             </button>
           )}
         </>
@@ -321,11 +325,11 @@ function ApprovalCard(props: CardProps) {
 
       {step === 'confirm' && (
         <>
-          <p class="perm__question">Разрешить это один раз?</p>
+          <p class="perm__question">{t('permission.allowOnceQuestion')}</p>
           {detail}
-          {needsScroll && <p class="perm__note">Прокрутите, чтобы прочитать всю команду</p>}
+          {needsScroll && <p class="perm__note">{t('permission.scrollToRead')}</p>}
           <button type="button" class="btn btn--block" disabled={sending} onClick={() => setStep('start')}>
-            Назад
+            {t('common.back')}
           </button>
           <button
             type="button"
@@ -334,22 +338,22 @@ function ApprovalCard(props: CardProps) {
             aria-disabled={needsScroll}
             onClick={() => decide('allow')}
           >
-            {sending ? 'Отправляем решение…' : 'Подтвердить разрешение'}
+            {sending ? t('permission.sendingDecision') : t('permission.confirmAllow')}
           </button>
         </>
       )}
 
       {step === 'always' && perm.always && (
         <>
-          <p class="perm__question">Разрешать по правилу</p>
-          <pre class="perm__detail">{perm.always.rule}</pre>
-          <p class="perm__rule">Где действует: {perm.always.scope}.</p>
-          <p class="perm__note">Будущие запросы по этому правилу будут разрешаться без подтверждения.</p>
+          <p class="perm__question">{t('permission.allowByRule')}</p>
+          <pre class="perm__detail">{loc(perm, 'always.rule', perm.always.rule)}</pre>
+          <p class="perm__rule">{t('permission.whereApplies', { scope: loc(perm, 'always.scope', perm.always.scope) })}</p>
+          <p class="perm__note">{t('permission.futureAllowed')}</p>
           <button type="button" class="btn btn--block" disabled={sending} onClick={() => setStep('start')}>
-            Назад
+            {t('common.back')}
           </button>
           <button type="button" class="btn btn--primary btn--block" disabled={disabled} onClick={() => decide('allow', true)}>
-            {sending ? 'Отправляем решение…' : 'Сохранить правило и разрешить'}
+            {sending ? t('permission.sendingDecision') : t('permission.saveRule')}
           </button>
         </>
       )}
@@ -359,11 +363,11 @@ function ApprovalCard(props: CardProps) {
           {detail}
           {props.agent?.canDenyWithMessage !== false && (
             <label class="field">
-              <span class="field__label">Комментарий для {props.agent?.name ?? 'агента'} (необязательно)</span>
+              <span class="field__label">{t('permission.commentFor', { agent: props.agent?.name ?? t('permission.agentFallback') })}</span>
               <textarea
                 class="input"
                 rows={2}
-                placeholder="Нет, сделай иначе: …"
+                placeholder={t('permission.denyPlaceholder')}
                 value={comment}
                 onInput={(e) => setComment((e.target as HTMLTextAreaElement).value)}
               />
@@ -371,10 +375,10 @@ function ApprovalCard(props: CardProps) {
           )}
           <div class="perm__row">
             <button type="button" class="btn" disabled={sending} onClick={() => setStep('start')}>
-              Назад
+              {t('common.back')}
             </button>
             <button type="button" class="btn btn--danger" disabled={disabled} onClick={() => decide('deny')}>
-              {sending ? 'Отправляем…' : 'Запретить'}
+              {sending ? t('permission.sendingShort') : t('permission.deny')}
             </button>
           </div>
         </>
@@ -383,11 +387,11 @@ function ApprovalCard(props: CardProps) {
       {/* Карточка сама проверяет статус раз в 10 секунд. Кнопка нужна, когда решение не удалось отправить. */}
       {(error || notice) && (
         <button type="button" class="btn btn--ghost btn--small" disabled={checking || props.offline} onClick={checkStatus}>
-          {checking ? 'Проверяем…' : 'Проверить статус'}
+          {checking ? t('permission.checking') : t('permission.checkStatus')}
         </button>
       )}
       {notice && <p class="perm__note">{notice}</p>}
-      {props.offline && <p class="perm__note">Дождитесь связи с компьютером.</p>}
+      {props.offline && <p class="perm__note">{t('permission.waitConnection')}</p>}
       {error && (
         <p class="form-error" role="alert">
           {error}

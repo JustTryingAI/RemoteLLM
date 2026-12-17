@@ -15,22 +15,23 @@ import { DevicesSheet } from './DevicesSheet';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
 import { DialSettings } from './UsageLimits';
+import { LANGS, langChoice, setLang, systemLang, t, type LangChoice } from '../i18n';
 
 /** Раз в минуту перерисовать относительное время. */
 export function useMinuteTick(): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
   }, []);
   return now;
 }
 
 function preview(chat: Chat, agentName: string): string {
-  if (chat.status === 'waiting') return 'Нужно разрешение';
-  if (chat.status === 'working') return `${chatAgent(chat, agentName)} работает…`;
-  if (chat.status === 'error') return `Ошибка${chat.lastPreview ? ': ' + chat.lastPreview : ''}`;
-  return chat.lastPreview || 'Пока пусто';
+  if (chat.status === 'waiting') return t('list.needsPermission');
+  if (chat.status === 'working') return t('list.agentWorking', { agent: chatAgent(chat, agentName) });
+  if (chat.status === 'error') return chat.lastPreview ? t('list.errorPreview', { text: chat.lastPreview }) : t('common.error');
+  return chat.lastPreview || t('list.empty');
 }
 
 /** Имя агента чата: старый сервер его не присылает — тогда агент новых чатов. */
@@ -44,7 +45,7 @@ export function ChatRow({ chat, project, now, active }: { active?: boolean; chat
       class={`chat-row chat-row--${chat.status}${chat.unread ? ' chat-row--unread' : ''}`}
       href={href({ name: 'chat', id: chat.id })}
       aria-current={active ? 'page' : undefined}
-      aria-label={`${chat.title}. ${preview(chat, agentName)}${chat.unread ? '. Непрочитанный ответ' : ''}`}
+      aria-label={`${chat.title}. ${preview(chat, agentName)}${chat.unread ? '. ' + t('list.unread') : ''}`}
     >
       <Avatar name={project?.name ?? chat.projectId} status={chat.status} />
       <div class="chat-row__body">
@@ -64,16 +65,22 @@ export function ChatRow({ chat, project, now, active }: { active?: boolean; chat
 }
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
-  { id: 'light', label: 'Светлая' },
-  { id: 'dark', label: 'Тёмная' },
-  { id: 'system', label: 'Как в системе' },
+  { id: 'light', label: t('list.themeLight') },
+  { id: 'dark', label: t('list.themeDark') },
+  { id: 'system', label: t('list.themeSystem') },
 ];
 
 const IMAGE_SCOPES: PickerOption<ImageScope>[] = [
-  { value: 'current', label: 'Текущий проект', hint: 'Папка текущего проекта и разрешённые папки изображений.' },
-  { value: 'projects', label: 'Все проекты RemoteLLM', hint: 'Все проекты сервера, включая автоматически найденные, и разрешённые папки изображений.' },
-  { value: 'all', label: 'Все локальные изображения', hint: 'Копия сохраняется даже из личных папок и доступна всем, у кого есть доступ к чату.' },
+  { value: 'current', label: t('list.scopeCurrent'), hint: t('list.scopeCurrentHint') },
+  { value: 'projects', label: t('list.scopeProjects'), hint: t('list.scopeProjectsHint') },
+  { value: 'all', label: t('list.scopeAll'), hint: t('list.scopeAllHint') },
 ];
+
+/** «Как на устройстве» показывает, какой язык это сейчас значит. */
+function langOptions(): PickerOption<LangChoice>[] {
+  const device = LANGS.find((l) => l.id === systemLang())!.name;
+  return [{ value: 'system', label: t('settings.langSystem', { name: device }) }, ...LANGS.map((l) => ({ value: l.id, label: l.name }))];
+}
 
 const INDICATORS_KEY = 'remotellm.projectIndicators';
 type SettingsProps = SheetNavigation & {
@@ -86,6 +93,8 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
   const [sounds, setSounds] = useState(false);
   const [scopePicker, setScopePicker] = useState(false);
   const [scopeReturned, setScopeReturned] = useState(false);
+  const [langPicker, setLangPicker] = useState(false);
+  const [langReturned, setLangReturned] = useState(false);
   const previews = useApp(s => s.codexImagePreviews);
   const scope = useApp(s => s.codexImageScope);
   const online = useApp(s => s.conn === 'online');
@@ -97,70 +106,83 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
     try {
       await actions.setToolPreviews(settings);
     } catch {
-      setError('Не удалось сохранить настройку. Проверьте соединение.');
+      setError(t('list.saveSettingFailed'));
     } finally {
       setBusy(false);
     }
   }
   if (sounds) return <SoundSheet onClose={onClose} onBack={() => setSounds(false)} />;
+  if (langPicker) {
+    return (
+      <PickerSheet title={t('settings.language')} value={langChoice()} options={langOptions()}
+        onPick={setLang} onBack={() => { setLangReturned(true); setLangPicker(false); }} onClose={onClose} />
+    );
+  }
   if (scopePicker && scope) {
     return (
-      <PickerSheet title="Откуда сохранять изображения" value={scope} options={IMAGE_SCOPES}
+      <PickerSheet title={t('list.imageSource')} value={scope} options={IMAGE_SCOPES}
         onPick={(value) => void updatePreviews({ codexImageScope: value })}
         onBack={() => { setScopeReturned(true); setScopePicker(false); }} onClose={onClose} />
     );
   }
   return (
-    <Sheet title="Настройки" onClose={onClose} onBack={onBack}>
+    <Sheet title={t('list.settings')} onClose={onClose} onBack={onBack}>
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSounds(true)}>
           <Icon name="bell" />
-          <span class="menu__text">Звуковые оповещения</span>
+          <span class="menu__text">{t('list.soundAlerts')}</span>
           <Icon name="chevron" />
         </button>
+      </div>
+      <div class="group">
+        <div class="field">
+          <span class="field__label">{t('settings.language')}</span>
+          <PickerField label={t('settings.language')} returned={langReturned}
+            value={langOptions().find((o) => o.value === langChoice())!.label} onOpen={() => setLangPicker(true)} />
+        </div>
       </div>
       <MessageKeySettings />
       <DialSettings />
       <div class="group">
         <Switch
-          label="Индикаторы состояния проектов"
+          label={t('list.indicators')}
           checked={indicatorsEnabled}
           onChange={onIndicatorsChange}
         />
         <div class="indicator-key">
           <button type="button" aria-expanded={showColors} aria-controls="indicator-legend"
             onClick={() => setShowColors(value => !value)}>
-            <span class="color-key" aria-hidden="true" />Что означают цвета <Icon name="down" size={16} />
+            <span class="color-key" aria-hidden="true" />{t('list.colorsMeaning')} <Icon name="down" size={16} />
           </button>
           <div class="indicator-key__panel" id="indicator-legend" aria-hidden={!showColors}>
             <div>
               <IndicatorLegend />
-              <p class="sheet__note">Зелёная точка гаснет, когда вы прочитаете все новые результаты в проекте.</p>
+              <p class="sheet__note">{t('list.greenDotNote')}</p>
             </div>
           </div>
         </div>
       </div>
       <div class="group">
-        <span class="group__title">Инструменты · Codex</span>
-        <Switch label="Показывать изображения, которые смотрит агент" checked={!!previews}
-          hint="Миниатюры в ленте всех чатов и проектов на этом сервере"
+        <span class="group__title">{t('list.toolsCodex')}</span>
+        <Switch label={t('list.showAgentImages')} checked={!!previews}
+          hint={t('list.showAgentImagesHint')}
           disabled={busy || !online || previews === undefined}
           onChange={value => updatePreviews({ codexImagePreviews: value })} />
         {scope && <div class="field">
-          <span class="field__label">Откуда сохранять изображения</span>
-          <PickerField label="Откуда сохранять изображения" disabled={!online || busy || !previews}
+          <span class="field__label">{t('list.imageSource')}</span>
+          <PickerField label={t('list.imageSource')} disabled={!online || busy || !previews}
             value={IMAGE_SCOPES.find((o) => o.value === scope)?.label ?? scope} returned={scopeReturned}
             onOpen={() => setScopePicker(true)} />
           <span class="sheet__note">{!previews
-            ? 'Расширенный доступ приостановлен. Старые копии остаются в истории.'
+            ? t('list.scopePaused')
             : scope === 'all'
-              ? 'После просмотра агентом в чате сохраняется копия даже из личных папок. Она доступна всем, у кого есть доступ к чату.'
+              ? t('list.scopeAllNote')
               : scope === 'projects'
-                ? 'Все проекты сервера, включая автоматически найденные, и разрешённые папки изображений.'
-                : 'Папка текущего проекта и разрешённые папки изображений.'}</span>
+                ? t('list.scopeProjectsHint')
+                : t('list.scopeCurrentHint')}</span>
         </div>}
-        <p class="sheet__note">Скрытие не удаляет файлы из истории. Вложения и результаты генерации остаются видны.</p>
-        {previews === undefined && <p class="sheet__note">Настройка недоступна на этом сервере.</p>}
+        <p class="sheet__note">{t('list.hideNote')}</p>
+        {previews === undefined && <p class="sheet__note">{t('list.settingUnavailable')}</p>}
         {error && <p role="alert" class="form-error">{error}</p>}
       </div>
     </Sheet>
@@ -177,55 +199,55 @@ function MoreSheet(props: SettingsProps) {
   if (folders) return <FoldersSheet onClose={onClose} onBack={() => setFolders(false)} />;
   if (settings) return <SettingsSheet {...props} onBack={() => setSettings(false)} />;
   return (
-    <Sheet title="Ещё" onClose={onClose}>
+    <Sheet title={t('list.more')} onClose={onClose}>
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSettings(true)}>
           <Icon name="gear" />
-          <span class="menu__text">Настройки</span>
+          <span class="menu__text">{t('list.settings')}</span>
           <Icon name="chevron" />
         </button>
         <button type="button" class="menu__item" onClick={() => setDevices(true)}>
           <Icon name="qr" />
           <span class="menu__text">
-            Устройства
-            <span class="menu__hint">Подключить по QR-коду или отключить</span>
+            {t('list.devices')}
+            <span class="menu__hint">{t('list.devicesHint')}</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => setFolders(true)}>
           <Icon name="layers" />
           <span class="menu__text">
-            Папки
-            <span class="menu__hint">Где можно открывать чаты</span>
+            {t('list.folders')}
+            <span class="menu__hint">{t('list.foldersHint')}</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => { navigateFromSheet({ name: 'archive' }); onClose(); }}>
-          <Icon name="archive" /> Архив
+          <Icon name="archive" /> {t('list.archive')}
         </button>
         <button type="button" class="menu__item" onClick={() => (reconnect(), onClose())}>
-          <Icon name="restore" /> Обновить
+          <Icon name="restore" /> {t('list.refresh')}
         </button>
-        <div class="menu__label">Тема</div>
-        {THEMES.map((t) => (
+        <div class="menu__label">{t('list.theme')}</div>
+        {THEMES.map((option) => (
           <button
             type="button"
             class="menu__item"
             role="menuitemradio"
-            aria-checked={theme === t.id}
-            onClick={() => (setTheme(t.id), setThemeState(t.id))}
+            aria-checked={theme === option.id}
+            onClick={() => (setTheme(option.id), setThemeState(option.id))}
           >
-            {theme === t.id ? <Icon name="check" /> : <span style={{ width: 20 }} aria-hidden="true" />} {t.label}
+            {theme === option.id ? <Icon name="check" /> : <span style={{ width: 20 }} aria-hidden="true" />} {option.label}
           </button>
         ))}
         <div class="menu__sep" />
         <button
           type="button"
           class="menu__item"
-          onClick={() => confirm('Выйти на этом устройстве? Вернуться можно по новому QR-коду или вставив токен.') && logout()}
+          onClick={() => confirm(t('list.logoutConfirm')) && logout()}
         >
           <Icon name="link" />
           <span class="menu__text">
-            Подключение
-            <span class="menu__hint">Сменить токен</span>
+            {t('list.connection')}
+            <span class="menu__hint">{t('list.changeToken')}</span>
           </span>
         </button>
       </div>
@@ -276,7 +298,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
   const { list, counts, indicators, hasChats } = chatFilters(chats, project, search ?? '', filter);
 
   const newChat = () => go(project ? { name: 'new', projectId: project } : { name: 'new' });
-  const title = project ? byId.get(project)?.name : 'Чаты';
+  const title = project ? byId.get(project)?.name : t('list.chats');
   function selectProject(id: string) {
     const next = project === id ? null : id;
     setProject(next);
@@ -312,20 +334,20 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
             <h1 class="home__title">RemoteLLM</h1>
             <ConnIndicator conn={conn} />
           </div>
-          <button type="button" class="icon-btn home__menu" aria-label="Ещё" onClick={() => setMore('menu')}>
+          <button type="button" class="icon-btn home__menu" aria-label={t('list.more')} onClick={() => setMore('menu')}>
             <Icon name="more" size={24} />
           </button>
-          <button type="button" class="icon-btn rail-toggle" aria-label={compact ? 'Развернуть проекты' : 'Свернуть проекты'}
+          <button type="button" class="icon-btn rail-toggle" aria-label={compact ? t('list.expandProjects') : t('list.collapseProjects')}
             aria-expanded={!compact} aria-controls="project-list" onClick={toggleProjects}>
             <Icon name="panel" />
           </button>
         </div>
-        <nav id="project-list" class="projects" aria-label="Проекты">
-          <button type="button" class="project-dot project-dot--new" aria-label="Новый чат" title="Новый чат" onClick={newChat} disabled={!projects.length}>
+        <nav id="project-list" class="projects" aria-label={t('list.projects')}>
+          <button type="button" class="project-dot project-dot--new" aria-label={t('list.newChat')} title={t('list.newChat')} onClick={newChat} disabled={!projects.length}>
             <span class="project-dot__circle">
               <Icon name="plus" size={26} />
             </span>
-            <span class="project-dot__name">Новый<span class="rail-suffix"> чат</span></span>
+            <span class="project-dot__name">{t('list.railNew')}<span class="rail-suffix">{t('list.railNewSuffix')}</span></span>
           </button>
           {byRecentUse(projects, chats).map((p) => {
             const states = indicatorsEnabled ? indicators.get(p.id) : undefined;
@@ -349,32 +371,32 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
           })}
         </nav>
         <div class="rail-tools">
-          <button type="button" onClick={() => go({ name: 'archive' })} title="Архив"><Icon name="archive" /><span>Архив</span></button>
-          <button type="button" onClick={() => setMore('settings')} title="Настройки"><Icon name="gear" /><span>Настройки</span></button>
-          <button type="button" onClick={() => setMore('menu')} title="Ещё"><Icon name="more" /><span>Ещё</span></button>
+          <button type="button" onClick={() => go({ name: 'archive' })} title={t('list.archive')}><Icon name="archive" /><span>{t('list.archive')}</span></button>
+          <button type="button" onClick={() => setMore('settings')} title={t('list.settings')}><Icon name="gear" /><span>{t('list.settings')}</span></button>
+          <button type="button" onClick={() => setMore('menu')} title={t('list.more')}><Icon name="more" /><span>{t('list.more')}</span></button>
         </div>
       </header>
 
-      <section id="chat-list" aria-label="Чаты" class="home__sheet">
+      <section id="chat-list" aria-label={t('list.chats')} class="home__sheet">
         <div class="list-tools">
           <div class="list-heading">
             <h2>{title}</h2>
-            <IconButton icon="plus" label="Создать чат" onClick={newChat} />
+            <IconButton icon="plus" label={t('list.createChat')} onClick={newChat} />
           </div>
           <label class="list-search">
             <Icon name="search" size={18} />
-            <input type="search" aria-label="Поиск по чатам" value={search ?? ''} placeholder="Поиск по чатам"
+            <input type="search" aria-label={t('list.searchChats')} value={search ?? ''} placeholder={t('list.searchChats')}
               onInput={e => setSearch(e.currentTarget.value || null)} />
           </label>
         </div>
         <div class="chips">
-          {chip('all', 'Все')}
-          {chip('attention', 'Ждут тебя', counts.attention)}
-          {chip('working', 'Работают', counts.working)}
+          {chip('all', t('list.filterAll'))}
+          {chip('attention', t('list.filterAttention'), counts.attention)}
+          {chip('working', t('list.filterWorking'), counts.working)}
           <span class="chips__search">
             <IconButton
               icon={search === null ? 'search' : 'x'}
-              label={search === null ? 'Поиск' : 'Закрыть поиск'}
+              label={search === null ? t('list.search') : t('list.closeSearch')}
               onClick={() => setSearch(search === null ? '' : null)}
             />
           </span>
@@ -383,7 +405,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
           <div class="search">
             <input
               class="input"
-              placeholder="Поиск по чатам"
+              placeholder={t('list.searchChats')}
               value={search}
               autoFocus
               onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
@@ -396,7 +418,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
             <h2 class="home__h">{title}</h2>
             {project && (
               <button type="button" class="btn btn--small" onClick={() => go({ name: 'new', projectId: project })}>
-                <Icon name="plus" size={18} /> Новый чат
+                <Icon name="plus" size={18} /> {t('list.newChat')}
               </button>
             )}
           </div>
@@ -405,22 +427,22 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
               <ChatRow key={c.id} active={activeId === c.id} chat={c} project={byId.get(c.projectId)} now={now} />
             ))}
             {loaded && !hasChats && (
-              <Empty title="Здесь начнётся работа" text="Создайте чат или продолжите сессию с компьютера">
+              <Empty title={t('list.emptyTitle')} text={t('list.emptyText')}>
                 <button class="btn btn--primary" onClick={newChat}>
-                  Новый чат
+                  {t('list.newChat')}
                 </button>
                 {projects[0] && (
                   <a class="btn" href={href({ name: 'import', projectId: projects[0].id })}>
-                    Продолжить сессию
+                    {t('list.continueSession')}
                   </a>
                 )}
               </Empty>
             )}
             {loaded && hasChats && list.length === 0 && (
-              <Empty title="Ничего не нашлось" text={search?.trim() ? 'Попробуйте другие слова' : 'В этом фильтре чатов нет'} />
+              <Empty title={t('list.nothingFound')} text={search?.trim() ? t('list.tryOtherWords') : t('list.noChatsInFilter')} />
             )}
             {!loaded && (
-              <Empty title={conn === 'offline' ? 'Для первого подключения нужен доступ к компьютеру' : 'Подключаемся к компьютеру…'} />
+              <Empty title={conn === 'offline' ? t('list.firstConnectOffline') : t('list.connecting')} />
             )}
           </div>
         </div>
@@ -440,8 +462,8 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
 }
 
 const MESSAGE_KEYS: { id: MessageKeys; title: string; hint: string }[] = [
-  { id: 'classic', title: 'Enter — отправить', hint: 'Shift+Enter — новая строка' },
-  { id: 'remotellm', title: 'Enter — новая строка', hint: 'Ctrl+Enter или ⌘+Enter — отправить' },
+  { id: 'classic', title: t('list.keysClassic'), hint: t('list.keysClassicHint') },
+  { id: 'remotellm', title: t('list.keysRemote'), hint: t('list.keysRemoteHint') },
 ];
 
 /** Отправка с клавиатуры, отдельно в каждом браузере. Умолчание зависит от устройства (messageKeys.ts). */
@@ -449,8 +471,8 @@ function MessageKeySettings() {
   const [scheme, setScheme] = useState(messageKeys);
   return (
     <div class="group">
-      <span class="group__title">Отправка сообщений · в этом браузере</span>
-      <div class="choice-list" role="radiogroup" aria-label="Отправка сообщений">
+      <span class="group__title">{t('list.sendingTitle')}</span>
+      <div class="choice-list" role="radiogroup" aria-label={t('list.sending')}>
         {MESSAGE_KEYS.map((o) => (
           <button key={o.id} type="button" role="radio" aria-checked={scheme === o.id}
             class={`choice choice--compact${scheme === o.id ? ' choice--on' : ''}`}

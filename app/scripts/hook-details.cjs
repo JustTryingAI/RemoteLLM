@@ -39,7 +39,7 @@ async function run() {
 
   const browser = await chromium.launch({channel:'chrome'})
   try {
-    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"})
+    const page=await browser.newPage({ locale: 'ru-RU', viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"})
     page.setDefaultTimeout(3500)
     await page.addInitScript(token=>{localStorage.setItem('remotellm.token',token);localStorage.setItem('remotellm.headerDials','context')},cfg.token)
     const send = payload => {

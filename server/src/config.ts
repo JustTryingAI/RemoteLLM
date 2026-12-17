@@ -59,7 +59,7 @@ export const SERVER_ROOT = (() => {
   let dir = path.dirname(fileURLToPath(import.meta.url));
   while (!existsSync(path.join(dir, 'package.json'))) {
     const parent = path.dirname(dir);
-    if (parent === dir) throw new Error('Не нашёл package.json сервера');
+    if (parent === dir) throw new Error('Could not find the server package.json');
     dir = parent;
   }
   return dir;
@@ -100,17 +100,17 @@ export function loadConfig(file = CONFIG_FILE): Config {
   }
 
   if (!PERMISSION_MODES.includes(cfg.defaultPermissionMode)) {
-    throw new Error(`defaultPermissionMode "${cfg.defaultPermissionMode}" не поддерживается`);
+    throw new Error(`defaultPermissionMode "${cfg.defaultPermissionMode}" is not supported`);
   }
 
   const ids = new Set<string>();
   cfg.projects = cfg.projects.filter((p) => {
     if (!/^[\w.-]+$/.test(p.id) || ids.has(p.id)) {
-      console.warn(`[config] пропускаю проект с неверным или повторным id: ${p.id}`);
+      console.warn(`[config] skipping a project with an invalid or duplicate id: ${p.id}`);
       return false;
     }
     if (!existsSync(p.path)) {
-      console.warn(`[config] папка проекта не найдена, пропускаю: ${p.path}`);
+      console.warn(`[config] project folder not found, skipping: ${p.path}`);
       return false;
     }
     ids.add(p.id);
@@ -120,8 +120,8 @@ export function loadConfig(file = CONFIG_FILE): Config {
 
   if (!['127.0.0.1', '::1', 'localhost'].includes(cfg.host)) {
     console.warn(
-      `[config] ВНИМАНИЕ: сервер слушает ${cfg.host}, а не только этот компьютер. ` +
-        'Для доступа с телефона безопаснее оставить 127.0.0.1 и использовать tailscale serve.',
+      `[config] WARNING: the server listens on ${cfg.host}, not only on this computer. ` +
+        'For phone access it is safer to keep 127.0.0.1 and use tailscale serve.',
     );
   }
 
@@ -129,7 +129,7 @@ export function loadConfig(file = CONFIG_FILE): Config {
   cfg.publicDir = path.resolve(SERVER_ROOT, cfg.publicDir);
   cfg.codexPath = typeof cfg.codexPath === 'string' && cfg.codexPath.trim() ? cfg.codexPath.trim() : undefined;
   if (cfg.codexPath && path.isAbsolute(cfg.codexPath) && !existsSync(cfg.codexPath)) {
-    console.warn(`[config] codexPath не найден: ${cfg.codexPath}`);
+    console.warn(`[config] codexPath not found: ${cfg.codexPath}`);
   }
   cfg.imageRoots = (Array.isArray(cfg.imageRoots) ? cfg.imageRoots : []).filter((p) => typeof p === 'string').map((p) => path.resolve(p));
   cfg.autoProjectRoots = (Array.isArray(cfg.autoProjectRoots) ? cfg.autoProjectRoots : [])

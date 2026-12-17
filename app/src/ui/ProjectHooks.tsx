@@ -2,22 +2,23 @@ import './projectHooks.css';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type ProjectHook } from '../api';
 import { Sheet } from './common';
+import { t } from '../i18n';
 
 const triggers: Record<string, string> = {
-  sessionStart: 'При запуске или возобновлении сессии',
-  sessionEnd: 'При завершении сессии',
-  userPromptSubmit: 'Перед обработкой сообщения пользователя',
-  preToolUse: 'Перед вызовом инструмента',
-  postToolUse: 'После вызова инструмента',
-  permissionRequest: 'При запросе разрешения',
-  preCompact: 'Перед сжатием контекста',
-  postCompact: 'После сжатия контекста',
-  subagentStart: 'При запуске субагента',
-  subagentStop: 'При завершении работы субагента',
-  preModelRequest: 'Перед обращением к модели',
-  postModelRequest: 'После ответа модели',
-  stop: 'Перед завершением хода агента',
-  interrupt: 'При прерывании хода',
+  sessionStart: t('projectHooks.trSessionStart'),
+  sessionEnd: t('projectHooks.trSessionEnd'),
+  userPromptSubmit: t('projectHooks.trUserPromptSubmit'),
+  preToolUse: t('projectHooks.trPreToolUse'),
+  postToolUse: t('projectHooks.trPostToolUse'),
+  permissionRequest: t('projectHooks.trPermissionRequest'),
+  preCompact: t('projectHooks.trPreCompact'),
+  postCompact: t('projectHooks.trPostCompact'),
+  subagentStart: t('projectHooks.trSubagentStart'),
+  subagentStop: t('projectHooks.trSubagentStop'),
+  preModelRequest: t('projectHooks.trPreModelRequest'),
+  postModelRequest: t('projectHooks.trPostModelRequest'),
+  stop: t('projectHooks.trStop'),
+  interrupt: t('projectHooks.trInterrupt'),
 };
 
 const trusted = (hook: ProjectHook) => hook.enabled && hook.trusted;
@@ -52,7 +53,7 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
         setHooks(updated);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить состояние хуков');
+      setError(e instanceof Error ? e.message : t('projectHooks.loadFailed'));
       if (changes.length) {
         try { setHooks(await api.hooks(id)); } catch { setHooks([]); }
       }
@@ -62,67 +63,71 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
   }
   useEffect(() => { select(undefined); setHooks([]); void load(); }, [id]);
 
-  const status = (h: ProjectHook) => trusted(h) ? 'Включён' : h.enabled ? 'Требует проверки' : 'Выключен';
+  const status = (h: ProjectHook) =>
+    trusted(h) ? t('projectHooks.statusOn') : h.enabled ? t('projectHooks.statusNeedsReview') : t('projectHooks.statusOff');
   const notice = error && <p class="form-error" role="alert">{error}</p>;
-  const refresh = <button type="button" class="btn" disabled={busy} onClick={() => void load()}>Обновить</button>;
+  const refresh = <button type="button" class="btn" disabled={busy} onClick={() => void load()}>{t('projectHooks.refresh')}</button>;
   if (details) {
     const manifest = details.manifest ?? {
       eventName: details.event, matcher: details.matcher, type: 'command', command: details.command,
     };
     return (
-      <Sheet title="Сведения о хуке" onClose={onClose}>
+      <Sheet title={t('projectHooks.detailsTitle')} onClose={onClose}>
         <strong class="choice__title">{details.title}</strong>
         <p class="sheet__note hook-path">{project} · Codex · {details.cwd}</p>
         <div class="group">
-          <span class="group__title">Что делает</span>
-          <p class="sheet__note">{details.description || 'У этой версии нет описания. Команда приведена в манифесте.'}</p>
+          <span class="group__title">{t('projectHooks.whatItDoes')}</span>
+          <p class="sheet__note">{details.description || t('projectHooks.noDescription')}</p>
         </div>
         <div class="group">
-          <span class="group__title">Когда запускается</span>
+          <span class="group__title">{t('projectHooks.whenRuns')}</span>
           <p class="sheet__note">{triggers[details.event] ?? details.event}{details.matcher && ' · ' + details.matcher}</p>
         </div>
         <div class="group">
-          <span class="group__title">Манифест команды {details.source && '· ' + details.source}</span>
+          <span class="group__title">{t('projectHooks.manifest')} {details.source && '· ' + details.source}</span>
           <pre class="perm__detail" tabIndex={0}>{JSON.stringify(manifest, null, 2)}</pre>
           <span class="choice__hint hook-path">{details.hash}</span>
         </div>
         {notice}
         {error && refresh}
         <div class="hook-row hook-trust">
-          <div><strong>Доверять команде</strong>
-            <span class="choice__hint" aria-live="polite">{busy ? 'Сохранение…' : status(details)} · со следующего хода</span>
+          <div><strong>{t('projectHooks.trustCommand')}</strong>
+            <span class="choice__hint" aria-live="polite">
+              {busy ? t('projectHooks.saving') : status(details)} · {t('projectHooks.fromNextTurn')}
+            </span>
           </div>
-          <TrustSwitch label="Доверять команде" disabled={disabled} checked={trusted(details)}
+          <TrustSwitch label={t('projectHooks.trustCommand')} disabled={disabled} checked={trusted(details)}
             change={enable => void load([details], enable)} />
         </div>
-        <button type="button" class="btn" onClick={() => select(undefined)}>К списку хуков</button>
+        <button type="button" class="btn" onClick={() => select(undefined)}>{t('projectHooks.backToList')}</button>
       </Sheet>
     );
   }
 
   return (
-    <Sheet title="Хуки проекта" onClose={onClose}>
+    <Sheet title={t('projectHooks.title')} onClose={onClose}>
       <p class="sheet__note hook-path">{project} · Codex · {hooks[0]?.cwd}</p>
       {!!hooks.length && <div class="hook-row hook-trust">
-        <div><strong>Доверить все</strong>
-          <span class="choice__hint" aria-live="polite">Включено {count} из {hooks.length}{busy && ' · Сохранение…'}</span>
+        <div><strong>{t('projectHooks.trustAll')}</strong>
+          <span class="choice__hint" aria-live="polite">
+            {t('projectHooks.enabledCount', { count, total: hooks.length })}{busy && ' · ' + t('projectHooks.saving')}
+          </span>
         </div>
-        <TrustSwitch label="Доверить все" checked={count === hooks.length} disabled={disabled}
+        <TrustSwitch label={t('projectHooks.trustAll')} checked={count === hooks.length} disabled={disabled}
           change={enable => void load(hooks.filter(h => trusted(h) !== enable), enable)} />
       </div>}
-      <p class="sheet__note">Включение разрешает Codex автоматически запускать команды этого проекта со следующего хода.
-        Выключение отзывает доверие. Перед включением проверьте команды и вызываемые файлы.</p>
+      <p class="sheet__note">{t('projectHooks.note')}</p>
       {notice}
-      {!hooks.length && !busy && !error && <p class="hint">В этом проекте нет доступных командных хуков.</p>}
+      {!hooks.length && !busy && !error && <p class="hint">{t('projectHooks.none')}</p>}
       {busy && !hooks.length && <div class="skeleton" />}
       {!!hooks.length && <div class="hook-list">
         {hooks.map(h => (
           <div class="hook-row" key={h.key}>
-            <button type="button" class="hook-info" aria-label={'Подробнее о хуке ' + h.title}
+            <button type="button" class="hook-info" aria-label={t('projectHooks.detailsAbout', { title: h.title })}
               onClick={() => select(h.key)}>
               <span class="choice__title">{h.title}</span>
               <span class="choice__hint">{h.event} · {status(h)}</span>
-              <span class="choice__tag">Подробнее ›</span>
+              <span class="choice__tag">{t('projectHooks.more')}</span>
             </button>
             <TrustSwitch label={h.title} checked={trusted(h)} disabled={disabled}
               change={enable => void load([h], enable)} />

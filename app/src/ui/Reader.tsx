@@ -5,6 +5,7 @@ import { renderMarkdown } from '../format';
 import { back } from '../router';
 import { useApp } from '../store';
 import { Icon } from './common';
+import { locale, t } from '../i18n';
 import './reader.css';
 
 function remember(change: Record<string, unknown>) {
@@ -128,7 +129,7 @@ export function Reader({ target }: { target: FileLink }) {
       const heading = Array.from(body.current!.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(h =>
         '#' + encodeURI((h.textContent || '').toLowerCase().replace(/\s+/g, '-')) === href);
       heading?.scrollIntoView();
-    } else setNotice('Ссылка недоступна');
+    } else setNotice(t('reader.linkUnavailable'));
   }
 
   async function download() {
@@ -185,18 +186,18 @@ export function Reader({ target }: { target: FileLink }) {
     closeTools();
     try {
       await navigator.clipboard.writeText(link ? location.origin + '/' + fileHash(file) : file.data || '');
-      setNotice(link ? 'Ссылка скопирована' : 'Исходный текст скопирован');
-    } catch { setNotice('Не удалось скопировать'); }
+      setNotice(link ? t('reader.linkCopied') : t('reader.sourceCopied'));
+    } catch { setNotice(t('reader.copyFailed')); }
   }
 
-  return <dialog ref={dialog} data-hash={location.hash} class="reader" aria-label="Просмотр файла" onCancel={e => {
+  return <dialog ref={dialog} data-hash={location.hash} class="reader" aria-label={t('reader.fileView')} onCancel={e => {
     e.preventDefault();
     if (tools) closeTools();
     else if (search) closeSearch();
     else back();
   }}>
     <header>
-      <button class="icon-btn" aria-label="Назад" onClick={back}><Icon name="back" /></button>
+      <button class="icon-btn" aria-label={t('common.back')} onClick={back}><Icon name="back" /></button>
       <div class="reader__name"><strong>{name}</strong><small>{project}{folder && ' / ' + folder}</small></div>
       {file && <div class="reader__tools" onFocusOut={e => {
         if (tools && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setTools(false);
@@ -205,23 +206,23 @@ export function Reader({ target }: { target: FileLink }) {
           e.preventDefault();
           closeTools();
         }} onWheel={closeTools} />}
-        <button ref={trigger} class="icon-btn reader__trigger" aria-label="Инструменты" aria-expanded={tools}
+        <button ref={trigger} class="icon-btn reader__trigger" aria-label={t('reader.tools')} aria-expanded={tools}
           aria-controls="reader-tools" onClick={() => { setTools(!tools); setNotice(''); }}>
           <Icon name={tools ? 'x' : 'more'} size={tools ? 16 : 20} />
         </button>
-        <div ref={card} id="reader-tools" class="reader__card" role="group" aria-label="Инструменты документа" aria-hidden={!tools}>
-          <strong>Инструменты</strong>
+        <div ref={card} id="reader-tools" class="reader__card" role="group" aria-label={t('reader.docTools')} aria-hidden={!tools}>
+          <strong>{t('reader.tools')}</strong>
           {readable && <button onClick={() => {
             closeTools();
             setSearch(true);
             searchInput.current?.focus();
-          }}><Icon name="search" />Найти в документе</button>}
-          <button disabled={busy} onClick={() => { closeTools(); void download(); }}><Icon name="download" />Скачать оригинал</button>
-          <button onClick={() => copy(true)}><Icon name="link" />Копировать ссылку</button>
-          {readable && <button onClick={() => copy(false)}><Icon name="copy" />Копировать текст</button>}
+          }}><Icon name="search" />{t('reader.find')}</button>}
+          <button disabled={busy} onClick={() => { closeTools(); void download(); }}><Icon name="download" />{t('reader.download')}</button>
+          <button onClick={() => copy(true)}><Icon name="link" />{t('reader.copyLink')}</button>
+          {readable && <button onClick={() => copy(false)}><Icon name="copy" />{t('reader.copyText')}</button>}
           {markdown && <div class="reader__view">
-            Вид документа
-            <button class="reader__mode" role="switch" aria-checked={source} aria-label="Исходный текст"
+            {t('reader.docView')}
+            <button class="reader__mode" role="switch" aria-checked={source} aria-label={t('reader.sourceText')}
               onClick={() => {
                 remember({ source: !source, readerTop: 0 });
                 setSource(!source);
@@ -231,14 +232,14 @@ export function Reader({ target }: { target: FileLink }) {
       </div>}
     </header>
     {search && <div class="reader__search">
-      <input ref={searchInput} class="input" type="search" autoFocus aria-label="Поиск" placeholder="Найти в документе" value={query} onInput={e => setQuery(e.currentTarget.value)} />
+      <input ref={searchInput} class="input" type="search" autoFocus aria-label={t('reader.search')} placeholder={t('reader.find')} value={query} onInput={e => setQuery(e.currentTarget.value)} />
       <small>{total ? index + 1 : 0}/{total}{total === 1000 && '+'}</small>
-      {[-1, 1].map(d => <button class="icon-btn" disabled={!total} aria-label={d < 0 ? 'Предыдущее' : 'Следующее'} onClick={() => {
+      {[-1, 1].map(d => <button class="icon-btn" disabled={!total} aria-label={d < 0 ? t('reader.prev') : t('reader.next')} onClick={() => {
         const next = (index + d + total) % total;
         setIndex(next);
         marks.current[next]?.scrollIntoView({ block: 'center' });
       }}>{d < 0 ? '↑' : '↓'}</button>)}
-      <button class="icon-btn" aria-label="Закрыть поиск" onClick={closeSearch}><Icon name="x" /></button>
+      <button class="icon-btn" aria-label={t('reader.closeSearch')} onClick={closeSearch}><Icon name="x" /></button>
     </div>}
     {notice && <button class="reader__notice" onClick={() => setNotice('')}>{notice}</button>}
     <div class="reader__stage">
@@ -248,15 +249,15 @@ export function Reader({ target }: { target: FileLink }) {
         remember({ readerTop: e.currentTarget.scrollTop });
       }
     }}>
-      {!file && <p role="status">{error || 'Открываем файл…'}</p>}
-      {readable && (file?.size === 0 ? <p>Пустой файл</p> : html
+      {!file && <p role="status">{error || t('reader.opening')}</p>}
+      {readable && (file?.size === 0 ? <p>{t('reader.emptyFile')}</p> : html
         ? <article key="md" class="prose" onClick={follow} dangerouslySetInnerHTML={{ __html: html }} />
         : <article key="text" class="reader__text">{file?.data}</article>)}
       {file?.kind === 'image' && <img class="reader__image" src={file.data} alt={name} />}
       {(file?.kind === 'download' || file?.kind === 'large') && <section>
         <strong>{name}</strong>
-        <p>{file.kind === 'large' ? 'Файл слишком большой для просмотра.' : 'Предпросмотр этого формата недоступен.'}</p>
-        <button class="btn btn--primary" disabled={busy} onClick={download}><Icon name="download" />Скачать · {file.size.toLocaleString('ru-RU')} Б</button>
+        <p>{file.kind === 'large' ? t('reader.tooLarge') : t('reader.noPreview')}</p>
+        <button class="btn btn--primary" disabled={busy} onClick={download}><Icon name="download" />{t('reader.downloadSize', { size: file.size.toLocaleString(locale) })}</button>
       </section>}
     </div>
     </div>

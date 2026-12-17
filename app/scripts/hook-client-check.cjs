@@ -244,7 +244,7 @@ async function ui(cfg){
       assert.equal(entries.some(e=>e.kind==='hook'&&e.event==='userPromptSubmit'),!!expected)
       console.log('UI -> new session -> actual hook:',expected||'did not execute')
     }
-    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
+    const page=await browser.newPage({ locale: 'ru-RU', viewport:{width:390,height:844},hasTouch:true})
     page.setDefaultTimeout(15000)
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))

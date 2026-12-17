@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 
 async function test(browser, width) {
-  const page = await browser.newPage({
+  const page = await browser.newPage({ locale: 'ru-RU',
     viewport: { width, height: 900 }, hasTouch: true, isMobile: width < 768,
     timezoneId: 'Europe/Minsk', locale: 'ru-RU', serviceWorkers: 'block',
     permissions: ['clipboard-read','clipboard-write'],

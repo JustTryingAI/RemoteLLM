@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { errorText, HttpError } from './errors.js';
+import { errorText, errorTexts, HttpError } from './errors.js';
+import { t, type Lang } from './i18n/index.js';
 
 /** Кто прислал запрос: владелец с основным токеном из config.json или подключённое устройство. */
 export type Identity = { kind: 'owner' } | { kind: 'device'; id: string };
@@ -32,15 +33,15 @@ export function tokenMatches(given: string | undefined, expected: string): boole
   return timingSafeEqual(a, b);
 }
 
-/** Название устройства по User-Agent: «Android · Chrome», «iPhone · Safari». Только для списка. */
-export function deviceName(ua = ''): string {
+/** Название устройства по User-Agent: «Android · Chrome», «iPhone · Safari». Только для списка. lang — язык того, кто входит. */
+export function deviceName(ua = '', lang: Lang = 'en'): string {
   const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android'
     : /Windows/.test(ua) ? 'Windows' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'ChromeOS'
     : /Linux/.test(ua) ? 'Linux' : '';
   const browser = /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
-    : /YaBrowser/.test(ua) ? 'Яндекс Браузер' : /OPR\/|OPT\//.test(ua) ? 'Opera' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox'
+    : /YaBrowser/.test(ua) ? t(lang, 'yandexBrowser') : /OPR\/|OPT\//.test(ua) ? 'Opera' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox'
     : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
-  return [os, browser].filter(Boolean).join(' · ') || 'Устройство';
+  return [os, browser].filter(Boolean).join(' · ') || t(lang, 'device');
 }
 
 /**
@@ -98,27 +99,27 @@ export class Devices {
   }
 
   /** Обменять код из QR на ключ. Код гасится сразу: из двух одновременных запросов пройдёт один. */
-  redeem(code: unknown, userAgent?: string): { key: string; name: string } {
+  redeem(code: unknown, userAgent?: string, lang: Lang = 'en'): { key: string; name: string } {
     const hash = typeof code === 'string' && code.length <= 200 ? sha256(code) : '';
     const invite = this.invites.get(hash);
     this.invites.delete(hash);
     if (!invite || invite.expires <= Date.now()) {
-      throw new HttpError(410, 'Код устарел или уже использован. Покажите на компьютере новый QR-код');
+      throw new HttpError(410, 'inviteExpired');
     }
     if (this.byKey.size >= MAX_DEVICES) {
-      throw new HttpError(409, 'Подключено слишком много устройств. Отключите лишние: «Ещё → Устройства»');
+      throw new HttpError(409, 'tooManyDevices');
     }
     const key = secret();
     const now = new Date().toISOString();
     const device: DeviceRecord = {
-      id: randomBytes(9).toString('base64url'), name: deviceName(userAgent), keyHash: sha256(key), createdAt: now, lastSeenAt: now,
+      id: randomBytes(9).toString('base64url'), name: deviceName(userAgent, lang), keyHash: sha256(key), createdAt: now, lastSeenAt: now,
     };
     this.byKey.set(device.keyHash, device);
     try {
       this.save();
     } catch (err) {
       this.byKey.delete(device.keyHash);
-      throw new HttpError(500, `Не удалось сохранить ключ устройства: ${errorText(err)}`);
+      throw new HttpError(500, 'deviceSaveFailed', { error: errorTexts(err) });
     }
     this.onChange({ paired: { invite: invite.id, name: device.name } });
     return { key, name: device.name };
@@ -127,17 +128,14 @@ export class Devices {
   /** Отключить устройство. Доступ пропадает сразу, даже если записать на диск не получилось. */
   revoke(id: string): void {
     const device = this.find(id);
-    if (!device) throw new HttpError(404, 'Устройство уже отключено');
+    if (!device) throw new HttpError(404, 'deviceGone');
     this.byKey.delete(device.keyHash);
     this.sockets.delete(id);
     this.onChange({ revoked: id });
     try {
       this.save();
     } catch (err) {
-      throw new HttpError(
-        500,
-        `Устройство отключено, но записать это на диск не удалось: после перезапуска сервера оно снова получит доступ. ${errorText(err)}`,
-      );
+      throw new HttpError(500, 'revokeSaveFailed', { error: errorTexts(err) });
     }
   }
 
@@ -169,7 +167,7 @@ export class Devices {
     try {
       this.save();
     } catch (err) {
-      console.warn(`[devices] не удалось записать ${this.file}: ${errorText(err)}`);
+      console.warn(`[devices] could not write ${this.file}: ${errorText(err)}`);
     }
   }
 
@@ -189,13 +187,13 @@ export class Devices {
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as { devices?: unknown };
       for (const d of Array.isArray(raw.devices) ? (raw.devices as DeviceRecord[]) : []) {
         if (typeof d?.id === 'string' && typeof d.keyHash === 'string' && typeof d.createdAt === 'string') {
-          this.byKey.set(d.keyHash, { ...d, name: typeof d.name === 'string' ? d.name : 'Устройство' });
+          this.byKey.set(d.keyHash, { ...d, name: typeof d.name === 'string' ? d.name : t('en', 'device') });
         }
       }
     } catch (err) {
       // Испорченный файл не перезаписываем молча: откладываем в сторону, устройства подключатся заново.
       const aside = `${this.file}.broken-${Date.now()}`;
-      console.error(`[devices] не удалось прочитать ${this.file} (${errorText(err)}). Файл сохранён как ${aside}`);
+      console.error(`[devices] could not read ${this.file} (${errorText(err)}). The file was kept as ${aside}`);
       renameSync(this.file, aside);
     }
   }

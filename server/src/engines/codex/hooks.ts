@@ -16,12 +16,12 @@ async function list(rpc: Rpc, cwd: string) {
   const dir = path.join(cwd, '.codex');
   const files = [path.join(dir, 'hooks.json'), path.join(dir, 'config.toml')];
   const entry = result.data.find(row => path.resolve(row.cwd) === path.resolve(cwd));
-  if (!entry) throw new HttpError(409, 'Codex не вернул данные проекта');
+  if (!entry) throw new HttpError(409, 'codexNoProject');
   if (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(cwd)) {
     const alternate = (cwd[0] === cwd[0].toUpperCase() ? cwd[0].toLowerCase() : cwd[0].toUpperCase());
     const aliases = files.map(file => alternate + file.slice(1));
     if (entry.hooks.some(h => h.source === 'project' && aliases.includes(path.resolve(h.sourcePath)))) {
-      throw new HttpError(409, 'Codex вернул другой регистр диска. Проверьте каталог сессии и обновите список.');
+      throw new HttpError(409, 'codexDriveCase');
     }
   }
   return entry.hooks.filter(h => h.source === 'project' && !h.isManaged && h.trustStatus !== 'managed'
@@ -49,10 +49,10 @@ export async function projectHooks(run: Launch, cwd: string, change?: HookChange
       'config/read', { cwd, includeLayers: true },
     );
     const version = config.layers.find(l => l.name.type === 'user')?.version;
-    if (!version) throw new HttpError(409, 'Codex не вернул версию настроек');
+    if (!version) throw new HttpError(409, 'codexNoVersion');
     const hook = (await list(rpc, cwd)).find(h => h.key === change.key);
     if (!hook || hook.hash !== change.hash) {
-      throw new HttpError(409, 'Хук изменился. Обновите список и проверьте команду ещё раз.');
+      throw new HttpError(409, 'hookChanged');
     }
     await rpc.call('config/value/write', {
       keyPath: 'hooks.state.' + JSON.stringify(hook.key), mergeStrategy: 'replace', expectedVersion: version,
@@ -61,7 +61,7 @@ export async function projectHooks(run: Launch, cwd: string, change?: HookChange
     const updated = await list(rpc, cwd);
     const actual = updated.find(h => h.key === hook.key && h.hash === hook.hash);
     if (!actual || actual.enabled !== change.enabled || actual.trusted !== change.enabled) {
-      throw new HttpError(409, 'Не удалось подтвердить состояние хука. Обновите список.');
+      throw new HttpError(409, 'hookStateUnconfirmed');
     }
     return updated;
   } finally {

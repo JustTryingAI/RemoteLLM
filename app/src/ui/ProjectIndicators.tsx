@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { Indicator } from '../chatFilters';
+import { t } from '../i18n';
 
 const labels: Record<Indicator, string> = {
-  working: 'Агент работает',
-  attention: 'Нужно ваше действие',
-  done: 'Есть завершённая работа',
+  working: t('indicators.working'),
+  attention: t('indicators.attention'),
+  done: t('indicators.done'),
 };
 
 export function ProjectIndicator({ state }: { state: Indicator }) {
@@ -19,7 +20,7 @@ export function ProjectIndicator({ state }: { state: Indicator }) {
 }
 
 export function projectLabel(name: string, states?: Set<Indicator>) {
-  return ['Показать чаты проекта ' + name, ...Array.from(states ?? [], state => labels[state])].join('. ');
+  return [t('indicators.showProject', { name }), ...Array.from(states ?? [], state => labels[state])].join('. ');
 }
 
 export function IndicatorLegend() {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
 import { relTime } from '../format';
+import { t } from '../i18n';
 import { logout, useApp } from '../store';
 import type { DeviceInfo, DevicesInfo } from '../types';
 import { Icon, Sheet, type SheetNavigation } from './common';
@@ -11,8 +12,8 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 const isDesktop = (name: string) => /^(Windows|Mac|Linux|ChromeOS)\b/.test(name);
 
 function seen(d: DeviceInfo): string {
-  if (d.online) return 'В сети';
-  return d.lastSeenAt ? `Был в сети: ${relTime(d.lastSeenAt)}` : '';
+  if (d.online) return t('devices.online');
+  return d.lastSeenAt ? t('devices.lastSeen', { time: relTime(d.lastSeenAt) }) : '';
 }
 
 /**
@@ -33,10 +34,10 @@ export function DevicesSheet({ onClose, onBack }: SheetNavigation) {
 
   async function revoke(d: DeviceInfo) {
     if (d.current) {
-      if (confirm('Выйти на этом устройстве? Его ключ удалится. Вернуться можно по новому QR-коду с компьютера.')) logout();
+      if (confirm(t('devices.logoutConfirm'))) logout();
       return;
     }
-    if (!confirm(`Отключить «${d.name}»? Оно сразу потеряет доступ, даже если приложение там открыто. Вернуть можно только по новому QR-коду.`)) return;
+    if (!confirm(t('devices.revokeConfirm', { name: d.name }))) return;
     setBusy(d.id);
     setError('');
     try {
@@ -51,10 +52,10 @@ export function DevicesSheet({ onClose, onBack }: SheetNavigation) {
   if (pair) return <PairSheet onClose={onClose} onBack={() => setPair(false)} />;
 
   return (
-    <Sheet title="Устройства" onClose={onClose} onBack={onBack}>
+    <Sheet title={t('list.devices')} onClose={onClose} onBack={onBack}>
       <div class="devices">
         <button type="button" class="btn btn--primary btn--block" onClick={() => setPair(true)}>
-          <Icon name="qr" /> Подключить устройство
+          <Icon name="qr" /> {t('devices.connect')}
         </button>
         {!data && !error && <div class="skeleton" />}
         {error && (
@@ -70,11 +71,10 @@ export function DevicesSheet({ onClose, onBack }: SheetNavigation) {
               </span>
               <div class="device__body">
                 <span class="device__name">
-                  Основной токен {data.owner.current && <span class="tag">это устройство</span>}
+                  {t('devices.mainToken')} {data.owner.current && <span class="tag">{t('devices.thisDevice')}</span>}
                 </span>
                 <span class="device__meta">
-                  Компьютер и устройства, подключённые старым QR-кодом или вставленным токеном. Отсюда не отключается: это ключ из
-                  server/config.json.
+                  {t('devices.mainTokenNote')}
                 </span>
               </div>
             </li>
@@ -85,14 +85,14 @@ export function DevicesSheet({ onClose, onBack }: SheetNavigation) {
                 </span>
                 <div class="device__body">
                   <span class="device__name">
-                    {d.name} {d.current && <span class="tag">это устройство</span>}
+                    {d.name} {d.current && <span class="tag">{t('devices.thisDevice')}</span>}
                   </span>
                   <span class="device__meta">
-                    {[seen(d), `добавлено ${relTime(d.createdAt)}`].filter(Boolean).join(' · ')}
+                    {[seen(d), t('devices.added', { time: relTime(d.createdAt) })].filter(Boolean).join(' · ')}
                   </span>
                 </div>
                 <button type="button" class="btn btn--small device__action" disabled={!!busy} onClick={() => revoke(d)}>
-                  {busy === d.id ? 'Отключаем…' : d.current ? 'Выйти' : 'Отключить'}
+                  {busy === d.id ? t('devices.disconnecting') : d.current ? t('devices.logout') : t('devices.disconnect')}
                 </button>
               </li>
             ))}
@@ -100,8 +100,7 @@ export function DevicesSheet({ onClose, onBack }: SheetNavigation) {
         )}
         {data && (
           <p class="sheet__note">
-            Отключённое устройство сразу теряет доступ, даже с открытым приложением. Телефон, подключённый раньше по старому
-            QR-коду, работает на основном токене: чтобы отключать его отдельно, отсканируйте им новый QR-код.
+            {t('devices.note')}
           </p>
         )}
       </div>
