@@ -2,35 +2,77 @@
 
 **English** · [Русский](README.ru.md)
 
-A phone remote for the AI coding agent that runs on your computer.
+**Your coding agent works on your computer. You steer it from your phone.**
 
-You type a task on your phone, and the agent (Claude Code or Codex CLI) carries it out in the project folder on your computer. Replies stream in as they are written. Requests to run commands or edit files arrive on the phone as "Allow / Deny" buttons. Chats, history, images, "Stop", model and effort choice, and resuming sessions started on the computer (Claude Code).
+RemoteLLM is a small server and a phone app (PWA) for [Claude Code](https://www.claude.com/product/claude-code) and [Codex CLI](https://developers.openai.com/codex/cli/). Give a task from the couch, watch the reply stream in, and tap "Allow" or "Deny" when the agent wants to run a command or edit a file. The agent runs in your project folder on your own machine, and the phone reaches it only through your private network.
 
-- `server/` — the server on the computer (Node.js). Running it, settings, API and security: [server/README.md](server/README.md) (in Russian for now).
-- `app/` — the phone app (PWA, Preact). The server serves it itself.
-- `remotellm.cmd` — double-click to start on Windows.
+<p align="center">
+  <img src="docs/screenshots/phone-chats-en.png" width="270" alt="Chat list on a phone: one chat needs permission, one failed, one is working">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/phone-permission-en.png" width="270" alt="A chat on a phone with a permission request: Deny, Allow, Always allow">
+</p>
+
+## What you can do
+
+- **Run several chats across projects** and see at a glance which one is working, waiting for you, or failed.
+- **Approve commands and file edits** from the phone: allow once, deny with a note, or always allow.
+- **Answer the agent's questions** by picking an option or typing your own answer.
+- **Stop a turn** or queue the next message while the agent is still busy.
+- **Choose the model and effort**, and check context usage and your account's usage limits.
+- **Send and view images**, and open project files mentioned in replies.
+- **Continue a Claude Code session** you started on the computer.
+- **Connect devices by QR code.** Each phone or browser gets its own key, and you can disconnect it later.
+- Sound alerts, light and dark themes, English and Russian.
+
+On a wide screen the same app becomes a three-pane workspace:
+
+![RemoteLLM on a desktop: projects, chat list and an open chat](docs/screenshots/desktop-en.png)
+
+## How it works
+
+```
+phone (PWA) ──Tailscale, private network──▶ RemoteLLM server ──▶ Claude Code / Codex CLI
+                                             on your computer      in the project folder
+```
+
+- The server listens only on `127.0.0.1`. The phone reaches it through [Tailscale](https://tailscale.com) (`tailscale serve`) with HTTPS, and no ports are opened to the internet.
+- Every request needs the access token or a device key.
+- Agents use the sign-in you already have on the computer: your Claude subscription or API key, or your Codex login. RemoteLLM doesn't ask for them.
+- By default the agent asks before running commands. The Auto modes, which skip prompts, need an explicit confirmation in the chat, and bypassing permissions entirely is not available from the phone.
 
 ## Quick start
 
-1. Node.js 20+ and Claude Code signed in (`claude`, then `/login`), or [Codex CLI](server/README.md#codex-cli).
-2. Double-click `remotellm.cmd` (or `cd server && npm install && npm start`; the app is built from `app/` with `npm run build`).
-3. Phone access goes through [Tailscale](https://tailscale.com): run `tailscale serve` on the computer, then open "More → Devices" and scan the QR code.
+You need Node.js 20+ and either Claude Code signed in (`claude`, then `/login`) or [Codex CLI](server/README.md#codex-cli) signed in. It is developed and used daily on Windows 11.
 
-By default the server does not listen outside the computer (only `127.0.0.1`), and every request needs the token from `server/config.json`.
+1. Get the code and start the server:
+
+   ```powershell
+   git clone https://github.com/JustTryingAI/RemoteLLM.git
+   cd RemoteLLM
+   .\remotellm.cmd
+   ```
+
+   On the first run it installs dependencies, builds the app and creates `server/config.json` with an access token. Without Windows: `cd app && npm install && npm run build`, then `cd ../server && npm install && npm start`.
+
+2. Open http://127.0.0.1:8787 on the computer and paste the token from `server/config.json`.
+3. Install Tailscale on the computer and the phone, signed in to the same account. On the computer, run `tailscale serve --bg 8787`.
+4. In the app on the computer, open **More → Devices → Connect device** and scan the QR code with the phone.
+
+Settings, the API and security details are in [server/README.md](server/README.md) (in Russian for now).
 
 ## Languages
 
-The interface is available in English and Russian. English is the default; if one of the languages set on your device is supported, the app uses it. You can choose the language yourself in "More → Settings → Language" (saved on each device separately).
+The interface is available in English and Russian. English is the default; if one of the languages set on your device is supported, the app uses it. You can pick the language yourself in **More → Settings → Language** (saved on each device separately).
 
 The server answers in the language of the device that sent the request. Service messages in chats (such as "Context compacted") are stored in every language, so a phone and a computer with different languages each see them in their own.
 
 New interface text goes into the dictionaries (`t('key')`), not straight into components. To add a language, copy `app/src/i18n/en/` to a folder named after the language code, translate it, and register it in `app/src/i18n/index.ts`. On the server, do the same with `server/src/i18n/en.ts` and `server/src/i18n/index.ts`. TypeScript reports any missing or extra keys.
 
-## Other agents
+## Status
 
-By default new chats are run by Claude Code. How to choose Codex CLI or plug in another engine is described in the [server documentation](server/README.md#движки).
+RemoteLLM is a personal project that its author uses every day with Claude Code. Codex CLI support is experimental and community-driven: it gets checked less often. Choosing an engine or plugging in your own is described in the [server documentation](server/README.md#движки).
 
-Codex CLI support is experimental and community-driven: the author works with Claude Code every day, while Codex gets checked less often. Bug reports and PRs are welcome.
+Bug reports and pull requests are welcome.
 
 ## License
 
