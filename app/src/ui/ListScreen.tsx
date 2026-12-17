@@ -11,7 +11,7 @@ import type { Chat, ImageScope, Project, ToolSettings } from '../types';
 import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet, type SheetNavigation } from './common';
 import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
-import { PairSheet } from './PairSheet';
+import { DevicesSheet } from './DevicesSheet';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
 import { DialSettings } from './UsageLimits';
@@ -171,9 +171,9 @@ function MoreSheet(props: SettingsProps) {
   const { onClose } = props;
   const [settings, setSettings] = useState(false);
   const [theme, setThemeState] = useState(themeChoice());
-  const [pair, setPair] = useState(false);
+  const [devices, setDevices] = useState(false);
   const [folders, setFolders] = useState(false);
-  if (pair) return <PairSheet onClose={onClose} onBack={() => setPair(false)} />;
+  if (devices) return <DevicesSheet onClose={onClose} onBack={() => setDevices(false)} />;
   if (folders) return <FoldersSheet onClose={onClose} onBack={() => setFolders(false)} />;
   if (settings) return <SettingsSheet {...props} onBack={() => setSettings(false)} />;
   return (
@@ -184,11 +184,11 @@ function MoreSheet(props: SettingsProps) {
           <span class="menu__text">Настройки</span>
           <Icon name="chevron" />
         </button>
-        <button type="button" class="menu__item" onClick={() => setPair(true)}>
+        <button type="button" class="menu__item" onClick={() => setDevices(true)}>
           <Icon name="qr" />
           <span class="menu__text">
-            Подключить телефон
-            <span class="menu__hint">QR-код для входа</span>
+            Устройства
+            <span class="menu__hint">Подключить по QR-коду или отключить</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => setFolders(true)}>
@@ -220,7 +220,7 @@ function MoreSheet(props: SettingsProps) {
         <button
           type="button"
           class="menu__item"
-          onClick={() => confirm('Отключить телефон? Токен придётся вставить заново.') && logout()}
+          onClick={() => confirm('Выйти на этом устройстве? Вернуться можно по новому QR-коду или вставив токен.') && logout()}
         >
           <Icon name="link" />
           <span class="menu__text">

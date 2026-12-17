@@ -580,6 +580,9 @@ a { color: inherit; }
   flex: 1; align-content: start;
 }
 .connect__submit { margin-top: var(--space-2); }
+.connect__pair { display: grid; gap: var(--space-3); }
+.connect__status { margin: 0; text-align: center; color: var(--text-secondary); }
+.connect__question { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-bold); }
 
 /* --- Чат ------------------------------------------------------------------------------ */
 

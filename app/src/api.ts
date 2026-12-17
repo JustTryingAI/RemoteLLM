@@ -2,6 +2,8 @@ import type {
   Chat,
   Agent,
   ConnectInfo,
+  DeviceInvite,
+  DevicesInfo,
   FoldersInfo,
   ContextUsage,
   EffortLevel,
@@ -101,6 +103,14 @@ export const api = {
     request<{ limits: UsageLimits | null }>('GET', `/api/chats/${id}/limits`, undefined, token.get(), signal),
   models: (chatId?: string) => request<ModelInfo[]>('GET', chatId ? `/api/models?chatId=${encodeURIComponent(chatId)}` : '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
+  devices: () => request<DevicesInfo>('GET', '/api/devices'),
+  createInvite: () => request<DeviceInvite>('POST', '/api/devices/invites'),
+  cancelInvite: (id: string) => request<{ ok: true }>('DELETE', `/api/devices/invites/${encodeURIComponent(id)}`),
+  revokeDevice: (id: string) => request<{ ok: true }>('DELETE', `/api/devices/${encodeURIComponent(id)}`),
+  /** Выйти на этом устройстве: сервер удалит его ключ. Основной токен так не отзывается. */
+  logout: () => request<{ ok: true }>('POST', '/api/devices/logout'),
+  /** Обменять одноразовый код из QR-ссылки на ключ этого браузера. Токена ещё нет. */
+  pair: (code: string) => request<{ key: string; name: string }>('POST', '/api/devices/pair', { code }, ''),
   folders: () => request<FoldersInfo>('GET', '/api/folders'),
   agent: () => request<Agent>('GET', '/api/agent'),
   enableFullAuto: (id: string, projectId: string, engineId: string, fullAccess: boolean) => {
