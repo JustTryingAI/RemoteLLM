@@ -1,6 +1,6 @@
 /* --- Устройства ------------------------------------------------------------------ */
 .devices { display: grid; gap: var(--space-3); }
-.devices > .btn .icon { margin-right: 6px; }
+.devices > .btn .icon, .pair > .btn .icon { margin-right: 6px; }
 .device-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .device { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 10px 8px 10px 12px; }
 .device + .device { border-top: 1px solid var(--border); }

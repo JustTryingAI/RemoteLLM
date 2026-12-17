@@ -188,7 +188,7 @@ function MoreSheet(props: SettingsProps) {
           <Icon name="qr" />
           <span class="menu__text">
             Устройства
-            <span class="menu__hint">Подключить телефон по QR-коду или отключить</span>
+            <span class="menu__hint">Подключить по QR-коду или отключить</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => setFolders(true)}>

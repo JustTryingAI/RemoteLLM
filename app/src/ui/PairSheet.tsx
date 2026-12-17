@@ -14,8 +14,9 @@ type Invite = { id: string; code: string; deadline: number };
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
- * «Подключить телефон»: QR-код с адресом Tailscale и одноразовым кодом на 60 секунд.
- * Телефон меняет код на собственный ключ, его потом можно отключить в «Устройствах».
+ * «Подключить устройство»: QR-код с адресом Tailscale и одноразовым кодом на 60 секунд.
+ * Без камеры ту же ссылку можно скопировать. Устройство меняет код на собственный ключ,
+ * его потом можно отключить в «Устройствах».
  */
 export function PairSheet({ onClose, onBack }: SheetNavigation) {
   const [info, setInfo] = useState<ConnectInfo | null>(null);
@@ -24,6 +25,8 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
   const [inviteError, setInviteError] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
+  /** Ссылку скопировали; 'manual' — буфер недоступен, показываем ссылку для ручного копирования. */
+  const [copied, setCopied] = useState<'' | 'done' | 'manual'>('');
   const paired = useApp((s) => s.paired);
   const joined = invite && paired?.invite === invite.id ? paired.name : '';
 
@@ -40,6 +43,7 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
       const r = await api.createInvite();
       setInvite({ id: r.id, code: r.code, deadline: Date.now() + r.expiresIn * 1000 });
       setNow(Date.now());
+      setCopied('');
     } catch (err) {
       setInviteError(`Не удалось получить код: ${message(err)}`);
     }
@@ -58,7 +62,17 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
 
   const here = LOCAL_HOSTS.includes(location.hostname) ? undefined : location.origin;
   const url = info?.tailscale.serveUrl ?? here;
-  const svg = useMemo(() => (url && invite ? qrSvg(pairLink(url, invite.code)) : ''), [url, invite]);
+  const link = url && invite ? pairLink(url, invite.code) : '';
+  const svg = useMemo(() => (link ? qrSvg(link) : ''), [link]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied('done');
+    } catch {
+      setCopied('manual');
+    }
+  }
   const left = invite ? Math.max(0, Math.ceil((invite.deadline - now) / 1000)) : 0;
 
   let problem = '';
@@ -73,7 +87,7 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
   }
 
   return (
-    <Sheet title="Подключить телефон" onClose={onClose} onBack={onBack}>
+    <Sheet title="Подключить устройство" onClose={onClose} onBack={onBack}>
       {!info && !error && <div class="skeleton" />}
       {error && (
         <p class="form-error" role="alert">
@@ -94,7 +108,7 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
             <Icon name="check" size={28} />
           </span>
           <p class="pair__done-title">Подключено: {joined}</p>
-          <p class="sheet__note">Устройство появилось в списке. Там же его можно отключить, если телефон потеряется.</p>
+          <p class="sheet__note">Устройство появилось в списке. Там же его можно отключить, если оно потеряется.</p>
           <button type="button" class="btn btn--primary btn--block" onClick={onBack ?? onClose}>
             Готово
           </button>
@@ -106,9 +120,9 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
       {url && !joined && (
         <div class="pair">
           <ol class="pair__steps">
-            <li>На телефоне включите Tailscale.</li>
-            <li>Наведите камеру телефона на код и откройте ссылку.</li>
-            <li>В браузере телефона выберите «Добавить на главный экран».</li>
+            <li>На устройстве включите Tailscale.</li>
+            <li>Наведите камеру на код и откройте ссылку. Если камеры нет, скопируйте ссылку и откройте её на устройстве.</li>
+            <li>В браузере выберите «Добавить на главный экран».</li>
           </ol>
           {invite && left > 0 ? (
             <>
@@ -116,6 +130,18 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
               <p class="pair__timer" aria-live="off">
                 Код действует ещё {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
               </p>
+              <button type="button" class="btn btn--block" onClick={copy}>
+                <Icon name={copied === 'done' ? 'check' : 'copy'} /> {copied === 'done' ? 'Ссылка скопирована' : 'Скопировать ссылку'}
+              </button>
+              {copied === 'manual' && (
+                <input
+                  class="input input--mono"
+                  readOnly
+                  value={link}
+                  aria-label="Ссылка для подключения"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+              )}
             </>
           ) : (
             <>
@@ -132,8 +158,9 @@ export function PairSheet({ onClose, onBack }: SheetNavigation) {
           )}
           <p class="pair__url">{url}</p>
           <p class="sheet__note">
-            Код одноразовый и действует минуту: кто первым откроет ссылку, тот и подключится. Не показывайте его посторонним. Если
-            код увидел кто-то чужой, просто закройте это окно — код сразу перестанет действовать.
+            Код одноразовый и действует минуту: кто первым откроет ссылку, тот и подключится. Не показывайте его посторонним и
+            не пересылайте ссылку в общие чаты. Если код или ссылку увидел кто-то чужой, просто закройте это окно — код сразу
+            перестанет действовать.
           </p>
         </div>
       )}

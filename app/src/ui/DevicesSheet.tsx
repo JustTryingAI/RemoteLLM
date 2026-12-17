@@ -54,7 +54,7 @@ export function DevicesSheet({ onClose, onBack }: SheetNavigation) {
     <Sheet title="Устройства" onClose={onClose} onBack={onBack}>
       <div class="devices">
         <button type="button" class="btn btn--primary btn--block" onClick={() => setPair(true)}>
-          <Icon name="qr" /> Подключить телефон
+          <Icon name="qr" /> Подключить устройство
         </button>
         {!data && !error && <div class="skeleton" />}
         {error && (

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { api, ApiError, token } from '../api';
-import { dismissPairing, type State } from '../store';
+import { dismissPairing, pairDevice, type State } from '../store';
 import { Icon } from './common';
 
 export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairing?: State['pairing'] }) {
@@ -61,11 +61,37 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
     );
   }
 
+  // Ссылку открыли в браузере, который уже вошёл по основному токену. Старому телефону стоит перейти
+  // на свой ключ, а компьютеру, где показан QR, — нет: решает человек.
+  if (pairing && 'replace' in pairing) {
+    const code = pairing.replace;
+    return (
+      <main class="screen connect">
+        {hero}
+        <div class="connect__card">
+          <div class="connect__pair">
+            <p class="connect__question">Этот браузер уже подключён основным токеном</p>
+            <p class="sheet__note">
+              Заменить его собственным ключом устройства? Тогда это устройство можно будет отключить отдельно, не трогая
+              остальные. Если это компьютер, на котором вы показываете QR-код, оставьте основной токен.
+            </p>
+            <button type="button" class="btn btn--primary btn--block" onClick={() => void pairDevice(code, true)}>
+              Заменить собственным ключом
+            </button>
+            <button type="button" class="btn btn--block" onClick={dismissPairing}>
+              Оставить основной токен
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main class="screen connect">
       {hero}
       <form class="connect__card" onSubmit={connect} noValidate>
-        {pairing ? (
+        {pairing && 'error' in pairing ? (
           <div class="connect__pair">
             <p class="form-error" role="alert">{pairing.error}</p>
             {/* У этого браузера уже есть рабочий ключ — можно просто продолжить с ним. */}
@@ -77,8 +103,8 @@ export function ConnectScreen({ rejected, pairing }: { rejected: boolean; pairin
           </div>
         ) : (
           <p class="sheet__note">
-            Проще всего по QR-коду: на компьютере откройте «Ещё → Устройства → Подключить телефон» и наведите камеру телефона
-            на код. Или вставьте токен вручную.
+            Проще всего по QR-коду: на компьютере откройте «Ещё → Устройства → Подключить устройство» и наведите камеру на код
+            или откройте скопированную ссылку. Или вставьте токен вручную.
           </p>
         )}
         <label class="field">

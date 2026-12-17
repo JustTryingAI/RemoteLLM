@@ -28,8 +28,11 @@ export type State = {
   devicesRev: number;
   /** Последнее подключение по QR: окно с кодом узнаёт по invite, что телефон вошёл. */
   paired?: { invite: string; name: string };
-  /** Вход по QR-ссылке: идёт обмен кода или он не удался. */
-  pairing?: 'busy' | { error: string };
+  /**
+   * Вход по QR-ссылке: идёт обмен кода, он не удался или нужно решение. replace — браузер уже вошёл
+   * по основному токену: старый телефон стоит перевести на свой ключ, а компьютер — нет.
+   */
+  pairing?: 'busy' | { error: string } | { replace: string };
 };
 
 const modelsByAgent = new Map<string, Promise<ModelInfo[]>>();
@@ -92,8 +95,11 @@ export function useApp<T>(select: (s: State) => T): T {
 
 const socket = new Socket(handleEvent, (conn) => set({ conn }));
 
+let booted = false;
+
 export function boot(): void {
-  if (!token.get()) return;
+  if (booted || !token.get()) return;
+  booted = true;
   window.addEventListener('pointerup', unlockOnInteraction, true);
   window.addEventListener('keydown', unlockOnInteraction, true);
   socket.start();
@@ -105,25 +111,38 @@ export function reconnect(): void {
   else socket.kick();
 }
 
-/** Вход по QR-ссылке /#/pair/<код>: обменять одноразовый код на собственный ключ этого браузера. */
-export async function pairDevice(code: string): Promise<void> {
+/**
+ * Вход по QR-ссылке /#/pair/<код>: обменять одноразовый код на собственный ключ этого браузера.
+ * Если браузер уже подключён, код зря не тратим: со своим ключом просто входим,
+ * с основным токеном спрашиваем (replaceOwner — ответ «заменить»).
+ */
+export async function pairDevice(code: string, replaceOwner = false): Promise<void> {
   set({ pairing: 'busy' });
+  if (token.get() && !replaceOwner) {
+    const current = await api.devices().catch(() => null);
+    if (current) {
+      set({ pairing: current.owner.current ? { replace: code } : undefined });
+      if (!current.owner.current) boot();
+      return;
+    }
+  }
   try {
     const { key } = await api.pair(code);
     token.set(key);
     set({ pairing: undefined });
   } catch (err) {
     const error = err instanceof ApiError && err.status === 410
-      ? 'QR-код устарел или уже использован. Покажите на компьютере новый: «Ещё → Устройства → Подключить телефон».'
+      ? 'Код устарел или уже использован. Покажите на компьютере новый: «Ещё → Устройства → Подключить устройство».'
       : err instanceof ApiError && err.status !== 0 ? err.message : 'Не удалось связаться с компьютером. Проверьте, что Tailscale включён.';
     set({ pairing: { error } });
   }
   boot();
 }
 
-/** Закрыть ошибку входа по QR и продолжить с прежним ключом, если он есть. */
+/** Закрыть ошибку или вопрос входа по QR и продолжить с прежним ключом, если он есть. */
 export function dismissPairing(): void {
   set({ pairing: undefined });
+  boot();
 }
 
 export function logout(): void {
@@ -131,6 +150,7 @@ export function logout(): void {
   if (token.get()) void api.logout().catch(() => {});
   window.removeEventListener('pointerup', unlockOnInteraction, true);
   window.removeEventListener('keydown', unlockOnInteraction, true);
+  booted = false;
   socket.stop();
   clearAttachmentDrafts();
   limitsByAgent.clear();
