@@ -112,6 +112,7 @@ export const api = {
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
   limits: (id: string, signal: AbortSignal) =>
     request<{ limits: UsageLimits | null }>('GET', `/api/chats/${id}/limits`, undefined, token.get(), signal),
+  skills: (chatId: string) => request<{ name: string; description: string }[]>('GET', `/api/chats/${encodeURIComponent(chatId)}/skills`),
   models: (chatId?: string) => request<ModelInfo[]>('GET', chatId ? `/api/models?chatId=${encodeURIComponent(chatId)}` : '/api/models'),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
   devices: () => request<DevicesInfo>('GET', '/api/devices'),

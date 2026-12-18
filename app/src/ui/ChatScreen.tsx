@@ -1,3 +1,4 @@
+import { SkillSheet } from './SkillSheet';
 import { ChatTitle } from './ChatTitle';
 import { ProjectHooks } from './ProjectHooks';
 import { ContextDial } from './ContextDial';
@@ -291,6 +292,8 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const agent = useAgent(chat);
   const draft = useMessageDraft(chat.id);
   const { text, setText, sending, ref } = draft;
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [runningSkill, setRunningSkill] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const working = chat.status === 'working' || chat.status === 'waiting';
@@ -298,11 +301,12 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const hasDraft = !!text.trim() || files.items.length > 0;
   const preferSteer = chat.canSteer && chat.messageMode === 'steer';
   const steering = working && preferSteer;
-  const canSend = hasDraft && !sending && !offline && !files.busy && (!steering || !!chat.steerTarget);
+  const ready = !sending && !runningSkill && !offline && !files.busy && (!steering || !!chat.steerTarget);
+  const canSend = hasDraft && ready;
 
   // Одна кнопка справа: пока агент работает и поле пустое — это «Стоп»,
   // как только что-то набрано — «Отправить».
-  const showStop = working && !sending && !hasDraft && !files.busy;
+  const showStop = working && !sending && !runningSkill && !hasDraft && !files.busy;
   const sendLabel = steering ? t('chatScreen.steer') : working ? t('chatScreen.queue') : t('chatScreen.send');
 
   useEffect(() => {
@@ -345,6 +349,23 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
     }
   }
 
+  // Команда уходит отдельно от черновика и его вложений.
+  async function runSkill(command: string) {
+    if (!ready) return;
+    setSkillsOpen(false);
+    ref.current?.focus({ preventScroll: true });
+    setRunningSkill(true);
+    setError('');
+    try {
+      await actions.send(chat.id, command, [], steering ? chat.steerTarget : undefined);
+      onSent?.();
+    } catch (err) {
+      setError(t('skills.sendFailed', { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setRunningSkill(false);
+    }
+  }
+
   async function stop() {
     setStopping(true);
     try {
@@ -374,6 +395,10 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
       <div class="composer__row">
         <div class="composer__field">
           <AttachButton onFiles={(f) => void files.add(f)} disabled={offline || sending} count={files.items.length} />
+          <button type="button" class="composer__skills" aria-haspopup="dialog" disabled={!ready}
+            aria-label={t('skills.title')} title={t('skills.title')} onClick={() => setSkillsOpen(true)}>
+            <Icon name="brain" />
+          </button>
           <textarea
             ref={ref}
             class="composer__input"
@@ -408,13 +433,15 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
             ) : (
               <Icon name="stop" size={26} />
             )
-          ) : sending ? (
+          ) : sending || runningSkill ? (
             <span class="spinner" />
           ) : (
             <Icon name="plane" />
           )}
         </button>
       </div>
+      {skillsOpen && <SkillSheet chatId={chat.id} engine={agent.id} disabled={!ready}
+        onPick={runSkill} onClose={() => dismissSheet(() => setSkillsOpen(false))} />}
     </div>
   );
 }

@@ -443,6 +443,20 @@ export class Runtime {
     this.store.update(chatId, { effort });
   }
 
+  /** Навыки зависят и от движка чата, и от папки проекта. */
+  async skills(chatId: string) {
+    const chat = this.chat(chatId);
+    const engine = this.engineOf(chat);
+    const cwd = engineCwd(this.project(chat.projectId), engine.id);
+    const skills = await engine.skills?.(cwd) ?? [];
+    const seen = new Set<string>();
+    return skills.filter(({ name }) => {
+      if (!/^[\p{L}\p{N}_.:-]+$/u.test(name) || seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   /** В истории могут быть чаты разных движков. */
   models(chatId?: string): Promise<ModelView[]> {
     return this.modelsOf(chatId ? this.engineOf(this.chat(chatId)) : this.engine(this.cfg.engine));

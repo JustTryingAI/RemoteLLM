@@ -300,6 +300,11 @@ export function createApi(
     },
     {
       method: 'GET',
+      pattern: /^\/api\/chats\/([\w-]+)\/skills$/,
+      handler: ({ params }) => runtime.skills(params[0]),
+    },
+    {
+      method: 'GET',
       pattern: /^\/api\/chats\/([\w-]+)\/limits$/,
       handler: async ({ params }) => {
         const engine = runtime.engine(runtime.agentOf(runtime.chat(params[0])).id);

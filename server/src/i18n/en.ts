@@ -93,6 +93,7 @@ export const en = {
   // Claude Code
   engineTimeout: '{what}: Claude Code did not respond',
   probeContext: 'Context',
+  probeSkills: 'Skill list',
   probeModels: 'Model list',
   probeLimits: 'Limits',
   noProjects: 'There are no projects in the settings',

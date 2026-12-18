@@ -1,5 +1,14 @@
 // Chat screen, composer, images, new chat and session import.
 export default {
+  'skills.title': 'Skills',
+  'skills.loading': 'Loading skills…',
+  'skills.empty': 'No skills available for this project.',
+  'skills.sendFailed': 'Could not send the skill command. {error}',
+  'skills.failed': 'Could not load skills.',
+  'skills.retry': 'Retry',
+  'skills.hint': 'Select a skill to run it immediately.',
+  'skills.more': 'Show more',
+  'skills.less': 'Show less',
   'chatScreen.saveModeFailed': "Couldn't save the mode",
   'chatScreen.enterTitle': 'Enter a chat name',
   'chatScreen.openFile': 'Open file',
