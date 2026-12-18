@@ -1,3 +1,4 @@
+import { ChatTitle } from './ChatTitle';
 import { chatFilters, type Filter } from '../chatFilters';
 import { IndicatorLegend, ProjectIndicator, projectLabel } from './ProjectIndicators';
 import { SoundSheet } from './SoundSheet';
@@ -380,7 +381,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
       <section id="chat-list" aria-label={t('list.chats')} class="home__sheet">
         <div class="list-tools">
           <div class="list-heading">
-            <h2>{title}</h2>
+            <h2 title={title}><ChatTitle title={title ?? ''} /></h2>
             <IconButton icon="plus" label={t('list.createChat')} onClick={newChat} />
           </div>
           <label class="list-search">

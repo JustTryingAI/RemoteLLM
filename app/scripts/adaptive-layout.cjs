@@ -10,7 +10,8 @@ const chats = projects.map(({ id }, index) => ({
   status: 'idle', unread: index === 1, permissionMode: 'default', pendingPermissions: [],
   context: { percentage: 38, maxTokens: 1000, totalTokens: 380, at: new Date().toISOString() },
 }))
-projects.push({ id: 'Empty', name: 'Empty', path: 'Empty' })
+const longName = 'EXAMPLE-PROJECT-WITH-A-LONG-NAME'
+projects.push({ id: 'Empty', name: longName, path: 'Empty' })
 chats.push({ ...chats[0], id: '2', projectId: 'Beta', title: 'Needs approval', status: 'waiting' })
 const entries = Array.from({ length: 80 }, (_, i) => ({
   seq: i + 1, at: new Date().toISOString(), kind: i % 2 ? 'assistant' : 'user',
@@ -217,6 +218,7 @@ async function run(browser, engine) {
   await page.fill('.list-search input', 'Atlas')
   await page.click('.project-dot[title="Beta"]')
   await page.waitForURL(/#\/chat\/2$/)
+  assert.equal(await page.locator('.list-heading [data-moving]').count(), 0)
   assert.equal(await page.locator('.chat-row').count(), 2)
   assert.equal(await page.locator('.chat-row').first().getAttribute('aria-current'), 'page')
   assert.equal(await page.locator('.chat-head__project').textContent(), 'Beta')
@@ -226,10 +228,19 @@ async function run(browser, engine) {
   assert.equal(await page.locator('.chat-row').count(), 3)
   assert.ok(page.url().endsWith('/chat/2'))
   assert.equal(await field.inputValue(), 'Beta draft')
-  await page.click('.project-dot[title="Empty"]')
+  await page.click(`.project-dot[title="${longName}"]`)
   await page.locator('.welcome').waitFor()
+  const plus = page.locator('.list-heading .icon-btn')
+  const bounds = await plus.boundingBox()
+  const column = await page.locator('.home__sheet').boundingBox()
+  assert.ok(bounds.x + bounds.width <= column.x + column.width, JSON.stringify({ bounds, column }))
+  await page.locator('.list-heading .chat-title[data-moving]').waitFor()
+  await plus.click({ trial: true })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.locator('.list-heading .chat-title:not([data-moving])').waitFor()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   assert.equal(await field.count(), 0)
-  await page.click('.project-dot[title="Empty"]')
+  await page.click(`.project-dot[title="${longName}"]`)
   assert.equal(await page.locator('.chat-row').count(), 3)
   assert.ok(await page.locator('.welcome').isVisible())
   assert.equal(await field.count(), 0)
