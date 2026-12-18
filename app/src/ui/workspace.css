@@ -38,10 +38,10 @@
   .navigation .project-dot__name { max-width: 62px; font-size: 11px; }
   .navigation .project-signal { width: 10px; height: 10px; }
   .navigation .home__hrow, .navigation .chips__search, .navigation .search, .phone-back { display: none; }
-  .list-tools { display: grid; padding: 0 15px; }
+  .list-tools { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 15px; }
   .list-heading, .list-search { display: flex; align-items: center; gap: 10px; }
   .list-heading { min-height: 64px; justify-content: space-between; }
-  .list-heading h2 { font-size: 19px; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .list-heading h2 { font-size: 19px; margin: 0; min-width: 0; white-space: nowrap; }
   .list-heading .icon-btn { background: var(--accent-soft); color: var(--accent); width: 36px; height: 36px; }
   .list-search { background: var(--surface-raised); color: var(--text-secondary); height: 42px; border-radius: 12px; padding: 0 12px; }
   .list-search input { font: inherit; font-size: 14px; color: var(--text); min-width: 0; flex: 1; background: none; border: 0; }
