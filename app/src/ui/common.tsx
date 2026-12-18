@@ -359,7 +359,7 @@ export const AUTO_MODES = {
 };
 
 export function ModeSheet(props: {
-  auto?: { project: string; enabled: boolean; full?: boolean; working?: boolean; enable: (full: boolean) => Promise<void> };
+  auto?: { project: string; enabled: boolean; full?: boolean; remember?: boolean; working?: boolean; enable: (full: boolean) => Promise<void> };
   agent?: Agent;
   value: PermissionMode;
   pending: boolean;
@@ -403,7 +403,8 @@ export function ModeSheet(props: {
       </ModePicker>
       {automatic && props.auto && (
         <p class="sheet__note">
-          {t(automatic === 'full' ? 'ui.autoNoteFull' : 'ui.autoNoteProject', { project: props.auto.project })}
+          {t(automatic === 'full' ? 'ui.autoNoteFull' : 'ui.autoNoteProject', { project: props.auto.project })}{' '}
+          {t(props.auto.remember ? 'ui.autoRemember' : 'ui.autoOnlyHere')}
         </p>
       )}
       {props.agent?.modes && !props.auto?.working && <p class="sheet__note">{t('ui.modeNextMessage')}</p>}
