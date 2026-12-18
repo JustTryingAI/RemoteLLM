@@ -561,3 +561,16 @@ test('trust refresh happens between turns and never drops the queued prompt', ti
   assert.equal(p.ends[3]?.subtype, 'interrupted');
   assert.equal(p.messages.length, 0);
 });
+
+test('skills/list requests the chat cwd and exposes only enabled names and descriptions', timeout, async t => {
+  const p = peer(t);
+  const skills = p.engine.skills(process.cwd());
+  await p.init();
+  const req = await p.next('skills/list');
+  assert.deepEqual(req.params.cwds, [process.cwd()]);
+  p.send({ id: req.id, result: { data: [{ skills: [
+    { name: 'resume', description: 'Continue', path: 'private', enabled: true },
+    { name: 'off', description: 'Disabled', enabled: false },
+  ] }] } });
+  assert.deepEqual(await skills, [{ name: 'resume', description: 'Continue' }]);
+});

@@ -396,6 +396,12 @@ export class ClaudeEngine implements Engine {
     return s;
   }
 
+  async skills(cwd: string) {
+    const commands = await this.probe(q => q.supportedCommands(), 'probeSkills', cwd);
+    const builtin = new Set(commands.filter(c => c.builtin).map(c => c.name));
+    return commands.filter(c => !builtin.has(c.name)).map(({ name, description }) => ({ name, description }));
+  }
+
   async models(): Promise<ModelView[]> {
     const live = [...this.open][0];
     const models = await (live ? live.q.supportedModels() : this.probe((q) => q.supportedModels(), 'probeModels'));
@@ -463,9 +469,8 @@ export class ClaudeEngine implements Engine {
     return out;
   }
 
-  /** Короткий процесс Claude Code без сообщений — спросить список моделей или лимиты. */
-  private async probe<T>(fn: (q: Query) => Promise<T>, what: Key): Promise<T> {
-    const cwd = this.ctx.anyProjectDir();
+  /** Короткий процесс Claude Code без сообщений — спросить список моделей, навыков или лимиты. */
+  private async probe<T>(fn: (q: Query) => Promise<T>, what: Key, cwd = this.ctx.anyProjectDir()): Promise<T> {
     if (!cwd) throw new HttpError(500, 'noProjects');
     const input = new AsyncQueue<SDKUserMessage>();
     const q = query({ prompt: input, options: { cwd, settingSources: ['user', 'project', 'local'], env: childEnv() } });
