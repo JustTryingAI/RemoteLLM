@@ -60,7 +60,9 @@ async function test(browser, width, engine) {
     await page.goto(home + '?visit=' + (++visit) + '#/')
     await page.locator('[aria-label="Ещё"]:visible,[title="Ещё"]:visible').first().tap()
     await page.locator('.menu__item').filter({ hasText: 'Настройки' }).first().tap()
+    await page.locator('.menu__item').filter({ hasText: 'Индикаторы' }).tap()
     await page.locator('.dial-settings input[value=both]').waitFor()
+    assert.equal(await page.locator('.dial-settings input').first().getAttribute('value'), 'none')
   }
   async function closeCard() {
     await page.keyboard.press('Escape')
@@ -124,6 +126,25 @@ async function test(browser, width, engine) {
   for (const mode of single ? ['compact'] : ['week', 'fiveHour', 'compact', 'splitWeek']) {
     await settings()
     await page.locator('.dial-settings input[value=' + mode + ']').tap()
+    if (mode === 'compact') {
+      await page.keyboard.press('Escape')
+      const line = page.locator('.indicator-summary .chat-title__line')
+      await line.waitFor()
+      assert.match(await line.innerText(), /Контекст и неделя/)
+      if (width === 320) {
+        const aligned = await line.evaluate(el => {
+          const label = el.closest('.menu__text')
+          const motion = el.getAnimations()[0]
+          const { delay, duration } = motion.effect.getTiming()
+          motion.pause()
+          return [0, 2, 4].every(n => {
+            motion.currentTime = delay + duration * n
+            return Math.abs(el.getBoundingClientRect().left - label.getBoundingClientRect().left) < .5
+          })
+        })
+        assert.ok(aligned, 'The returning label must align with the title')
+      }
+    }
     await chat(1)
     await page.waitForFunction(() => document.querySelector('.chat-head [aria-label*="Лимиты аккаунта"]'))
     assert.equal(await dials.count(), mode === 'splitWeek' ? 2 : 1)

@@ -452,6 +452,7 @@ a { color: inherit; }
 .menu__item:disabled { color: var(--text-muted); }
 .menu__item:disabled > .icon { color: var(--text-muted); }
 .menu__text { flex: 1; display: grid; }
+.indicator-summary { min-width: 0; grid-template-columns: minmax(0, 1fr); white-space: nowrap; }
 .menu__hint { font-size: var(--text-xs); color: var(--text-muted); font-weight: 400; }
 .menu__value { font-size: var(--text-sm); color: var(--text-secondary); font-weight: 400; }
 .menu__sep { height: 1px; background: var(--border); margin: var(--space-2) var(--space-3); }

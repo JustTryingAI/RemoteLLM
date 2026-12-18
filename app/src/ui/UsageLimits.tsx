@@ -1,3 +1,4 @@
+import { ChatTitle } from './ChatTitle';
 // Лимиты аккаунта (5 часов и неделя) рядом с кольцом контекста и выбор индикаторов в шапке чата.
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
@@ -203,7 +204,7 @@ export function LimitsDetails({ limits, agentName, offline }: { limits: UsageLim
 }
 
 function choices(limits: UsageLimits | null): DialMode[] {
-  const options: DialMode[] = ['auto', 'none', 'context'];
+  const options: DialMode[] = ['none', 'auto', 'context'];
   if (!limits) return options;
   options.push('limits', 'both');
   if (limits.week && limits.fiveHour) options.push('fiveHour', 'week', 'splitWeek');
@@ -244,6 +245,13 @@ export function dialLayout(mode: DialMode, limits: UsageLimits | null) {
     }
   }
   return { context, paired, separate };
+}
+
+export function DialSummary({ engine, state }: { engine: string; state: string }) {
+  const limits = currentLimits(limitsByAgent.get(engine));
+  const mode = readMode(engine);
+  const summary = state + ' • ' + OPTIONS[limits ? effectiveMode(mode, limits) : mode];
+  return <span class="menu__value" title={summary}><ChatTitle title={summary} flush /></span>;
 }
 
 function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {

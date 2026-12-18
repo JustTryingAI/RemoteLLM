@@ -14,7 +14,8 @@ import { FoldersSheet } from './FoldersSheet';
 import { DevicesSheet } from './DevicesSheet';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
-import { DialSettings } from './UsageLimits';
+import { readSounds } from '../sounds';
+import { DialSettings, DialSummary } from './UsageLimits';
 import { LANGS, langChoice, setLang, systemLang, t, type LangChoice } from '../i18n';
 
 /** Раз в минуту перерисовать относительное время. */
@@ -84,12 +85,42 @@ function langOptions(): PickerOption<LangChoice>[] {
 
 const INDICATORS_KEY = 'remotellm.projectIndicators';
 type SettingsProps = SheetNavigation & {
+  engine: string;
   indicatorsEnabled: boolean;
   onIndicatorsChange: (enabled: boolean) => void;
 };
 
-function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange }: SettingsProps) {
+function IndicatorSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange }: SettingsProps) {
   const [showColors, setShowColors] = useState(false);
+  return (
+    <Sheet title={t('list.indicatorMenu')} onClose={onClose} onBack={onBack}>
+      <div class="group">
+        <Switch
+          label={t('list.indicators')}
+          checked={indicatorsEnabled}
+          onChange={onIndicatorsChange}
+        />
+        <div class="indicator-key">
+          <button type="button" aria-expanded={showColors} aria-controls="indicator-legend"
+            onClick={() => setShowColors(value => !value)}>
+            <span class="color-key" aria-hidden="true" />{t('list.colorsMeaning')} <Icon name="down" size={16} />
+          </button>
+          <div class="indicator-key__panel" id="indicator-legend" aria-hidden={!showColors}>
+            <div>
+              <IndicatorLegend />
+              <p class="sheet__note">{t('list.greenDotNote')}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <DialSettings />
+    </Sheet>
+  );
+}
+
+function SettingsSheet(props: SettingsProps) {
+  const { onClose, onBack, engine, indicatorsEnabled } = props;
+  const [indicators, setIndicators] = useState(false);
   const [sounds, setSounds] = useState(false);
   const [scopePicker, setScopePicker] = useState(false);
   const [scopeReturned, setScopeReturned] = useState(false);
@@ -111,6 +142,7 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
       setBusy(false);
     }
   }
+  if (indicators) return <IndicatorSheet {...props} onBack={() => setIndicators(false)} />;
   if (sounds) return <SoundSheet onClose={onClose} onBack={() => setSounds(false)} />;
   if (langPicker) {
     return (
@@ -125,12 +157,22 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
         onBack={() => { setScopeReturned(true); setScopePicker(false); }} onClose={onClose} />
     );
   }
+  const stateLabel = (enabled: boolean) => t(enabled ? 'list.on' : 'list.off');
   return (
     <Sheet title={t('list.settings')} onClose={onClose} onBack={onBack}>
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSounds(true)}>
           <Icon name="bell" />
-          <span class="menu__text">{t('list.soundAlerts')}</span>
+          <span class="menu__text">{t('list.soundAlerts')}
+            <span class="menu__value">{stateLabel(readSounds().enabled)}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" onClick={() => setIndicators(true)}>
+          <Icon name="indicators" />
+          <span class="menu__text indicator-summary">{t('list.indicatorMenu')}
+            <DialSummary engine={engine} state={stateLabel(indicatorsEnabled)} />
+          </span>
           <Icon name="chevron" />
         </button>
       </div>
@@ -142,26 +184,6 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
         </div>
       </div>
       <MessageKeySettings />
-      <DialSettings />
-      <div class="group">
-        <Switch
-          label={t('list.indicators')}
-          checked={indicatorsEnabled}
-          onChange={onIndicatorsChange}
-        />
-        <div class="indicator-key">
-          <button type="button" aria-expanded={showColors} aria-controls="indicator-legend"
-            onClick={() => setShowColors(value => !value)}>
-            <span class="color-key" aria-hidden="true" />{t('list.colorsMeaning')} <Icon name="down" size={16} />
-          </button>
-          <div class="indicator-key__panel" id="indicator-legend" aria-hidden={!showColors}>
-            <div>
-              <IndicatorLegend />
-              <p class="sheet__note">{t('list.greenDotNote')}</p>
-            </div>
-          </div>
-        </div>
-      </div>
       <div class="group">
         <span class="group__title">{t('list.toolsCodex')}</span>
         <Switch label={t('list.showAgentImages')} checked={!!previews}
@@ -286,6 +308,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
   const now = useMinuteTick();
   const [indicatorsEnabled, setIndicatorsEnabled] = useState(() => localStorage.getItem(INDICATORS_KEY) !== 'off');
   const [more, setMore] = useState<'menu' | 'settings' | null>(null);
+  const defaultEngine = useApp(s => s.agent.id);
   const Menu = more === 'settings' ? SettingsSheet : MoreSheet;
   const [filter, setFilter] = useSessionState<Filter>(FILTER_KEY, 'all');
   const [savedProject, setProject] = useSessionState<string | null>(PROJECT_KEY, null);
@@ -449,6 +472,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
       </section>
       {more && (
         <Menu
+          engine={(activeId && chats[activeId]?.agent?.id) || defaultEngine}
           onClose={() => dismissSheet(() => setMore(null))}
           indicatorsEnabled={indicatorsEnabled}
           onIndicatorsChange={enabled => {
