@@ -11,10 +11,11 @@ function SkillRow({ command, description, disabled, onPick }: {
 }) {
   const copy = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const [long, setLong] = useState(false);
+  const [height, setHeight] = useState(0);
+  const long = height > 0;
   useLayoutEffect(() => {
     const el = copy.current!;
-    const measure = () => setLong(el.scrollHeight > 2 * parseFloat(getComputedStyle(el).lineHeight) + 1);
+    const measure = () => setHeight(el.scrollHeight > 2 * parseFloat(getComputedStyle(el).lineHeight) + 1 ? el.scrollHeight : 0);
     measure();
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', measure);
@@ -29,7 +30,9 @@ function SkillRow({ command, description, disabled, onPick }: {
     <div class="skill-row" data-expanded={long && expanded}>
       <button type="button" class="skill-run" disabled={disabled} onClick={() => onPick(command)}>
         <span class="skill-name"><b>{command[0]}</b>{command.slice(1)}<Icon name="send" size={18} /></span>
-        <span class="skill-copy" ref={copy}>{description}</span>
+        <span class="skill-copy" style={{ maxHeight: expanded && long ? height + 'px' : undefined }}>
+          <span ref={copy}>{description}</span>
+        </span>
       </button>
       {long && (
         <button type="button" class="skill-toggle" aria-label={t(expanded ? 'skills.less' : 'skills.more') + ' ' + command} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
