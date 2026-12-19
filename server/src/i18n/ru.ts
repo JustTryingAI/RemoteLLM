@@ -94,6 +94,7 @@ export const ru: Dict<typeof en> = {
   // Claude Code
   engineTimeout: '{what}: Claude Code не ответил',
   probeContext: 'Контекст',
+  probeSkills: 'Список навыков',
   probeModels: 'Список моделей',
   probeLimits: 'Лимиты',
   noProjects: 'Нет ни одного проекта в настройках',

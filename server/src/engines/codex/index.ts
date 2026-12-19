@@ -355,13 +355,16 @@ export class CodexEngine implements Engine {
     return new CodexSession({ ...opts }, this.run, this.ctx);
   }
 
-  async models(): Promise<ModelView[]> {
-    const rpc = new Rpc(this.run(this.ctx.anyProjectDir() ?? process.cwd()), ({ id }) => {
-      if (id !== undefined) rpc.unsupported(id);
+  async skills(cwd: string) {
+    return this.probe(cwd, async rpc => {
+      type Skill = { name: string; description: string; enabled: boolean };
+      const { data } = await rpc.call<{ data: { skills: Skill[] }[] }>('skills/list', { cwds: [cwd] });
+      return data.flatMap(entry => entry.skills.filter(s => s.enabled).map(({ name, description }) => ({ name, description })));
     });
-    const done = rpc.done.catch(() => undefined);
-    try {
-      await rpc.initialize();
+  }
+
+  async models(): Promise<ModelView[]> {
+    return this.probe(this.ctx.anyProjectDir() ?? process.cwd(), async rpc => {
       const models: ModelView[] = [];
       let cursor: string | null = null;
       do {
@@ -380,6 +383,17 @@ export class CodexEngine implements Engine {
         cursor = page.nextCursor ?? null;
       } while (cursor);
       return models;
+    });
+  }
+
+  private async probe<T>(cwd: string, read: (rpc: Rpc) => Promise<T>): Promise<T> {
+    const rpc = new Rpc(this.run(cwd), ({ id }) => {
+      if (id !== undefined) rpc.unsupported(id);
+    });
+    const done = rpc.done.catch(() => undefined);
+    try {
+      await rpc.initialize();
+      return await read(rpc);
     } finally {
       rpc.close(1000);
       await done;

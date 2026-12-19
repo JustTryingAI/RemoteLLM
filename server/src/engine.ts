@@ -242,6 +242,9 @@ export interface Engine {
   start(options: SessionOptions): EngineSession;
   /** Модели, доступные этому входу. Обёртка кеширует список на час. */
   models(): Promise<ModelView[]>;
+
+  /** Доступные команды проекта без путей к файлам навыков. */
+  skills?(cwd: string): Promise<{ name: string; description: string }[]>;
   /**
    * Расход лимитов аккаунта (общий для всех чатов движка). null — данных нет.
    * Не бросает: источники лимитов экспериментальные и могут пропасть.

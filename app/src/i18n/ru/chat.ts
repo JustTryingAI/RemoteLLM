@@ -2,6 +2,15 @@ import type en from '../en/chat';
 import type { Dict } from '../types';
 
 export default {
+  'skills.title': 'Навыки',
+  'skills.loading': 'Загружаем навыки…',
+  'skills.empty': 'В этом проекте нет доступных навыков.',
+  'skills.sendFailed': 'Не удалось отправить команду. {error}',
+  'skills.failed': 'Не удалось загрузить навыки.',
+  'skills.retry': 'Повторить',
+  'skills.hint': 'Нажмите на навык, чтобы сразу запустить его.',
+  'skills.more': 'Подробнее',
+  'skills.less': 'Свернуть',
   'chatScreen.saveModeFailed': 'Не удалось сохранить режим',
   'chatScreen.enterTitle': 'Введите название чата',
   'chatScreen.openFile': 'Открыть файл',

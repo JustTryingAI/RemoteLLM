@@ -199,3 +199,18 @@ test('AskUserQuestion input becomes questions; unknown shapes fall back to a pla
   assert.equal(askQuestions({ questions: [{ question: 'Без вариантов?', options: [] }] }), undefined);
   assert.equal(askQuestions({ questions: [{ question: 'Пустая подпись?', options: [{ label: '' }] }] }), undefined);
 });
+
+test('skill discovery uses the chat project, without starting a turn or offering duplicate commands', async t => {
+  let cwd = '';
+  const { runtime, projectId, starts } = setup(t, {
+    async skills(path) {
+      cwd = path;
+      return ['z', 'a', 'z', 'foo\nbar', '/exit', 'plugin:skill'].map(name => ({ name, description: '' }));
+    },
+  });
+  const chat = runtime.createChat(projectId);
+  assert.deepEqual((await runtime.skills(chat.id)).map(s => s.name), ['a', 'plugin:skill', 'z']);
+  assert.equal(cwd, runtime.project(projectId).path);
+  assert.equal(starts.length, 0);
+  await assert.rejects(runtime.skills('missing'));
+});

@@ -1,0 +1,51 @@
+.composer__skills {
+  display: grid; place-items: center; flex: none; width: 40px; height: calc(var(--control-height) - 2px);
+  border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary);
+}
+.composer__skills:disabled { opacity: .6; }
+/* Подсветка следует за значком, а область нажатия остаётся 40 × 46. */
+.composer__field :is(.composer__attach, .composer__skills) svg {
+  box-sizing: content-box; padding: 5px; margin: -5px; border-radius: 50%;
+}
+.composer__field :is(.composer__attach, .composer__skills):enabled:is(:active, :focus-visible) svg {
+  background: var(--surface-hover);
+}
+.composer__field :is(.composer__attach, .composer__skills):focus-visible {
+  outline: none;
+}
+.composer__field :is(.composer__attach, .composer__skills):focus-visible svg {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.composer__field .composer__attach svg { transform: translateX(5px); }
+.composer__skills svg { transform: translateX(-5px); }
+.sheet__body:has(.skill-list) { scrollbar-width: thin; grid-template-columns: minmax(0, 1fr); }
+.skill-list { grid-template-columns: minmax(0, 1fr); }
+.skill-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.skill-row[data-expanded="true"] { background: var(--accent-soft); border-radius: 14px; border-color: transparent; }
+.skill-run, .skill-toggle {
+  width: 100%; background: transparent; border: 0; border-radius: 12px; color: inherit;
+}
+.skill-run { display: block; padding: 8px 10px 6px; text-align: left; overflow-wrap: anywhere; }
+.skill-name { display: flex; align-items: center; font-size: 16px; font-weight: 600; }
+.skill-name b, .skill-name .icon { color: var(--accent); }
+.skill-name .icon { margin-left: auto; flex: none; }
+.skill-copy { display: block; margin-top: 5px; font-size: 14px; line-height: 21px; color: var(--text-secondary); max-height: 42px; overflow: hidden; }
+.skill-copy > span { display: block; }
+.skill-row:has(.skill-toggle) .skill-copy {
+  mask-image: linear-gradient(black calc(100% - 21px), transparent);
+  mask-size: 100% calc(100% + 21px); mask-position: bottom;
+}
+.skill-row[data-expanded="true"] .skill-copy { mask-position: top; color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  .skill-copy { transition: max-height 280ms ease-in-out, mask-position 280ms ease-in-out; }
+  .skill-row { transition: background-color 280ms ease-in-out; }
+  .skill-toggle svg { transition: transform 280ms ease-in-out; }
+}
+.skill-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 40px;
+  color: var(--accent-hover); font-size: 13px; font-weight: 600;
+}
+.skill-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (hover: hover) {
+  .skill-run:hover, .skill-toggle:hover, .composer__field :is(.composer__attach, .composer__skills):enabled:hover svg { background: var(--surface-hover); }
+}

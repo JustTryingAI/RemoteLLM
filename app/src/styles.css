@@ -861,7 +861,7 @@ a { color: inherit; }
 .ask__chip { justify-self: start; font-size: var(--text-xs); color: var(--text-secondary); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: 0.02em; }
 .ask__text { font-weight: var(--weight-bold); }
 
-.composer { padding: var(--space-2) var(--space-3) calc(var(--space-3) + var(--safe-bottom)); display: grid; gap: var(--space-1); background: var(--surface); border-top: 1px solid var(--border); }
+.composer { grid-template-columns: minmax(0, 1fr); padding: var(--space-2) var(--space-3) calc(var(--space-3) + var(--safe-bottom)); display: grid; gap: var(--space-1); background: var(--surface); border-top: 1px solid var(--border); }
 .composer__row { display: flex; align-items: flex-end; gap: var(--space-2); }
 /* Поле-пилюля: скрепка внутри слева, текст рядом. */
 .composer__field {
