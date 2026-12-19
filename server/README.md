@@ -241,6 +241,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
 | GET | `/api/chats/:id/entries?after=N` | | записи с `seq > N` |
 | POST | `/api/chats/:id/messages` | `{text, steerTarget?, images?: [{mediaType, data(base64)}]}` — до 6 картинок по 8 МБ | 202 |
 | GET | `/api/chats/:id/context` | | заполненность контекста; у активного чата — по категориям, как `/context` |
+| GET | `/api/chats/:id/skills` | | навыки проекта для движка чата: `[{name, description}]`, без встроенных команд Claude и отключённых навыков Codex |
 | GET | `/api/chats/:id/image?path=…` | | картинка с диска (путь от папки проекта или абсолютный; только проекты и `imageRoots`) |
 | GET | `/api/media/:id` | | картинка из сообщений чата |
 | GET | `/api/models` | | модели движка и доступные уровни усилия |

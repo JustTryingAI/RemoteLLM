@@ -101,20 +101,29 @@ async function test(browser, engine, width, locale) {
   await toggle.click()
   assert.deepEqual(sent, [])
   const prefix = engine === 'codex' ? '$' : '/'
-  const post = page.waitForResponse('**/api/chats/0/messages')
+  // A pick only puts the command into the field, the caret after it.
   await press(run)
-  await post
   await page.locator('.sheet').waitFor({ state: 'hidden' })
-  assert.deepEqual(sent, [{ text: prefix + 'resume' }])
-  assert.equal(await field.inputValue(), '')
+  assert.equal(await field.inputValue(), prefix + 'resume ')
   assert.ok(await field.evaluate(e => e === document.activeElement))
+  assert.deepEqual(await field.evaluate(e => [e.selectionStart, e.selectionEnd]), [8, 8])
+  assert.deepEqual(sent, [])
+  // The draft stays after the command; a second pick replaces the first command.
   await field.fill('draft')
-  mode = 'failSend'
   await open()
   await press(page.locator('.skill-run').last())
-  await page.locator('.composer__error').waitFor()
-  assert.equal(await field.inputValue(), 'draft')
-  assert.deepEqual(sent[1], { text: prefix + 'short' })
+  await page.locator('.sheet').waitFor({ state: 'hidden' })
+  assert.equal(await field.inputValue(), prefix + 'short draft')
+  await open()
+  await press(run)
+  await page.locator('.sheet').waitFor({ state: 'hidden' })
+  assert.equal(await field.inputValue(), prefix + 'resume draft')
+  assert.deepEqual(sent, [])
+  const post = page.waitForResponse('**/api/chats/0/messages')
+  await press(page.locator('.composer__send'))
+  await post
+  assert.deepEqual(sent, [{ text: prefix + 'resume draft' }])
+  await page.waitForFunction(() => document.querySelector('.composer__input').value === '')
   assert.deepEqual(errors, [])
   console.log('Passed', engine, width, locale, sent)
   await page.close()

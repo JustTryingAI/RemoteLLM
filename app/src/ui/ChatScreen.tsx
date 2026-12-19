@@ -292,7 +292,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const draft = useMessageDraft(chat.id);
   const { text, setText, sending, ref } = draft;
   const [skillsOpen, setSkillsOpen] = useState(false);
-  const [runningSkill, setRunningSkill] = useState(false);
+  const skillPrefix = useRef('');
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const working = chat.status === 'working' || chat.status === 'waiting';
@@ -300,12 +300,11 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   const hasDraft = !!text.trim() || files.items.length > 0;
   const preferSteer = chat.canSteer && chat.messageMode === 'steer';
   const steering = working && preferSteer;
-  const ready = !sending && !runningSkill && !offline && !files.busy && (!steering || !!chat.steerTarget);
-  const canSend = hasDraft && ready;
+  const canSend = hasDraft && !sending && !offline && !files.busy && (!steering || !!chat.steerTarget);
 
   // Одна кнопка справа: пока агент работает и поле пустое — это «Стоп»,
   // как только что-то набрано — «Отправить».
-  const showStop = working && !sending && !runningSkill && !hasDraft && !files.busy;
+  const showStop = working && !sending && !hasDraft && !files.busy;
   const sendLabel = steering ? t('chatScreen.steer') : working ? t('chatScreen.queue') : t('chatScreen.send');
 
   useEffect(() => {
@@ -348,21 +347,20 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
     }
   }
 
-  // Команда уходит отдельно от черновика и его вложений.
-  async function runSkill(command: string) {
-    if (!ready) return;
+  // Команда встаёт в начало поля: навыку обычно нужна задача, её дописывают
+  // и отправляют как обычное сообщение. Черновик остаётся после команды,
+  // а команда, вставленная раньше, заменяется новой.
+  function insertSkill(command: string) {
     setSkillsOpen(false);
-    ref.current?.focus({ preventScroll: true });
-    setRunningSkill(true);
-    setError('');
-    try {
-      await actions.send(chat.id, command, [], steering ? chat.steerTarget : undefined);
-      onSent?.();
-    } catch (err) {
-      setError(t('skills.sendFailed', { error: err instanceof Error ? err.message : String(err) }));
-    } finally {
-      setRunningSkill(false);
-    }
+    const prev = skillPrefix.current;
+    const rest = prev && text.startsWith(prev) ? text.slice(prev.length) : text;
+    const value = `${command} ${rest.trimStart()}`;
+    skillPrefix.current = command + ' ';
+    setText(value);
+    const el = ref.current;
+    // Фокус — прямо в обработчике нажатия, иначе телефон не покажет клавиатуру.
+    el?.focus({ preventScroll: true });
+    requestAnimationFrame(() => el?.setSelectionRange(value.length, value.length));
   }
 
   async function stop() {
@@ -394,7 +392,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
       <div class="composer__row">
         <div class="composer__field">
           <AttachButton onFiles={(f) => void files.add(f)} disabled={offline || sending} count={files.items.length} />
-          <button type="button" class="composer__skills" aria-haspopup="dialog" disabled={!ready}
+          <button type="button" class="composer__skills" aria-haspopup="dialog" disabled={offline || sending}
             aria-label={t('skills.title')} title={t('skills.title')} onClick={() => setSkillsOpen(true)}>
             <Icon name="brain" />
           </button>
@@ -432,15 +430,15 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
             ) : (
               <Icon name="stop" size={26} />
             )
-          ) : sending || runningSkill ? (
+          ) : sending ? (
             <span class="spinner" />
           ) : (
             <Icon name="plane" />
           )}
         </button>
       </div>
-      {skillsOpen && <SkillSheet chatId={chat.id} engine={agent.id} disabled={!ready}
-        onPick={runSkill} onClose={() => dismissSheet(() => setSkillsOpen(false))} />}
+      {skillsOpen && <SkillSheet chatId={chat.id} engine={agent.id}
+        onPick={insertSkill} onClose={() => dismissSheet(() => setSkillsOpen(false))} />}
     </div>
   );
 }

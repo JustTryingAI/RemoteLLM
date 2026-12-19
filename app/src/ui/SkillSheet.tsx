@@ -6,8 +6,8 @@ import './skills.css';
 
 type Skills = Awaited<ReturnType<typeof api.skills>>;
 
-function SkillRow({ command, description, disabled, onPick }: {
-  command: string; description: string; disabled: boolean; onPick: (command: string) => void;
+function SkillRow({ command, description, onPick }: {
+  command: string; description: string; onPick: (command: string) => void;
 }) {
   const copy = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -28,7 +28,7 @@ function SkillRow({ command, description, disabled, onPick }: {
 
   return (
     <div class="skill-row" data-expanded={long && expanded}>
-      <button type="button" class="skill-run" disabled={disabled} onClick={() => onPick(command)}>
+      <button type="button" class="skill-run" onClick={() => onPick(command)}>
         <span class="skill-name"><b>{command[0]}</b>{command.slice(1)}<Icon name="send" size={18} /></span>
         <span class="skill-copy" style={{ maxHeight: expanded && long ? height + 'px' : undefined }}>
           <span ref={copy}>{description}</span>
@@ -43,8 +43,8 @@ function SkillRow({ command, description, disabled, onPick }: {
   );
 }
 
-export function SkillSheet({ chatId, engine, disabled, onPick, onClose }: {
-  chatId: string; engine: string; disabled: boolean; onPick: (command: string) => void; onClose: () => void;
+export function SkillSheet({ chatId, engine, onPick, onClose }: {
+  chatId: string; engine: string; onPick: (command: string) => void; onClose: () => void;
 }) {
   const [skills, setSkills] = useState<Skills | null>();
   const [attempt, setAttempt] = useState(0);
@@ -73,7 +73,7 @@ export function SkillSheet({ chatId, engine, disabled, onPick, onClose }: {
           <p class="sheet__note">{t('skills.hint')}</p>
           {skills.map(({ name, description }) => (
             <SkillRow key={name} command={(engine === 'codex' ? '$' : '/') + name}
-              description={description} disabled={disabled} onPick={onPick} />
+              description={description} onPick={onPick} />
           ))}
         </div>
       )}
