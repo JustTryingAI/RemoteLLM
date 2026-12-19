@@ -17,25 +17,26 @@ const LAST_EFFORT = 'remotellm.lastEffort';
 const LAST_MODE = 'remotellm.lastMode';
 
 // Сохраняем ключи старого клиента для Claude.
-const modelKey = (key: string, agentId: string) => agentId === 'claude' ? key : key + '.' + agentId;
+const preferenceKey = (key: string, agentId: string) => agentId === 'claude' ? key : key + '.' + agentId;
 
 /** Запомнить модель и усилие: новые чаты откроются с ними же. '' — по умолчанию. */
-export function rememberModel(agentId: string, model: string, effort: EffortLevel | ''): void {
-  if (model) localStorage.setItem(modelKey(LAST_MODEL, agentId), model);
-  else localStorage.removeItem(modelKey(LAST_MODEL, agentId));
-  if (effort) localStorage.setItem(modelKey(LAST_EFFORT, agentId), effort);
-  else localStorage.removeItem(modelKey(LAST_EFFORT, agentId));
+function rememberModel(agentId: string, model: string, effort: EffortLevel | ''): void {
+  if (model) localStorage.setItem(preferenceKey(LAST_MODEL, agentId), model);
+  else localStorage.removeItem(preferenceKey(LAST_MODEL, agentId));
+  if (effort) localStorage.setItem(preferenceKey(LAST_EFFORT, agentId), effort);
+  else localStorage.removeItem(preferenceKey(LAST_EFFORT, agentId));
 }
 
-/** Запомнить режим разрешений: новые чаты откроются с ним же. */
-const modeKey = (agent: Agent) => agent.id === 'claude' ? LAST_MODE : LAST_MODE + '.' + agent.id;
+type AutoScope = keyof typeof AUTO_MODES;
 
-export function rememberMode(agent: Agent, mode: PermissionMode): void {
-  localStorage.setItem(modeKey(agent), mode);
+function lastAuto(agent: Agent): AutoScope | undefined {
+  const saved = localStorage.getItem(preferenceKey(LAST_MODE, agent.id));
+  if (saved === 'full-access') return 'full';
+  if (saved === 'full-auto') return 'project';
 }
 
 function lastMode(agent: Agent): PermissionMode {
-  const saved = localStorage.getItem(modeKey(agent));
+  const saved = localStorage.getItem(preferenceKey(LAST_MODE, agent.id));
   return (agent.modes ?? MODES).find((m) => m.id === saved)?.id ?? agent.defaultMode ?? 'acceptEdits';
 }
 
@@ -51,8 +52,8 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const draft = useMessageDraft();
   const { text, setText, sending: busy } = draft;
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
-  const [model, setModel] = useState(() => localStorage.getItem(modelKey(LAST_MODEL, agent.id)) ?? '');
-  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(modelKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
+  const [model, setModel] = useState(() => localStorage.getItem(preferenceKey(LAST_MODEL, agent.id)) ?? '');
+  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(preferenceKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
   const [fast, setFast] = useState<boolean>();
   const [models, setModels] = useState<ModelInfo[]>();
   const files = useAttachments();
@@ -69,15 +70,23 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
     draft.begin();
     setError('');
     try {
-      localStorage.setItem(LAST_PROJECT, project.id);
       const chat = await actions.createChat(project.id, mode, text, {
         model: model || undefined,
         effort: effort || undefined,
         fast,
         images: files.uploads,
         autoEngine: automatic ? agent.id : undefined,
-        fullAccess: automatic && autoFor?.full,
+        fullAccess: automatic === 'full',
       });
+      // Only a successful first send changes the next chat's defaults.
+      try {
+        localStorage.setItem(preferenceKey(LAST_MODE, agent.id),
+          automatic === 'full' ? 'full-access' : automatic === 'project' ? 'full-auto' : mode);
+        rememberModel(agent.id, model, effort);
+        localStorage.setItem(LAST_PROJECT, project.id);
+      } catch {
+        // Storage failure must not invite a second send.
+      }
       draft.finish(true, chat.id);
       files.clear();
       if (draft.ref.current) go({ name: 'chat', id: chat.id }, true);
@@ -87,9 +96,9 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
     }
   }
 
-  const [autoFor, setAutoFor] = useState<{ project: string; engine: string; full: boolean }>();
-  const automatic = !!agent.canFullAuto && !!autoFor && autoFor.project === project?.id && autoFor.engine === agent.id;
-  const m = automatic ? AUTO_MODES[autoFor?.full ? 'full' : 'project'] : modeInfo(mode, agent);
+  const [scope, setScope] = useState<AutoScope | undefined>(() => lastAuto(agent));
+  const automatic = agent.canFullAuto && (scope !== 'full' || agent.canFullAccess) ? scope : undefined;
+  const m = automatic ? AUTO_MODES[automatic] : modeInfo(mode, agent);
 
   return (
     <main class="screen">
@@ -107,7 +116,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
                   aria-checked={on}
                   aria-label={`${p.name}, ${p.path}`}
                   class={`project-card${on ? ' project-card--on' : ''}`}
-                  onClick={() => (setProjectId(p.id), setAutoFor(undefined), setPickProject(false))}
+                  onClick={() => (setProjectId(p.id), setPickProject(false))}
                 >
                   <span class={`choice__radio${on ? ' choice__radio--on' : ''}`} aria-hidden="true" />
                   <span class="select-row__body">
@@ -211,7 +220,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
           disabled={busy || !project || (!text.trim() && !files.items.length) || offline || files.busy}
         >
-          {busy ? t('newChat.creating') : t('newChat.create')}
+          {busy ? t('newChat.creating') : automatic ? t('ui.createAuto', { mode: m.title }) : t('newChat.create')}
         </button>
         {offline && <p class="hint">{t('newChat.offline')}</p>}
       </form>
@@ -220,16 +229,15 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         <ModeSheet
           agent={agent}
           auto={project && agent.canFullAuto ? {
-            project: project.name, enabled: automatic, full: autoFor?.full,
-            enable: async full => setAutoFor({ project: project.id, engine: agent.id, full }),
+            project: project.name, enabled: !!automatic, full: automatic === 'full', remember: true,
+            enable: async full => setScope(full ? 'full' : 'project'),
           } : undefined}
           value={mode}
           pending={false}
           offline={false}
           onApply={async (picked) => {
-            setAutoFor(undefined);
+            setScope(undefined);
             setMode(picked);
-            rememberMode(agent, picked);
           }}
           onClose={() => dismissSheet(() => setSheet('none'))}
         />
@@ -244,7 +252,6 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
             setFast(speed);
             setModel(m);
             setEffort(e);
-            rememberModel(agent.id, m, e);
           }}
           onClose={() => dismissSheet(() => setSheet('none'))}
         />

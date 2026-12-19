@@ -17,7 +17,6 @@ import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navig
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
-import { rememberMode, rememberModel } from './NewChatScreen';
 import { PermissionCard } from './Permission';
 import { t } from '../i18n';
 
@@ -831,7 +830,6 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           note={working && agent.settingsBetweenTurns ? t('chatScreen.nextTurnNote') : undefined}
           onApply={async (m, e, fast) => {
             await actions.setModel(chat.id, m, e, fast);
-            rememberModel(agent.id, m, e);
           }}
           onClose={() => dismissSheet(() => setSheet('none'))}
         />
@@ -850,7 +848,6 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           offline={offline}
           onApply={async (m) => {
             await actions.setMode(chat.id, m);
-            rememberMode(agent, m);
           }}
           onClose={() => dismissSheet(() => setSheet('none'))}
         />
