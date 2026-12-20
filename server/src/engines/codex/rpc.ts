@@ -32,11 +32,12 @@ export function codexCommand(env: NodeJS.ProcessEnv = process.env, platform: str
   return 'codex.exe';
 }
 
-export type Launch = (cwd: string) => ChildProcessWithoutNullStreams;
+/** env — добавка к окружению сервера (например, REMOTELLM_CHAT_ID). */
+export type Launch = (cwd: string, env?: Record<string, string>) => ChildProcessWithoutNullStreams;
 /** command — codexPath из config.json. Без него ищем при каждом запуске: Codex могли поставить позже. */
-export const launcher = (command?: string): Launch => (cwd) =>
+export const launcher = (command?: string): Launch => (cwd, env) =>
   spawn(command || codexCommand(), ['app-server', '--listen', 'stdio://', '-c', 'features.instant_interrupt=false'], {
-    cwd, windowsHide: true, stdio: 'pipe',
+    cwd, windowsHide: true, stdio: 'pipe', ...(env ? { env: { ...process.env, ...env } } : {}),
   });
 export const launch: Launch = launcher();
 

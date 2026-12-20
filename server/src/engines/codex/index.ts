@@ -49,7 +49,7 @@ class CodexSession implements EngineSession {
 
   constructor(private opts: CodexOptions, run: Launch, private context: EngineContext) {
     this.hooksVersion = hookConfigVersion(opts.cwd);
-    this.rpc = new Rpc(run(opts.cwd), (msg) => this.receive(msg));
+    this.rpc = new Rpc(run(opts.cwd, opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : undefined), (msg) => this.receive(msg));
     this.done = this.rpc.done.finally(() => this.cleanup());
     void this.open().catch((err) => this.rpc.fail(err));
   }

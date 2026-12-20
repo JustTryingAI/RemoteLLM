@@ -155,6 +155,8 @@ export interface SessionEvents {
 
 /** Что нужно движку, чтобы открыть сессию чата. */
 export type SessionOptions = {
+  /** Чат RemoteLLM: агент получает его в REMOTELLM_CHAT_ID (npm run restart пишет туда итог). */
+  chatId?: string;
   fullAuto?: boolean;
   fullAccess?: boolean;
   /** Папка проекта — рабочая папка агента. */

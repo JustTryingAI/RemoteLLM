@@ -4,6 +4,8 @@ rem   remotellm.cmd           - start the server (builds the phone app first if 
 rem   remotellm.cmd --build   - rebuild the phone app, then start the server
 rem If the server is already running, nothing is restarted.
 rem Stop the server with Ctrl+C in this window.
+rem The server runs under server\supervisor.mjs: it starts the server again if it crashes, and
+rem "npm run restart" in server\ swaps in a new build, rolling back if it does not start.
 rem Keep this file ASCII-only: cmd.exe mangles non-ASCII text in batch files.
 chcp 65001 >nul
 title RemoteLLM server
@@ -43,7 +45,9 @@ if not exist node_modules (
   echo Installing server dependencies...
   call npm install || goto :fail
 )
-call npm start || goto :fail
+echo Building the server...
+call npm run build || goto :fail
+node supervisor.mjs || goto :fail
 popd
 exit /b 0
 

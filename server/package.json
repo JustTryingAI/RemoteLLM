@@ -8,6 +8,7 @@
     "build": "tsc",
     "prestart": "tsc",
     "start": "node dist/src/index.js",
+    "restart": "node restart.mjs",
     "typecheck": "tsc --noEmit",
     "test:codex": "tsc && node --test dist/scripts/codex.test.js",
     "smoke": "tsc && node dist/scripts/smoke.js"

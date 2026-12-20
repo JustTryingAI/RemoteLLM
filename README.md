@@ -22,6 +22,7 @@ RemoteLLM is a small server and a phone app (PWA) for [Claude Code](https://www.
 - **Send and view images**, and open project files mentioned in replies.
 - **Continue a Claude Code session** you started on the computer.
 - **Connect devices by QR code.** Each phone or browser gets its own key, and you can disconnect it later.
+- **Improve RemoteLLM from the phone.** Ask an agent in the RemoteLLM folder for a change: `npm run restart` builds and tests it, restarts the server once no chat is mid-turn, and brings the previous version back if the new one does not start.
 - Sound alerts, light and dark themes, English and Russian.
 
 On a wide screen the same app becomes a three-pane workspace:

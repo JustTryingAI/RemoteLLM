@@ -10,6 +10,7 @@ import type { AgentInfo, OutgoingImage, Runtime } from './runtime.js';
 import { EFFORT_LEVELS, type EffortLevel, type PermissionMode } from './engine.js';
 import { isImageScope, type Chat, type Store } from './store.js';
 import { projectFiles } from './projectFiles.js';
+import { Restarter, STARTED_AT } from './restart.js';
 import { refreshProjects } from './projects.js';
 import { tailscaleInfo } from './tailscale.js';
 
@@ -116,6 +117,7 @@ function reqString(v: unknown, field: string, max = 200): string {
 export function createApi(
   cfg: Config, store: Store, runtime: Runtime, media: Media,
   devices = new Devices(cfg.dataDir, () => cfg.token),
+  restarter = new Restarter(store, undefined),
 ) {
   const files = projectFiles(cfg, (who) => devices.isValid(who));
   const view = (c: Chat) => chatView(c, runtime);
@@ -156,6 +158,16 @@ export function createApi(
         return hooks(params[0], {
           key: reqString(b.key, 'key', 4096), hash: reqString(b.hash, 'hash'), enabled: b.enabled,
         });
+      },
+    },
+    // Безопасный перезапуск (npm run restart в server/): см. restart.ts и supervisor.mjs.
+    { method: 'GET', pattern: /^\/api\/server\/restart$/, handler: () => restarter.state() },
+    {
+      method: 'POST', pattern: /^\/api\/server\/restart$/, status: 202,
+      handler: ({ body }) => {
+        const b = obj(body);
+        const build = typeof b.build === 'string' ? b.build : undefined;
+        return restarter.request(build, typeof b.chatId === 'string' ? b.chatId : undefined, b.now === true);
       },
     },
     { method: 'GET', pattern: /^\/api\/settings\/tools$/, handler: () => store.toolSettings() },
@@ -397,7 +409,9 @@ export function createApi(
     }
 
     try {
-      if (url.pathname === '/api/health') return send(res, 200, { ok: true });
+      if (url.pathname === '/api/health') {
+        return send(res, 200, { ok: true, startedAt: STARTED_AT, supervised: restarter.supervised });
+      }
 
       if (method === 'POST' && url.pathname === '/api/files/download') return await files.download(req, res);
       // Вход по QR: одноразовый код из ссылки меняется на ключ этого браузера. Токена у телефона ещё нет.

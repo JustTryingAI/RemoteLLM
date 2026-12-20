@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# builds of the safe restart (server/restart.mjs, server/supervisor.mjs)
+server/dist-*/
 # токен доступа, личные пути, чаты и картинки — только на этом ПК
 server/config.json
 server/data/

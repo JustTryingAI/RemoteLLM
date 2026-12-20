@@ -62,11 +62,15 @@ export const en = {
   modeUnavailable: 'Mode {mode} is not available for {engine}',
   chooseRegularMode: 'Choose a regular permission mode',
   recheckAccessMode: 'Check the access mode again',
+  notSupervised: 'The server runs without the supervisor: restart it once with remotellm.cmd',
 
   // Chat notices
   serverRestarted: 'The server restarted and the turn was interrupted. You can write again.',
   queuedCancelledRestart: 'Queued changes were cancelled by the restart.',
   agentDiedMidTurn: 'The agent process exited in the middle of a turn.',
+  restartDone: 'The server was updated and restarted.',
+  restartRolledBack: 'The new server version did not start, the previous one is back. Error: {error}',
+  restartFailed: 'The server was not updated: {error}',
   imported: 'Imported. Do not write to this session from here and from the computer at the same time.',
   autoDenied: 'The action needs extra permissions and was denied.',
   sessionClosedSettings: 'The session closed before the settings were applied. Changes cancelled.',

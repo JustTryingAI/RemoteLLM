@@ -6,6 +6,7 @@ import { Devices, type Identity } from './devices.js';
 import { chatView, createApi } from './http.js';
 import { Media } from './media.js';
 import { refreshProjects } from './projects.js';
+import { isRestartResult, Restarter } from './restart.js';
 import { Runtime, type ServerEvent } from './runtime.js';
 import { Store, type Chat, type StoredEntry } from './store.js';
 
@@ -43,8 +44,11 @@ const media = new Media(path.join(cfg.dataDir, 'media'));
 runtime = new Runtime(cfg, store, media, (ev: ServerEvent) => broadcast(ev));
 refreshProjects(cfg, true); // после Runtime: он подключает движки, а они знают, где уже работали
 store.recoverAfterRestart();
+const restarter = new Restarter(store);
+// Метка «запущен супервизором» нужна только этому процессу, не агентам и их программам.
+delete process.env.REMOTELLM_SUPERVISOR;
 
-const server = createServer(createApi(cfg, store, runtime, media, devices));
+const server = createServer(createApi(cfg, store, runtime, media, devices, restarter));
 
 // WebSocket: живые события по всем чатам. Первое сообщение — {"type":"auth","token":"..."}.
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
@@ -98,6 +102,8 @@ server.listen(cfg.port, cfg.host, () => {
   console.log(`RemoteLLM server: http://${cfg.host}:${cfg.port}`);
   console.log(`Projects: ${cfg.projects.map((p) => p.id).join(', ') || '(none)'}`);
   console.log(`Access token: in ${CONFIG_FILE}`);
+  // Супервизор (supervisor.mjs) ждёт этого, чтобы считать новую версию запущенной.
+  process.send?.({ type: 'ready', host: cfg.host, port: cfg.port, dataDir: cfg.dataDir });
 });
 
 let stopping = false;
@@ -112,4 +118,9 @@ function stop(signal: string) {
   setTimeout(() => process.exit(0), 3_000).unref();
 }
 process.on('SIGINT', () => stop('SIGINT'));
+// Сообщения супервизора: остановиться перед заменой сборки и итог прошлого перезапуска.
+process.on('message', (msg: unknown) => {
+  if ((msg as { type?: unknown })?.type === 'stop') stop('restart');
+  else if (isRestartResult(msg)) restarter.report(msg);
+});
 process.on('SIGTERM', () => stop('SIGTERM'));

@@ -632,6 +632,7 @@ export class Runtime {
     };
 
     live.session = engine.start({
+      chatId,
       cwd: engineCwd(project, engine.id),
       sessionId: chat.sessionId,
       resume: chat.started,

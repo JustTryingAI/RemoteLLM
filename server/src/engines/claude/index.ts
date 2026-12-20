@@ -157,7 +157,7 @@ class ClaudeSession implements EngineSession {
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         canUseTool,
-        env: childEnv(),
+        env: { ...childEnv(), ...(opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : {}) },
         stderr: (data) => {
           const line = data.trim();
           if (line) opts.events.log(line);
