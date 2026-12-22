@@ -177,6 +177,8 @@ export type SessionOptions = {
   model?: string;
   effort?: EffortLevel;
   fast?: boolean;
+  /** Не запускать хуки в этой сессии (только при hooksTogether). */
+  hooksOff?: boolean;
   /** Сколько уже потрачено в этом чате (USD) — если движку нужно считать итог. */
   costUsd?: number;
   events: SessionEvents;
@@ -203,6 +205,8 @@ export interface EngineSession {
   setModel(model: string | undefined, fast?: boolean): Promise<void>;
   /** undefined — усилие по умолчанию. */
   setEffort(effort: EffortLevel | undefined): Promise<void>;
+  /** Перестать запускать хуки или запускать снова — сразу, в том числе посреди хода. */
+  setHooksOff?(off: boolean): Promise<void>;
   /** Подробная заполненность контекста (необязательно). */
   contextUsage?(): Promise<ContextDetail>;
   /**
@@ -222,12 +226,20 @@ export type UsageLimits = { fiveHour?: LimitWindow; week?: LimitWindow; at: numb
 /** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
+/** Хук в меню «Хуки проекта». */
+export type ProjectHook = {
+  key: string; hash: string; title: string; event: string; command: string; matcher?: string;
+  enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>;
+};
+
 export interface Engine {
   readonly canSteer?: boolean;
-  projectHooks?(cwd: string, change?: { key: string; hash: string; enabled: boolean }): Promise<{
-    key: string; hash: string; title: string; event: string; command: string; matcher?: string;
-    enabled: boolean; trusted: boolean; source?: string; manifest?: Record<string, unknown>;
-  }[]>;
+  projectHooks?(cwd: string, change?: { key: string; hash: string; enabled: boolean }): Promise<ProjectHook[]>;
+  /**
+   * Агент сам запускает все хуки и не умеет выключать их по одному (Claude). Тогда change не приходит,
+   * а выбор «не запускать» обёртка хранит для проекта и передаёт в SessionOptions.hooksOff.
+   */
+  readonly hooksTogether?: boolean;
   /** Как движок записан в config.json и в чате: 'claude', 'codex'. */
   readonly id: string;
   /** Имя продукта для людей: 'Claude Code'. */

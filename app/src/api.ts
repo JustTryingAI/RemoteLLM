@@ -71,6 +71,9 @@ export const api = {
   hooks: (id: string) => request<ProjectHook[]>('GET', `/api/chats/${id}/hooks`),
   setHook: (id: string, hook: ProjectHook, enabled: boolean) =>
     request<ProjectHook[]>('POST', `/api/chats/${id}/hooks`, { key: hook.key, hash: hook.hash, enabled, confirmed: enabled }),
+  /** Для агентов, у которых хуки включаются только все сразу. */
+  setAllHooks: (id: string, enabled: boolean) =>
+    request<ProjectHook[]>('POST', `/api/chats/${id}/hooks`, { enabled, confirmed: enabled }),
   toolSettings: () => request<ToolSettings>('GET', '/api/settings/tools'),
   setToolPreviews: (settings: Partial<ToolSettings>) =>
     request<ToolSettings>('PATCH', '/api/settings/tools', settings),

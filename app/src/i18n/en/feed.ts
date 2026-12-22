@@ -82,6 +82,11 @@ export default {
   'hookRun.evSubagentStop': 'When a subagent stops',
   'hookRun.evStop': 'When the agent stops',
   'hookRun.evInterrupt': 'When a reply is interrupted',
+  'hookRun.evPostToolUseFailure': 'After a tool fails',
+  'hookRun.evPostToolBatch': 'After a batch of tool calls',
+  'hookRun.evPermissionDenied': 'After a permission is denied',
+  'hookRun.evNotification': 'On a notification',
+  'hookRun.evStopFailure': 'When a turn fails',
   'hookRun.running': 'Hook is running',
   'hookRun.completed': 'Hook finished',
   'hookRun.failed': 'Hook failed',
@@ -158,6 +163,10 @@ export default {
   'projectHooks.enabledCount': '{count} of {total} on',
   'projectHooks.note':
     "Turning a hook on lets Codex run this project's commands automatically from the next turn. Turning it off revokes trust. Check the commands and the files they call before turning hooks on.",
+  'projectHooks.runAll': 'Run hooks',
+  'projectHooks.noteTogether':
+    'Claude Code runs these hooks by itself and cannot turn them off one by one. The switch works right away for all Claude chats of this project in RemoteLLM, including your personal hooks and plugin hooks. Settings files are not changed.',
+  'projectHooks.onlyTogether': 'Claude turns hooks off only all together. The switch is in the list.',
   'projectHooks.none': 'This project has no command hooks.',
   'projectHooks.detailsAbout': 'Details about hook {title}',
   'projectHooks.more': 'Details ›',

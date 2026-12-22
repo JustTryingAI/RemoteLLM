@@ -11,6 +11,9 @@ const events = new Map([
   ['sessionStart', t('hookRun.evSessionStart')], ['sessionEnd', t('hookRun.evSessionEnd')],
   ['subagentStart', t('hookRun.evSubagentStart')], ['subagentStop', t('hookRun.evSubagentStop')],
   ['stop', t('hookRun.evStop')], ['interrupt', t('hookRun.evInterrupt')],
+  ['postToolUseFailure', t('hookRun.evPostToolUseFailure')], ['postToolBatch', t('hookRun.evPostToolBatch')],
+  ['permissionDenied', t('hookRun.evPermissionDenied')], ['notification', t('hookRun.evNotification')],
+  ['stopFailure', t('hookRun.evStopFailure')],
 ]);
 const statuses = {
   running: t('hookRun.running'), completed: t('hookRun.completed'), failed: t('hookRun.failed'),

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, type ProjectHook } from '../api';
 import { Sheet } from './common';
 import { t } from '../i18n';
+import type { Agent } from '../types';
 
 const triggers: Record<string, string> = {
   sessionStart: t('projectHooks.trSessionStart'),
@@ -19,6 +20,11 @@ const triggers: Record<string, string> = {
   postModelRequest: t('projectHooks.trPostModelRequest'),
   stop: t('projectHooks.trStop'),
   interrupt: t('projectHooks.trInterrupt'),
+  postToolUseFailure: t('hookRun.evPostToolUseFailure'),
+  postToolBatch: t('hookRun.evPostToolBatch'),
+  permissionDenied: t('hookRun.evPermissionDenied'),
+  notification: t('hookRun.evNotification'),
+  stopFailure: t('hookRun.evStopFailure'),
 };
 
 const trusted = (hook: ProjectHook) => hook.enabled && hook.trusted;
@@ -32,7 +38,11 @@ function TrustSwitch({ label, checked, disabled, change }: {
   );
 }
 
-export function ProjectHooks({ id, project, onClose }: { id: string; project: string; onClose: () => void }) {
+export function ProjectHooks({ id, project, agent, onClose }: {
+  id: string; project: string; agent?: Agent; onClose: () => void;
+}) {
+  // Claude сам запускает все хуки и выключает их только вместе: доверия к отдельной команде у него нет.
+  const together = agent?.hooks === 'all';
   const [hooks, setHooks] = useState<ProjectHook[]>([]);
   const [selected, select] = useState<string>();
   const [busy, setBusy] = useState(true);
@@ -61,6 +71,18 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
       setBusy(false);
     }
   }
+  async function switchAll(enable: boolean) {
+    if (!together) return load(hooks.filter(h => trusted(h) !== enable), enable);
+    setBusy(true);
+    setError('');
+    try {
+      setHooks(await api.setAllHooks(id, enable));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('projectHooks.loadFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => { select(undefined); setHooks([]); void load(); }, [id]);
 
   const status = (h: ProjectHook) =>
@@ -74,7 +96,7 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
     return (
       <Sheet title={t('projectHooks.detailsTitle')} onClose={onClose}>
         <strong class="choice__title">{details.title}</strong>
-        <p class="sheet__note hook-path">{project} · Codex · {details.cwd}</p>
+        <p class="sheet__note hook-path">{project} · {agent?.name} · {details.cwd}</p>
         <div class="group">
           <span class="group__title">{t('projectHooks.whatItDoes')}</span>
           <p class="sheet__note">{details.description || t('projectHooks.noDescription')}</p>
@@ -90,7 +112,9 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
         </div>
         {notice}
         {error && refresh}
-        <div class="hook-row hook-trust">
+        {together ? <div class="hook-row hook-trust">
+          <div><strong>{status(details)}</strong><span class="choice__hint">{t('projectHooks.onlyTogether')}</span></div>
+        </div> : <div class="hook-row hook-trust">
           <div><strong>{t('projectHooks.trustCommand')}</strong>
             <span class="choice__hint" aria-live="polite">
               {busy ? t('projectHooks.saving') : status(details)} · {t('projectHooks.fromNextTurn')}
@@ -98,25 +122,26 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
           </div>
           <TrustSwitch label={t('projectHooks.trustCommand')} disabled={disabled} checked={trusted(details)}
             change={enable => void load([details], enable)} />
-        </div>
+        </div>}
         <button type="button" class="btn" onClick={() => select(undefined)}>{t('projectHooks.backToList')}</button>
       </Sheet>
     );
   }
 
+  const switchLabel = t(together ? 'projectHooks.runAll' : 'projectHooks.trustAll');
   return (
     <Sheet title={t('projectHooks.title')} onClose={onClose}>
-      <p class="sheet__note hook-path">{project} · Codex · {hooks[0]?.cwd}</p>
+      <p class="sheet__note hook-path">{project} · {agent?.name} · {hooks[0]?.cwd}</p>
       {!!hooks.length && <div class="hook-row hook-trust">
-        <div><strong>{t('projectHooks.trustAll')}</strong>
+        <div><strong>{switchLabel}</strong>
           <span class="choice__hint" aria-live="polite">
             {t('projectHooks.enabledCount', { count, total: hooks.length })}{busy && ' · ' + t('projectHooks.saving')}
           </span>
         </div>
-        <TrustSwitch label={t('projectHooks.trustAll')} checked={count === hooks.length} disabled={disabled}
-          change={enable => void load(hooks.filter(h => trusted(h) !== enable), enable)} />
+        <TrustSwitch label={switchLabel} checked={count === hooks.length} disabled={disabled}
+          change={enable => void switchAll(enable)} />
       </div>}
-      <p class="sheet__note">{t('projectHooks.note')}</p>
+      <p class="sheet__note">{t(together ? 'projectHooks.noteTogether' : 'projectHooks.note')}</p>
       {notice}
       {!hooks.length && !busy && !error && <p class="hint">{t('projectHooks.none')}</p>}
       {busy && !hooks.length && <div class="skeleton" />}
@@ -129,8 +154,8 @@ export function ProjectHooks({ id, project, onClose }: { id: string; project: st
               <span class="choice__hint">{h.event} · {status(h)}</span>
               <span class="choice__tag">{t('projectHooks.more')}</span>
             </button>
-            <TrustSwitch label={h.title} checked={trusted(h)} disabled={disabled}
-              change={enable => void load([h], enable)} />
+            {!together && <TrustSwitch label={h.title} checked={trusted(h)} disabled={disabled}
+              change={enable => void load([h], enable)} />}
           </div>
         ))}
       </div>}

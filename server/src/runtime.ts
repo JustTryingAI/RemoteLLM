@@ -49,6 +49,8 @@ export type AgentInfo = {
   canFullAuto?: boolean;
   canFullAccess?: boolean;
   settingsBetweenTurns?: boolean;
+  /** Меню «Хуки проекта»: переключатель у каждого хука или один на все; нет — меню не показываем. */
+  hooks?: 'each' | 'all';
 };
 
 export type ServerEvent =
@@ -146,6 +148,7 @@ export class Runtime {
       canFullAuto: engine.canFullAuto,
       canFullAccess: engine.canFullAccess,
       settingsBetweenTurns: engine.settingsBetweenTurns,
+      hooks: engine.projectHooks && (engine.hooksTogether ? 'all' : 'each'),
     };
   }
 
@@ -180,6 +183,14 @@ export class Runtime {
     if (/^[A-Za-z]:[\\/]/.test(cwd) && live[0].toUpperCase() === cwd[0].toUpperCase()
         && live.slice(1) === cwd.slice(1)) return live;
     throw new HttpError(409, 'codexCwdMismatch');
+  }
+
+  /** Для движков с hooksTogether. Выбор общий для чатов проекта, открытые сессии узнают о нём сразу. */
+  async setHooksOff(chatId: string, off: boolean): Promise<void> {
+    const { projectId } = this.chat(chatId);
+    const open = [...this.live].filter(([id, live]) => !live.closing && this.store.get(id)?.projectId === projectId);
+    await Promise.all(open.map(([, live]) => live.session.setHooksOff?.(off)));
+    this.store.setHooksOff(projectId, off);
   }
 
   setToolPreviews(enabled?: boolean, scope?: ImageScope) {
@@ -678,6 +689,7 @@ export class Runtime {
       ...(chat.modelChoice ? { model: chat.modelChoice } : {}),
       ...(chat.effort ? { effort: chat.effort } : {}),
       ...(chat.fast !== undefined ? { fast: chat.fast } : {}),
+      ...(chat.hooksOff && engine.hooksTogether ? { hooksOff: true } : {}),
       ...(chat.costUsd ? { costUsd: chat.costUsd } : {}),
       events,
     });

@@ -84,6 +84,11 @@ export default {
   'hookRun.evSubagentStop': 'При остановке субагента',
   'hookRun.evStop': 'При остановке агента',
   'hookRun.evInterrupt': 'При прерывании ответа',
+  'hookRun.evPostToolUseFailure': 'После ошибки инструмента',
+  'hookRun.evPostToolBatch': 'После группы вызовов инструментов',
+  'hookRun.evPermissionDenied': 'После отказа в разрешении',
+  'hookRun.evNotification': 'При уведомлении',
+  'hookRun.evStopFailure': 'При ошибке хода',
   'hookRun.running': 'Хук выполняется',
   'hookRun.completed': 'Хук завершён',
   'hookRun.failed': 'Хук завершился с ошибкой',
@@ -160,6 +165,10 @@ export default {
   'projectHooks.enabledCount': 'Включено {count} из {total}',
   'projectHooks.note':
     'Включение разрешает Codex автоматически запускать команды этого проекта со следующего хода. Выключение отзывает доверие. Перед включением проверьте команды и вызываемые файлы.',
+  'projectHooks.runAll': 'Запускать хуки',
+  'projectHooks.noteTogether':
+    'Claude Code сам запускает эти хуки и не умеет выключать их по одному. Переключатель действует сразу и на все чаты Claude этого проекта в RemoteLLM, включая личные хуки и хуки плагинов. Файлы настроек не меняются.',
+  'projectHooks.onlyTogether': 'Claude выключает хуки только все сразу. Переключатель — в списке.',
   'projectHooks.none': 'В этом проекте нет доступных командных хуков.',
   'projectHooks.detailsAbout': 'Подробнее о хуке {title}',
   'projectHooks.more': 'Подробнее ›',
