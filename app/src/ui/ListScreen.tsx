@@ -12,6 +12,7 @@ import type { Chat, ImageScope, Project, ToolSettings } from '../types';
 import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet, type SheetNavigation } from './common';
 import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
+import { AgentsSheet } from './AgentsSheet';
 import { DevicesSheet } from './DevicesSheet';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
@@ -196,7 +197,9 @@ function MoreSheet(props: SettingsProps) {
   const [theme, setThemeState] = useState(themeChoice());
   const [devices, setDevices] = useState(false);
   const [folders, setFolders] = useState(false);
+  const [agents, setAgents] = useState(false);
   if (devices) return <DevicesSheet onClose={onClose} onBack={() => setDevices(false)} />;
+  if (agents) return <AgentsSheet onClose={onClose} onBack={() => setAgents(false)} />;
   if (folders) return <FoldersSheet onClose={onClose} onBack={() => setFolders(false)} />;
   if (settings) return <SettingsSheet {...props} onBack={() => setSettings(false)} />;
   return (
@@ -212,6 +215,13 @@ function MoreSheet(props: SettingsProps) {
           <span class="menu__text">
             {t('list.devices')}
             <span class="menu__hint">{t('list.devicesHint')}</span>
+          </span>
+        </button>
+        <button type="button" class="menu__item" onClick={() => setAgents(true)}>
+          <Icon name="terminal" />
+          <span class="menu__text">
+            {t('agents.title')}
+            <span class="menu__hint">{t('agents.hint')}</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => setFolders(true)}>

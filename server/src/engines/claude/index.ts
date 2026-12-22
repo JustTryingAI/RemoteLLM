@@ -2,7 +2,7 @@
  * Движок Claude Code — через Claude Agent SDK. Образец для других движков:
  * всё, что знает про Claude, живёт здесь; обёртка (runtime.ts) видит только контракт engine.ts.
  */
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -20,6 +20,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   EFFORT_LEVELS,
+  type AgentAbout,
   PERMISSION_MODES,
   type AskQuestion,
   type ContextDetail,
@@ -373,6 +374,16 @@ class ClaudeSession implements EngineSession {
   }
 }
 
+/** Версия Claude Code внутри SDK. */
+function sdkClaudeVersion(): string | undefined {
+  try {
+    const file = new URL('package.json', import.meta.resolve('@anthropic-ai/claude-agent-sdk'));
+    return (JSON.parse(readFileSync(file, 'utf8')) as { claudeCodeVersion?: string }).claudeCodeVersion;
+  } catch {
+    return undefined;
+  }
+}
+
 // --- Движок ------------------------------------------------------------------
 
 export class ClaudeEngine implements Engine {
@@ -410,6 +421,20 @@ export class ClaudeEngine implements Engine {
 
   usageLimits(): Promise<UsageLimits | null> {
     return this.limits.read([...this.open][0]?.q, (fn) => this.probe(fn, 'probeLimits'));
+  }
+
+  /** Claude Code входит в состав SDK, поэтому отдельной команды обновления нет. */
+  async about(): Promise<AgentAbout> {
+    const { tokenSource, apiKeySource, apiProvider, subscriptionType } = await this.probe((q) => q.accountInfo(), 'probeAccount');
+    const apiKey = !!apiKeySource && apiKeySource !== 'none';
+    const external = apiProvider && apiProvider !== 'firstParty' ? apiProvider : undefined;
+    return {
+      signedIn: tokenSource !== 'none' || apiKey || !!external,
+      account: external ?? subscriptionType ?? (apiKey ? 'API key' : undefined),
+      version: sdkClaudeVersion(),
+      npmPackage: '@anthropic-ai/claude-code',
+      loginCommand: 'claude auth login',
+    };
   }
 
   async listSessions(cwd: string): Promise<SessionSummary[]> {

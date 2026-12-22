@@ -211,6 +211,20 @@ export type LimitWindow = { usedPercent: number; resetsAt: number };
 export type UsageLimits = { fiveHour?: LimitWindow; week?: LimitWindow; at: number };
 
 /** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
+/** Сведения для окна «Агенты». Почты здесь нет намеренно: окно видно на всех подключённых устройствах. */
+export type AgentAbout = {
+  signedIn: boolean;
+  /** Подписка или способ входа: «Claude Team», «ChatGPT Pro», «API key». */
+  account?: string;
+  /** Версия той программы, которую запускает сервер, а не любой установленной рядом. */
+  version?: string;
+  /** Пакет npm, по которому узнаём свежую версию. */
+  npmPackage?: string;
+  /** Нет — агент обновляется вместе с RemoteLLM. */
+  updateCommand?: string;
+  loginCommand: string;
+};
+
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
 export interface Engine {
@@ -253,6 +267,8 @@ export interface Engine {
    */
   usageLimits?(): Promise<UsageLimits | null>;
 
+  /** Версия и вход для окна «Агенты». Ошибка значит, что программы нет или она не отвечает. */
+  about?(): Promise<AgentAbout>;
   /** Сессии движка в папке проекта — в том числе начатые на компьютере (необязательно). */
   listSessions?(cwd: string): Promise<SessionSummary[]>;
   /** История сессии для импорта: заголовок и записи ленты; null — нет такой сессии. */

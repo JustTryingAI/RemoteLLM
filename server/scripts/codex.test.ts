@@ -175,6 +175,27 @@ test('model/list: страницы, модель по умолчанию и не
   assert.deepEqual(result[0].effortLevels, ['medium']);
 });
 
+for (const [name, result, expected] of [
+  ['подписка без почты', { account: { type: 'chatgpt', planType: 'pro', email: 'someone@example.com', workspaceName: 'Work' }, requiresOpenaiAuth: true }, [true, 'ChatGPT Pro']],
+  ['ключ API', { account: { type: 'apiKey' }, requiresOpenaiAuth: true }, [true, 'API key']],
+  ['входа нет', { account: null, requiresOpenaiAuth: true }, [false, undefined]],
+  ['свой провайдер', { account: null, requiresOpenaiAuth: false }, [true, undefined]],
+] as const) {
+  test('about: ' + name, timeout, async (t) => {
+    const p = peer(t);
+    const about = p.engine.about();
+    const hello = await p.next('initialize');
+    p.send({ id: hello.id, result: { userAgent: 'remotellm/0.178.0 (Windows 10; x86_64) (remotellm; 0.1.0)' } });
+    await p.next('initialized');
+    const ask = await p.next('account/read');
+    p.send({ id: ask.id, result });
+    const info = await about;
+    assert.deepEqual([info.signedIn, info.account], expected);
+    assert.equal(info.version, '0.178.0');
+    assert.doesNotMatch(JSON.stringify(info), /example\.com|Work/, 'почта и рабочее пространство не уходят на устройства');
+  });
+}
+
 test('первое сообщение ждёт запуска, очередь сохраняет порядок, итог не дублируется', timeout, async (t) => {
   const p = session(t);
   p.s.send('один', []);
