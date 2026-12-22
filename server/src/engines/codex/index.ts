@@ -372,12 +372,8 @@ export class CodexEngine implements Engine {
     });
   }
 
-  /** Своему провайдеру из config.toml вход OpenAI не нужен (requiresOpenaiAuth: false). */
   async ready(): Promise<boolean> {
-    return this.probe(this.ctx.anyProjectDir() ?? process.cwd(), async rpc => {
-      const { account, requiresOpenaiAuth } = await rpc.call<{ account: unknown; requiresOpenaiAuth: boolean }>('account/read', { refreshToken: false });
-      return !!account || !requiresOpenaiAuth;
-    });
+    return (await this.about()).signedIn;
   }
 
   async models(): Promise<ModelView[]> {
@@ -408,6 +404,7 @@ export class CodexEngine implements Engine {
       type Account = { type: string; planType?: string };
       const { account, requiresOpenaiAuth } = await rpc.call<{ account: Account | null; requiresOpenaiAuth: boolean }>('account/read', { refreshToken: false });
       return {
+        // Своему провайдеру из config.toml вход OpenAI не нужен.
         signedIn: !!account || !requiresOpenaiAuth,
         account: accountName(account),
         version: /\/(\d+\.\d+\.\d+\S*)/.exec(rpc.userAgent)?.[1],

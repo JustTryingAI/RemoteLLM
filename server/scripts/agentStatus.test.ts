@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { agentStatus, isOlder, latestVersion } from '../src/agentStatus.js';
 import type { AgentAbout, Engine } from '../src/engine.js';
+import { sdkClaudeVersion } from '../src/engines/claude/index.js';
 
 const engine = (about?: () => Promise<AgentAbout>) => ({ id: 'x', agentName: 'X', displayName: 'X CLI', about }) as unknown as Engine;
 const about = (extra: Partial<AgentAbout> = {}) => async () => ({
   signedIn: true, account: 'Plan', version: '0.178.0', npmPackage: 'x', updateCommand: 'up', loginCommand: 'login', ...extra,
+});
+
+test('the Claude Code version is read from the installed SDK', () => {
+  assert.match(sdkClaudeVersion() ?? '', /^\d+\.\d+\.\d+/);
 });
 
 test('versions are compared as numbers', () => {

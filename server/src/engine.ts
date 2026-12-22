@@ -220,7 +220,6 @@ export type LimitWindow = { usedPercent: number; resetsAt: number };
 /** Лимиты аккаунта: окна, которые движок знает; at — когда получены (мс). */
 export type UsageLimits = { fiveHour?: LimitWindow; week?: LimitWindow; at: number };
 
-/** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
 /** Сведения для окна «Агенты». Почты здесь нет намеренно: окно видно на всех подключённых устройствах. */
 export type AgentAbout = {
   signedIn: boolean;
@@ -235,6 +234,7 @@ export type AgentAbout = {
   loginCommand: string;
 };
 
+/** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
 export interface Engine {

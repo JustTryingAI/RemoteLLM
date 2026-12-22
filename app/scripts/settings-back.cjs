@@ -96,7 +96,7 @@ async function run(browser, width) {
   await open('Папки')
   await back()
   await title('Ещё')
-  await open('Подключить телефон')
+  await open('Устройства')
   await page.goBack()
   await title('Ещё')
   await open('Настройки')

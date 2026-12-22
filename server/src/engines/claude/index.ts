@@ -3,6 +3,7 @@
  * всё, что знает про Claude, живёт здесь; обёртка (runtime.ts) видит только контракт engine.ts.
  */
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -410,10 +411,10 @@ export class ClaudeSession implements EngineSession {
   }
 }
 
-/** Версия Claude Code внутри SDK. */
-function sdkClaudeVersion(): string | undefined {
+/** Версия Claude Code внутри SDK. import.meta.resolve появился только в Node 20.6, поэтому createRequire. */
+export function sdkClaudeVersion(): string | undefined {
   try {
-    const file = new URL('package.json', import.meta.resolve('@anthropic-ai/claude-agent-sdk'));
+    const file = path.join(path.dirname(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')), 'package.json');
     return (JSON.parse(readFileSync(file, 'utf8')) as { claudeCodeVersion?: string }).claudeCodeVersion;
   } catch {
     return undefined;
@@ -455,18 +456,18 @@ export class ClaudeEngine implements Engine {
     return models.map(modelView);
   }
 
-  /** tokenSource 'none' — входа нет. Ключ API и внешние провайдеры (Bedrock, Vertex) считаются входом. */
   async ready(): Promise<boolean> {
-    const account = await this.probe((q) => q.accountInfo(), 'probeAccount');
-    return account.tokenSource !== 'none' || (!!account.apiKeySource && account.apiKeySource !== 'none')
-      || (!!account.apiProvider && account.apiProvider !== 'firstParty');
+    return (await this.about()).signedIn;
   }
 
   usageLimits(): Promise<UsageLimits | null> {
     return this.limits.read([...this.open][0]?.q, (fn) => this.probe(fn, 'probeLimits'));
   }
 
-  /** Claude Code входит в состав SDK, поэтому отдельной команды обновления нет. */
+  /**
+   * Claude Code входит в состав SDK, поэтому отдельной команды обновления нет.
+   * tokenSource 'none' — входа нет. Ключ API и внешние провайдеры (Bedrock, Vertex) считаются входом.
+   */
   async about(): Promise<AgentAbout> {
     const { tokenSource, apiKeySource, apiProvider, subscriptionType } = await this.probe((q) => q.accountInfo(), 'probeAccount');
     const apiKey = !!apiKeySource && apiKeySource !== 'none';

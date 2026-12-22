@@ -8,8 +8,8 @@
 .agent dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .agent p { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .agent__dot::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
-.agent__dot--ok::before { background: #3f9b63; }
-.agent__dot--new::before { background: #d9932f; }
+.agent__dot--ok::before { background: var(--signal-done); }
+.agent__dot--new::before { background: var(--status-waiting-fill); }
 .agent__dot--bad::before { background: var(--status-error); }
 .agent__command {
   display: flex; align-items: center; gap: var(--space-2); padding: 8px 8px 8px 12px;
