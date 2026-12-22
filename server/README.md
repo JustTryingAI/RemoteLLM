@@ -183,6 +183,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
    - `permissionModes` — какие из общих режимов разрешений движок поддерживает;
    - `ready()` (по желанию) — выполнен ли вход. Агента без входа приложение не предлагает; нет метода — предлагает всегда;
    - по желанию: `listSessions` и `loadSession` (кнопка «Продолжить сессию с компьютера»), `recentDirs` (автопоиск проектов).
+   - по желанию: `about()` — версия и вход для окна «Агенты» (без него агент показан как недоступный);
 2. В `EngineSession` реализовать `send`, `interrupt`, `setPermissionMode`, `setModel`, `setEffort`, `close`, `done` и по желанию `contextUsage`.
 3. Всё, что делает агент, сообщать через `options.events` (`SessionEvents`):
    - `started` — id сессии (по нему чат продолжится после перезапуска);
@@ -260,6 +261,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
 | Метод | Путь | Тело | Ответ |
 |---|---|---|---|
 | GET | `/api/health` | | `{ok, startedAt, supervised}` — когда запущен процесс и есть ли супервизор |
+| GET | `/api/agents/status` | | окно «Агенты»: `[{id, name, product, isDefault, state (ready/signedOut/unavailable), account?, version?, latest?, outdated?, updateCommand?, loginCommand?}]` |
 | GET | `/api/projects` | | проекты |
 | GET | `/api/server/restart` | | `{supervised, pending, waitingFor[{id, title, status}], last?}` (`status` ещё и `background`: ход закончен, идут фоновые задачи) — запрошенный перезапуск и итог прошлого |
 | POST | `/api/server/restart` | `{build, chatId?, now?}` — `build` из `dist-next/verified.json` | 202, то же — перезапуск, когда чаты свободны (см. [Обновление сервера](#обновление-сервера)) |

@@ -112,6 +112,14 @@ export type FoldersInfo = {
 
 /** Подключённые устройства: у каждого свой ключ, основной токен из config.json — отдельно. */
 export type DeviceInfo = { id: string; name: string; createdAt: string; lastSeenAt?: string; online: boolean; current: boolean };
+/** Строка окна «Агенты»: что запускает сервер и выполнен ли вход. */
+export type AgentStatus = {
+  id: string; name: string; product: string; isDefault: boolean;
+  state: 'ready' | 'signedOut' | 'unavailable';
+  account?: string; version?: string; latest?: string; outdated?: boolean;
+  updateCommand?: string; loginCommand?: string;
+};
+
 export type DevicesInfo = { owner: { current: boolean }; devices: DeviceInfo[] };
 /** Одноразовый код для QR-ссылки. id — открытое имя приглашения: по нему его отменяют и узнают о входе. */
 export type DeviceInvite = { id: string; code: string; expiresIn: number };

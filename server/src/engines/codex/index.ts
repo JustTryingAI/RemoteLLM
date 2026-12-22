@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { LimitsReader } from './limits.js';
-import type { EffortLevel, Engine, EngineContext, EngineSession, ModelView, OutgoingImage, PermissionMode, SessionOptions } from '../../engine.js';
+import type { AgentAbout, EffortLevel, Engine, EngineContext, EngineSession, ModelView, OutgoingImage, PermissionMode, SessionOptions } from '../../engine.js';
 import { errorTexts, LocalizedError } from '../../errors.js';
 import { localized, texts, textsOf, type Text } from '../../i18n/index.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
@@ -326,6 +326,15 @@ class CodexSession implements EngineSession {
   }
 }
 
+/** «ChatGPT Pro»; почту и название рабочего пространства не берём. */
+function accountName(account: { type: string; planType?: string } | null): string | undefined {
+  if (!account) return undefined;
+  if (account.type === 'apiKey') return 'API key';
+  if (account.type !== 'chatgpt') return account.type;
+  const plan = account.planType && account.planType !== 'unknown' ? account.planType : '';
+  return plan ? `ChatGPT ${plan[0].toUpperCase()}${plan.slice(1)}` : 'ChatGPT';
+}
+
 export class CodexEngine implements Engine {
   private readonly limits = new LimitsReader();
 
@@ -394,14 +403,31 @@ export class CodexEngine implements Engine {
     });
   }
 
-  private async probe<T>(cwd: string, read: (rpc: Rpc) => Promise<T>): Promise<T> {
-    const rpc = new Rpc(this.run(cwd), ({ id }) => {
+  async about(): Promise<AgentAbout> {
+    return this.probe(this.ctx.anyProjectDir() ?? process.cwd(), async (rpc, file) => {
+      type Account = { type: string; planType?: string };
+      const { account, requiresOpenaiAuth } = await rpc.call<{ account: Account | null; requiresOpenaiAuth: boolean }>('account/read', { refreshToken: false });
+      return {
+        signedIn: !!account || !requiresOpenaiAuth,
+        account: accountName(account),
+        version: /\/(\d+\.\d+\.\d+\S*)/.exec(rpc.userAgent)?.[1],
+        npmPackage: '@openai/codex',
+        // Установленный через npm обновляем через npm: иначе рядом появится вторая копия.
+        updateCommand: /[\\/]node_modules[\\/]/.test(file) ? 'npm i -g @openai/codex@latest' : 'codex update',
+        loginCommand: 'codex login',
+      };
+    });
+  }
+
+  private async probe<T>(cwd: string, read: (rpc: Rpc, file: string) => Promise<T>): Promise<T> {
+    const child = this.run(cwd);
+    const rpc = new Rpc(child, ({ id }) => {
       if (id !== undefined) rpc.unsupported(id);
     });
     const done = rpc.done.catch(() => undefined);
     try {
       await rpc.initialize();
-      return await read(rpc);
+      return await read(rpc, child.spawnfile);
     } finally {
       rpc.close(1000);
       await done;

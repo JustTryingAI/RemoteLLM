@@ -18,6 +18,7 @@ import {
   type PermissionReply,
   type SessionEvents,
 } from './engine.js';
+import { agentStatus, type AgentStatus } from './agentStatus.js';
 import { ENGINES } from './engines/index.js';
 import { errorTexts, HttpError } from './errors.js';
 import { dropL10n, inLang, l10nOf, LANGS, localized, mergeL10n, t, textsOf, type L10n, type Lang, type Texts } from './i18n/index.js';
@@ -92,6 +93,7 @@ export class Runtime {
   private live = new Map<string, Live>();
   private pending = new Map<string, Pending>();
   private engines = new Map<string, Engine>();
+  private statusPending?: Promise<AgentStatus[]>;
   private modelsCache = new Map<string, { at: number; list: Promise<ModelView[]> }>();
   private readyCache = new Map<string, { at: number; value: Promise<boolean> }>();
 
@@ -190,6 +192,14 @@ export class Runtime {
       canFullAccess: engine.canFullAccess,
       settingsBetweenTurns: engine.settingsBetweenTurns,
     };
+  }
+
+  /** Все подключённые движки для окна «Агенты». Первый — из config.json. Одновременные запросы делят один ответ. */
+  agentStatus(): Promise<AgentStatus[]> {
+    const ids = [this.cfg.engine, ...Object.keys(ENGINES).filter((id) => id !== this.cfg.engine)];
+    this.statusPending ??= Promise.all(ids.map((id) => agentStatus(this.engine(id), id === this.cfg.engine)))
+      .finally(() => { this.statusPending = undefined; });
+    return this.statusPending;
   }
 
   private engineOf(chat: Chat): Engine {

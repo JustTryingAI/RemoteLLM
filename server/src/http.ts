@@ -181,6 +181,7 @@ export function createApi(
         return runtime.setToolPreviews(value, scope);
       },
     },
+    { method: 'GET', pattern: /^\/api\/agents\/status$/, handler: () => runtime.agentStatus() },
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,

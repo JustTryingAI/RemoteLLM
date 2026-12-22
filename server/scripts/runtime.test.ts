@@ -106,6 +106,17 @@ test('a message sent while a permission request is open keeps the chat waiting (
   assert.equal(runtime.chat(id).status, 'working', 'после ответа агент снова работает');
 });
 
+test('the agents window starts with the config engine and asks each engine once', async t => {
+  const original = { ...ENGINES };
+  const { runtime } = setup(t, { about: async () => { asked++; return { signedIn: true, loginCommand: 'x' }; } });
+  let asked = 0;
+  for (const id of Object.keys(original)) ENGINES[id] = () => ({ id, agentName: id, displayName: id, permissionModes: ['default'] }) as unknown as Engine;
+  t.after(() => { Object.assign(ENGINES, original); });
+  const [list] = await Promise.all([runtime.agentStatus(), runtime.agentStatus()]);
+  assert.deepEqual(list.map(a => [a.name, a.state]), [['Fixture', 'ready'], ...Object.keys(original).map(id => [id, 'unavailable'])]);
+  assert.equal(asked, 1);
+});
+
 test('a reply that ends with a question marks the chat until the next message', async t => {
   const { runtime, starts, projectId } = setup(t);
   const { id } = runtime.createChat(projectId);
