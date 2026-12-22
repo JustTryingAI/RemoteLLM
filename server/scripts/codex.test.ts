@@ -168,11 +168,12 @@ test('model/list: страницы, модель по умолчанию и не
     serviceTiers: [{ id: 'priority', name: 'Fast' }],
     supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] },
     { model: 'plain', serviceTiers: [{ id: 'other' }], supportedReasoningEfforts: [] },
-    { model: 'old', supportedReasoningEfforts: [] }] } });
+    { model: 'old', supportedReasoningEfforts: [{ reasoningEffort: 'persistent' }, { reasoningEffort: 'low' }] }] } });
   const result = await models;
   assert.deepEqual(result.map((m) => m.value), ['default', 'test', 'plain', 'old']);
   assert.deepEqual(result.map(m => !!m.supportsFast), [true, true, false, false]);
   assert.deepEqual(result[0].effortLevels, ['medium']);
+  assert.deepEqual(result[3].effortLevels, ['low', 'persistent'], 'persistent доходит до приложения, ultra и future — нет');
 });
 
 test('первое сообщение ждёт запуска, очередь сохраняет порядок, итог не дублируется', timeout, async (t) => {
@@ -190,11 +191,11 @@ test('первое сообщение ждёт запуска, очередь с
   for (let i = 0; i < 2; i++) p.event('item/completed', { turnId: 'a', item: { id: 'm', type: 'agentMessage', text: 'тест' } });
   await p.s.setPermissionMode('plan');
   await p.s.setModel('new-model');
-  await p.s.setEffort('low');
+  await p.s.setEffort('persistent');
   p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
   const second = await p.start('b');
   assert.equal(second.model, 'new-model');
-  assert.equal(second.effort, 'low');
+  assert.equal(second.effort, 'persistent');
   assert.equal(second.approvalPolicy, 'never');
   assert.deepEqual(second.input, [{ type: 'text', text: 'два' }, { type: 'image', url: 'data:image/png;base64,YWJj' }]);
   assert.deepEqual(p.deltas, ['тест']);

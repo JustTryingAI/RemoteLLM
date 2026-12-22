@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
+import { PersistentKey, PersistentTrack } from './PersistentEffort';
 import { actions, useAgent } from '../store';
 import type { Chat, ContextUsage, EffortLevel, ModelInfo } from '../types';
 import { Sheet } from './common';
@@ -11,6 +12,7 @@ export const EFFORT_TEXT: Record<EffortLevel, string> = {
   high: t('modelContext.effortHigh'),
   xhigh: t('modelContext.effortXhigh'),
   max: t('modelContext.effortMax'),
+  persistent: t('modelContext.effortPersistent'),
 };
 
 /** Короткое имя модели для меню: «Opus 5.5», «Sonnet 5.5 · Высокое». */
@@ -22,6 +24,8 @@ export function modelLabel(chat: Pick<Chat, 'model' | 'modelChoice' | 'effort' |
   const speed = chat.fast ? '⚡ Fast · ' : '';
   return speed + (chat.effort ? `${name} · ${EFFORT_TEXT[chat.effort]}` : name);
 }
+
+const PERSISTENT_NOTE_MS = 2400;
 
 /** «Opus 5.5 · For complex work…» → «Opus 5.5». */
 function shortName(m: ModelInfo): string {
@@ -59,10 +63,27 @@ function EffortSlider({ levels, value, model, disabled, onChange, fast, onFast }
   disabled: boolean;
   onChange: (level: EffortLevel | '') => void;
 }) {
-  const options: (EffortLevel | '')[] = ['', ...levels];
-  const index = Math.max(0, options.indexOf(value));
-  const selected = options[index];
+  // «Непрерывное» — отдельная кнопка справа: на шкале его легко выбрать случайно, а лимиты уходят быстрее.
+  const scale = levels.filter((level) => level !== 'persistent');
+  const canPersist = scale.length < levels.length;
+  const persistent = canPersist && value === 'persistent';
+  const options: (EffortLevel | '')[] = ['', ...scale];
+  // Куда вернётся бегунок: последний уровень на шкале.
+  const [last, setLast] = useState<EffortLevel | ''>(persistent ? scale[scale.length - 1] ?? '' : value);
+  const index = Math.max(0, options.indexOf(persistent ? last : value));
+  const selected = persistent ? value : options[index];
   const label = selected ? EFFORT_TEXT[selected] : t('ui.default');
+  const [note, setNote] = useState(false);
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(setNote, PERSISTENT_NOTE_MS, false);
+    return () => clearTimeout(timer);
+  }, [note]);
+  function pick(level: EffortLevel | '') {
+    if (level !== 'persistent') setLast(level);
+    setNote(level === 'persistent');
+    onChange(level);
+  }
   return (
     <div class="effort">
       {onFast && (
@@ -76,22 +97,32 @@ function EffortSlider({ levels, value, model, disabled, onChange, fast, onFast }
         </button>
       )}
       <strong class="effort__value">{levels.length ? label : model}</strong>
-      {levels.length > 0 && <span class="effort__model">{model}</span>}
+      {levels.length > 0 && (
+        <span class="effort__model" aria-live="polite" key={String(note)}>{note ? t('modelContext.persistentNote') : model}</span>
+      )}
       {onFast && (
         <div id="fast-note" class="effort__notice" aria-live="polite">
           {fast ? t('modelContext.fastOnNote') : t('modelContext.fastOffNote')}
         </div>
       )}
       {levels.length > 0 && (
-        <div class="effort__slider" style={{ '--progress': (index / levels.length) * 100 + '%' }}>
+        <div class={`effort__slider${canPersist ? ' effort__slider--persist' : ''}${persistent ? ' effort__slider--on' : ''}`}
+          style={{ '--progress': (index / scale.length) * 100 + '%', '--part': index / scale.length }}>
           <div class="effort__track" aria-hidden="true">
             <div class="effort__ticks">
               {options.map(level => <span key={level} />)}
             </div>
+            {canPersist && <PersistentTrack on={persistent} />}
           </div>
-          <input type="range" min={0} max={levels.length} step={1} value={index} disabled={disabled}
+          <input type="range" min={0} max={scale.length} step={1} value={index} disabled={disabled}
             aria-label={t('modelContext.effortLevel')} aria-valuetext={label}
-            onInput={e => onChange(options[e.currentTarget.valueAsNumber])} />
+            onInput={e => pick(options[e.currentTarget.valueAsNumber])}
+            // Нажатие на прежний уровень значения не меняет, и события input нет.
+            onClick={e => { if (persistent) pick(options[e.currentTarget.valueAsNumber]); }} />
+          {canPersist && (
+            <PersistentKey on={persistent} disabled={disabled} label={EFFORT_TEXT.persistent}
+              onClick={() => pick(persistent ? last : 'persistent')} />
+          )}
         </div>
       )}
     </div>

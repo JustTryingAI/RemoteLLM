@@ -67,7 +67,7 @@ export type Chat = {
   l10n?: L10n;
 };
 
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'persistent';
 
 export type ContextSummary = {
   percentage: number; totalTokens: number; maxTokens: number; at: string;

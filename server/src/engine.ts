@@ -26,8 +26,9 @@ import type { Entry } from './store.js';
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk';
 export const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'];
 
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** persistent — долгая работа без остановки (Codex). Модель сообщает, поддерживает ли его. */
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'persistent';
+export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
 
 /** Модель в списке для телефона. */
 export type ModelView = {

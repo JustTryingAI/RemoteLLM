@@ -75,6 +75,18 @@ test('Fast is opt-in per chat and cannot carry over to an unsupported model', as
   assert.equal(chat.fast, false);
 });
 
+test('persistent effort is accepted for Codex only', async t => {
+  const codex = setup(t, { id: 'codex' });
+  const { id } = codex.runtime.createChat(codex.projectId);
+  await codex.runtime.setEffort(id, 'persistent');
+  assert.equal(codex.runtime.chat(id).effort, 'persistent');
+  const other = setup(t);
+  const chat = other.runtime.createChat(other.projectId);
+  await other.runtime.setEffort(chat.id, 'max');
+  await assert.rejects(other.runtime.setEffort(chat.id, 'persistent'), (e: { status?: number }) => e.status === 400);
+  assert.equal(other.runtime.chat(chat.id).effort, 'max', 'отказ не меняет прежний уровень');
+});
+
 test('a message sent while a permission request is open keeps the chat waiting (#4)', async t => {
   const { runtime, starts, sent, projectId } = setup(t);
   const { id } = runtime.createChat(projectId);
