@@ -145,8 +145,17 @@ export interface SessionEvents {
   model(model: string): void;
   /** Нужен ответ человека. signal — движок сам отменил запрос (ответ тогда не нужен). */
   ask(request: PermissionAsk, signal?: AbortSignal): Promise<PermissionReply>;
+  /**
+   * Агент начал ход. Для хода по сообщению необязательно; нужно, когда агент начал сам —
+   * например, досчитала его фоновая задача.
+   */
+  turnStart(): void;
   /** Ход закончен. */
   turnEnd(result: TurnResult, queued?: boolean): void;
+  /** Начатый ход оказался пустым: итога не будет, агент снова ждёт. */
+  turnDropped(): void;
+  /** Сколько фоновых задач (субсессий, команд) сейчас идёт. Пока они есть, сессию не закрываем по простою. */
+  background(count: number): void;
   /** Заполненность контекста после хода (необязательно). */
   context(summary: ContextSummary | undefined): void;
   /** Строка из stderr движка — для журнала сервера. */

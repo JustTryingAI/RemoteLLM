@@ -372,6 +372,8 @@ a { color: inherit; }
 .home__hrow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-right: var(--space-4); }
 .home__hrow .btn { gap: var(--space-1); }
 .home__h { margin: var(--space-3) var(--space-5) var(--space-1); font-size: var(--text-xl); font-weight: var(--weight-bold); }
+/* Потянуть список вниз от самого верха — обновление браузера, как и над списком: жест не запираем. */
+.home__sheet > .scroll { overscroll-behavior-y: auto; }
 .home__list { padding: 0 var(--space-2) calc(var(--space-6) + var(--safe-bottom)); }
 
 .chat-row {

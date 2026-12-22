@@ -56,12 +56,16 @@ export type Chat = {
   archived: boolean;
   status: ChatStatus;
   unread: boolean;
+  /** Агент закончил вопросом обычным текстом; старый сервер поле не присылает. */
+  asks?: boolean;
   createdAt: string;
   updatedAt: string;
   costUsd?: number;
   lastPreview?: string;
   lastSeq: number;
   live: boolean;
+  /** Сколько фоновых задач агента идёт; старый сервер поле не присылает. */
+  background?: number;
   pendingPermissions: string[];
   /** Переводы lastPreview и auth; store подставляет язык интерфейса, когда чат приходит с сервера. */
   l10n?: L10n;

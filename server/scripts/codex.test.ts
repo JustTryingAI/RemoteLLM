@@ -52,6 +52,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
       ask: ask ?? (async () => ({ decision: 'deny', always: false })),
       activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
+      turnStart() {}, turnDropped() {}, background() {},
     },
   });
   t.after(() => s.close(0));

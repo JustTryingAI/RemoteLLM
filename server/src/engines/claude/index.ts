@@ -127,7 +127,8 @@ function imageBlockData(block: unknown): Buffer | undefined {
 
 // --- Сессия ------------------------------------------------------------------
 
-class ClaudeSession implements EngineSession {
+/** Экспорт — для тестов: они подают сюда события SDK. */
+export class ClaudeSession implements EngineSession {
   readonly q: Query;
   readonly done: Promise<void>;
   private readonly input = new AsyncQueue<SDKUserMessage>();
@@ -137,6 +138,12 @@ class ClaudeSession implements EngineSession {
    */
   private costOffset?: number;
   private costBefore: number;
+  /** Ход начат (init), итога ещё не было. */
+  private inTurn = false;
+  /** Агент что-то сделал после прошлого итога. */
+  private acted = false;
+  /** Сообщение человека отправлено, итога после него ещё не было. */
+  private unanswered = false;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -158,7 +165,7 @@ class ClaudeSession implements EngineSession {
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         canUseTool,
-        env: { ...childEnv(), ...(opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : {}) },
+        env: { ...childEnv(), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : {}) },
         stderr: (data) => {
           const line = data.trim();
           if (line) opts.events.log(line);
@@ -181,6 +188,7 @@ class ClaudeSession implements EngineSession {
           ...(text.trim() ? [{ type: 'text' as const, text }] : []),
         ]
       : text;
+    this.unanswered = true;
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
   }
 
@@ -247,6 +255,19 @@ class ClaudeSession implements EngineSession {
             apiKeySource: msg.apiKeySource,
             auth: msg.apiKeySource === 'none' ? texts('authSubscription') : texts('authApiKey', { source: msg.apiKeySource }),
           });
+          // init приходит в начале каждого хода, в том числе когда агента разбудила фоновая задача.
+          this.inTurn = true;
+          ev.turnStart();
+        } else if (msg.subtype === 'background_tasks_changed') {
+          // ambient — служебные наблюдатели, а не работа.
+          ev.background(msg.tasks.filter((task) => !task.ambient).length);
+        } else if (msg.subtype === 'session_state_changed') {
+          // Ход начался, но итога не будет (см. пустой итог ниже).
+          if (msg.state === 'idle' && this.inTurn) {
+            this.inTurn = false;
+            // SDK успевает сообщить idle между пустым итогом и ходом по сообщению — тот ещё впереди.
+            if (!this.unanswered) ev.turnDropped();
+          }
         } else if (msg.subtype === 'status') {
           ev.activity(msg.status);
         } else if (msg.subtype === 'compact_boundary') {
@@ -261,6 +282,7 @@ class ClaudeSession implements EngineSession {
 
       case 'stream_event': {
         if (msg.parent_tool_use_id) return;
+        this.acted = true;
         const e = msg.event;
         if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') ev.delta(e.delta.text);
         return;
@@ -268,6 +290,7 @@ class ClaudeSession implements EngineSession {
 
       case 'assistant': {
         if (msg.parent_tool_use_id) return;
+        this.acted = true;
         const model = msg.message.model;
         if (model && model !== '<synthetic>') ev.model(model);
         for (const e of assistantEntries(msg.message.content)) ev.entry(e);
@@ -280,6 +303,14 @@ class ClaudeSession implements EngineSession {
         return;
 
       case 'result': {
+        // Сессию открыли заново, а её фоновую задачу оборвало: сначала приходит пустой итог этого
+        // уведомления и только потом ход по сообщению человека. Это не конец хода и не его стоимость.
+        const empty = msg.origin?.kind === 'task-notification' && msg.num_turns === 0
+          && msg.subtype === 'success' && !msg.is_error && !this.acted;
+        if (empty) return;
+        this.inTurn = false;
+        this.acted = false;
+        this.unanswered = false;
         this.costOffset ??= msg.total_cost_usd >= this.costBefore ? 0 : this.costBefore;
         const total = this.costOffset + msg.total_cost_usd;
         const errors = msg.subtype !== 'success' ? visibleErrors(msg.errors) : [];
