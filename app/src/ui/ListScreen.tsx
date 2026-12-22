@@ -14,6 +14,7 @@ import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
 import { AgentsSheet } from './AgentsSheet';
 import { DevicesSheet } from './DevicesSheet';
+import { useWheelStrip } from './wheelStrip';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
 import { DialSettings } from './UsageLimits';
@@ -304,6 +305,8 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
   const [filter, setFilter] = useSessionState<Filter>(FILTER_KEY, 'all');
   const [savedProject, setProject] = useSessionState<string | null>(PROJECT_KEY, null);
   const listRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLElement>(null);
+  useWheelStrip(stripRef);
   const [search, setSearch] = useState<string | null>(null);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
@@ -356,7 +359,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
             <Icon name="panel" />
           </button>
         </div>
-        <nav id="project-list" class="projects" aria-label={t('list.projects')}>
+        <nav id="project-list" ref={stripRef} class="projects" aria-label={t('list.projects')}>
           <button type="button" class="project-dot project-dot--new" aria-label={t('list.newChat')} title={t('list.newChat')} onClick={newChat} disabled={!projects.length}>
             <span class="project-dot__circle">
               <Icon name="plus" size={26} />
