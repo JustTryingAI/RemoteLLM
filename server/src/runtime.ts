@@ -145,9 +145,10 @@ export class Runtime {
     };
   }
 
-  /** Все подключённые движки для окна «Агенты». Одновременные запросы делят один ответ. */
+  /** Все подключённые движки для окна «Агенты». Первый — из config.json. Одновременные запросы делят один ответ. */
   agentStatus(): Promise<AgentStatus[]> {
-    this.statusPending ??= Promise.all(Object.keys(ENGINES).map((id) => agentStatus(this.engine(id), id === this.cfg.engine)))
+    const ids = [this.cfg.engine, ...Object.keys(ENGINES).filter((id) => id !== this.cfg.engine)];
+    this.statusPending ??= Promise.all(ids.map((id) => agentStatus(this.engine(id), id === this.cfg.engine)))
       .finally(() => { this.statusPending = undefined; });
     return this.statusPending;
   }
