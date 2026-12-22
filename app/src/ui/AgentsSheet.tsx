@@ -12,7 +12,7 @@ import './agents.css';
 export function AgentsSheet({ onClose, onBack }: SheetNavigation) {
   const [list, setList] = useState<AgentStatus[]>();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
 
   async function load() {
     setBusy(true);
