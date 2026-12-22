@@ -23,6 +23,7 @@ import {
   PERMISSION_MODES,
   type AskQuestion,
   type ContextDetail,
+  type ContextSummary,
   type Engine,
   type EngineContext,
   type EngineSession,
@@ -138,6 +139,7 @@ class ClaudeSession implements EngineSession {
   private costOffset?: number;
   /** Когда последний раз спрашивали про контекст. */
   private contextAskedAt = 0;
+  private effort: SessionOptions['effort'];
   private costBefore: number;
 
   constructor(
@@ -147,6 +149,7 @@ class ClaudeSession implements EngineSession {
     private readonly onLimits: (info: unknown) => void = () => {},
   ) {
     this.costBefore = opts.costUsd ?? 0;
+    this.effort = opts.effort;
     const canUseTool: CanUseTool = (toolName, toolInput, o) => this.ask(toolName, toolInput, o);
     this.q = query({
       prompt: this.input,
@@ -199,13 +202,14 @@ class ClaudeSession implements EngineSession {
   }
 
   async setEffort(effort: SessionOptions['effort']): Promise<void> {
+    this.effort = effort;
     await this.q.applyFlagSettings({ effortLevel: effort ?? null });
   }
 
   async contextUsage(): Promise<ContextDetail> {
     const u = await withTimeout(this.q.getContextUsage({ detail: 'full' }), PROBE_TIMEOUT_MS, 'probeContext');
     return {
-      summary: { percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() },
+      summary: this.summary(u),
       model: u.model,
       categories: u.categories
         .filter((c) => c.tokens > 0)
@@ -374,12 +378,21 @@ class ClaudeSession implements EngineSession {
     if (Date.now() - this.contextAskedAt >= CONTEXT_EVERY_MS) void this.refreshContext();
   }
 
+  private summary(u: Awaited<ReturnType<Query['getContextUsage']>>): ContextSummary {
+    return {
+      percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString(),
+      modelWindow: u.rawMaxTokens, model: u.model, effort: this.effort,
+      // Автосжатие можно выключить: тогда порога нет и считать до него нечего.
+      ...(u.isAutoCompactEnabled && u.autoCompactThreshold ? { compactAt: u.autoCompactThreshold } : {}),
+    };
+  }
+
   /** Запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
   private async refreshContext(): Promise<void> {
     this.contextAskedAt = Date.now();
     try {
       const u = await withTimeout(this.q.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS, 'probeContext');
-      this.opts.events.context({ percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() });
+      this.opts.events.context(this.summary(u));
     } catch {
       /* процесс мог закрыться — покажем прошлое значение */
     }
