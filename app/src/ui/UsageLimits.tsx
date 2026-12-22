@@ -2,7 +2,7 @@ import { ChatTitle } from './ChatTitle';
 // Лимиты аккаунта (5 часов и неделя) рядом с кольцом контекста и выбор индикаторов в шапке чата.
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
-import { limitsByAgent, useApp } from '../store';
+import { getState, limitsByAgent, useApp } from '../store';
 import type { LimitWindow, UsageLimits } from '../types';
 import { locale, t } from '../i18n';
 
@@ -20,20 +20,32 @@ const OPTIONS = {
 };
 export type DialMode = keyof typeof OPTIONS;
 const KEY = 'remotellm.headerDials';
+const ENGINES = ['codex', 'claude'] as const;
 const POLL_MS = 60_000;
 const NAMES = ['fiveHour', 'week'] as const;
 const TITLES = { fiveHour: t('usage.titleFiveHour'), week: t('usage.titleWeek') };
 const SHORT = { fiveHour: t('usage.shortFiveHour'), week: t('usage.shortWeek') };
 
-function readMode(engine: string): DialMode {
-  const saved = localStorage.getItem(KEY + '.' + engine) ?? localStorage.getItem(KEY);
+/** Режим один для всех агентов, поэтому прежние отдельные ключи больше не нужны. */
+function saveMode(mode: string): void {
+  localStorage.setItem(KEY, mode);
+  for (const engine of ENGINES) localStorage.removeItem(KEY + '.' + engine);
+}
+
+function readMode(): DialMode {
+  const { loaded, agent } = getState();
+  const old = (engine: string) => localStorage.getItem(KEY + '.' + engine);
+  const previous = ENGINES.map(old).find(mode => mode != null);
+  // Раньше режим хранился у каждого агента. Оставляем выбранный для агента по умолчанию.
+  if (loaded && previous != null) saveMode(old(agent.id) ?? localStorage.getItem(KEY) ?? previous);
+  const saved = localStorage.getItem(KEY);
   return saved && Object.hasOwn(OPTIONS, saved) ? (saved as DialMode) : 'auto';
 }
 
-export function useDialMode(engine: string): DialMode {
-  const [mode, setMode] = useState(() => readMode(engine));
+export function useDialMode(): DialMode {
+  const [mode, setMode] = useState(readMode);
   useEffect(() => {
-    const sync = () => setMode(readMode(engine));
+    const sync = () => setMode(readMode());
     sync();
     window.addEventListener(KEY, sync);
     window.addEventListener('storage', sync);
@@ -41,7 +53,7 @@ export function useDialMode(engine: string): DialMode {
       window.removeEventListener(KEY, sync);
       window.removeEventListener('storage', sync);
     };
-  }, [engine]);
+  }, []);
   return mode;
 }
 
@@ -59,6 +71,9 @@ function currentLimits(limits: UsageLimits | null | undefined, now = Date.now())
   }
   return out.fiveHour || out.week ? out : null;
 }
+
+/** Окна всех агентов вместе: период есть, если он есть хотя бы у одного. */
+const joinLimits = (list: Iterable<UsageLimits | null>) => currentLimits(Object.assign({}, ...list));
 
 /** Лимиты аккаунта для чата: раз в минуту, пока вкладка видна. Ошибка оставляет прежние данные. */
 export function useLimits(chatId: string, engine: string, enabled: boolean): UsageLimits | null {
@@ -213,13 +228,13 @@ function choices(limits: UsageLimits | null): DialMode[] {
   return options;
 }
 
-// При одном окне не дублируем эквивалентные варианты в настройках.
+// У агента с одним окном сохраняем выбранный вид и показываем в нём то окно, которое есть.
 function effectiveMode(mode: DialMode, limits: UsageLimits | null): DialMode {
-  if (limits?.week && !limits.fiveHour) {
-    if (mode === 'week') return 'limits';
+  if (limits && !(limits.week && limits.fiveHour)) {
+    if (mode === 'week' || mode === 'fiveHour') return 'limits';
     if (mode === 'splitWeek') return 'both';
+    if (mode === 'compact' || mode === 'compactShort') return limits.week ? 'compact' : 'compactShort';
   }
-  if (limits?.fiveHour && !limits.week && mode === 'fiveHour') return 'limits';
   return choices(limits).includes(mode) ? mode : 'auto';
 }
 
@@ -247,17 +262,21 @@ export function dialLayout(mode: DialMode, limits: UsageLimits | null) {
   return { context, paired, separate };
 }
 
-export function DialSummary({ engine, state }: { engine: string; state: string }) {
-  const limits = currentLimits(limitsByAgent.get(engine));
-  const mode = readMode(engine);
+export function DialSummary({ state }: { state: string }) {
+  const limits = joinLimits(limitsByAgent.values());
+  const mode = readMode();
   const summary = state + ' • ' + OPTIONS[limits ? effectiveMode(mode, limits) : mode];
   return <span class="menu__value" title={summary}><ChatTitle title={summary} flush /></span>;
 }
 
-function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {
-  const mode = useDialMode(engine);
+function useEngineLimits(engine: string): UsageLimits | null {
   const id = useApp(s => Object.values(s.chats).find(c => (c.agent?.id ?? s.agent.id) === engine)?.id);
-  const limits = useLimits(id ?? '', engine, !!id);
+  return useLimits(id ?? '', engine, !!id);
+}
+
+export function DialSettings() {
+  const mode = useDialMode();
+  const limits = joinLimits([useEngineLimits('codex'), useEngineLimits('claude')]);
   const options = choices(limits);
   const sample = limits && {
     ...limits,
@@ -266,7 +285,7 @@ function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {
   };
   return (
     <fieldset class="dial-settings">
-      <legend>{t('usage.header')}{mixed && (engine === 'codex' ? ' · Codex' : ' · Claude')}</legend>
+      <legend>{t('usage.header')}</legend>
       {options.map(option => {
         const { context, paired, separate } = dialLayout(option, sample);
         return (
@@ -277,29 +296,15 @@ function Settings({ engine, mixed }: { engine: string; mixed: boolean }) {
               {separate && <LimitsRing limits={separate} />}
             </span>
             <span>{OPTIONS[option]}</span>
-            <input type="radio" name={'header-dials-' + engine} value={option}
+            <input type="radio" name="header-dials" value={option}
               checked={effectiveMode(mode, limits) === option} onClick={() => {
-                localStorage.setItem(KEY + '.' + engine, option);
+                saveMode(option);
                 window.dispatchEvent(new Event(KEY));
               }} />
           </label>
         );
       })}
-      <p class="hint">
-        {limits?.fiveHour && limits.week
-          ? t('usage.autoBoth')
-          : limits ? t(limits.week ? 'usage.autoWeek' : 'usage.autoFiveHour')
-          : t('usage.autoNoData')}
-      </p>
+      <p class="hint">{t(limits ? 'usage.autoHint' : 'usage.autoNoData')}</p>
     </fieldset>
   );
-}
-
-export function DialSettings() {
-  const codex = useApp(s => s.agent.id === 'codex' || Object.values(s.chats).some(c => c.agent?.id === 'codex'));
-  const claude = useApp(s => s.agent.id === 'claude' || Object.values(s.chats).some(c => c.agent?.id === 'claude'));
-  return <>
-    {codex && <Settings engine="codex" mixed={claude} />}
-    {claude && <Settings engine="claude" mixed={codex} />}
-  </>;
 }
