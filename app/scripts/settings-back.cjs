@@ -11,6 +11,7 @@ async function run(browser, width) {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const fixtures = {
+    '/api/devices': { owner: { current: true }, devices: [] },
     '/api/chats': [], '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }],
     '/api/connect-info': { tailscale: { state: 'missing' } },
     '/api/folders': { roots: [], projects: [] },
@@ -62,6 +63,24 @@ async function run(browser, width) {
   const more = () => page.locator(width >= 1200 ? '.rail-tools [title="Ещё"]' : '.home__menu').tap()
   await more()
   await open('Настройки')
+  const soundState = sheet.locator('.menu__item').filter({ hasText: 'Звуковые оповещения' }).locator('.menu__value')
+  assert.equal(await soundState.innerText(), 'Выкл')
+  const summary = sheet.locator('.indicator-summary .chat-title__line')
+  assert.equal(await summary.innerText(), 'Вкл • Авто')
+  await open('Индикаторы')
+  await title('Индикаторы')
+  const toggle = sheet.getByRole('switch', { name: 'Индикаторы состояния проектов' })
+  assert.equal(await sheet.locator('.dial-settings').count(), 1)
+  await sheet.locator('input[value=none]').tap()
+  assert.equal(await page.evaluate(() => localStorage.getItem('remotellm.headerDials')), 'none')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+  await toggle.tap()
+  await page.keyboard.press('Escape')
+  await title('Настройки')
+  assert.equal(await summary.innerText(), 'Выкл • Скрыть')
+  await open('Индикаторы')
+  await back()
+  await title('Настройки')
   await open('Звуковые оповещения')
   await title('Звуковые оповещения')
   await sheet.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))))
@@ -89,6 +108,7 @@ async function run(browser, width) {
   await title('Звуковые оповещения')
   await back()
   await title('Настройки')
+  assert.equal(await soundState.innerText(), 'Вкл')
   await sheet.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))))
   await checkFields()
   await page.keyboard.press('Escape')

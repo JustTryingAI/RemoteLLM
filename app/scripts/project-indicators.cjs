@@ -35,6 +35,7 @@ async function test(browser, engine, width) {
     await page.goto(home)
     await page.locator(width >= 1200 ? '.rail-tools [title="Ещё"]' : '.home__menu').click()
     await page.getByRole('dialog',{name:'Ещё'}).getByRole('button',{name:'Настройки',exact:true}).click()
+    await page.locator('.menu__item').filter({hasText:'Индикаторы'}).click()
   }
   const busy = {...chat,id:'b',projectId:'p1',status:'working',title:'Собрать приложение'}
   const done = {...busy,id:'c',status:'idle',unread:true,title:'Обновить документацию'}
