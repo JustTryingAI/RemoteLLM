@@ -299,7 +299,9 @@ export class ClaudeSession implements EngineSession {
         this.acted = true;
         const model = msg.message.model;
         if (model && model !== '<synthetic>') ev.model(model);
-        for (const e of assistantEntries(msg.message.content)) ev.entry(e);
+        // Поля narration_block_indexes в типах SDK 0.3.355 нет.
+        const { narration_block_indexes: narration } = msg as { narration_block_indexes?: number[] };
+        for (const e of assistantEntries(msg.message.content, narration)) ev.entry(e);
         return;
       }
 
