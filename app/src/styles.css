@@ -436,7 +436,11 @@ a { color: inherit; }
 .sheet__back + .sheet__title { flex: 1; min-width: 0; }
 .sheet__head > .btn { flex: none; }
 .sheet__title { margin: 0; font-size: var(--text-lg); line-height: 24px; font-weight: var(--weight-bold); }
-.sheet__body { overflow-y: auto; min-height: 0; display: grid; gap: var(--space-3); }
+.sheet__body {
+  overflow-y: auto; min-height: 0; display: grid; gap: var(--space-3);
+  /* Полоса прокрутки занимает внешний отступ листа. Карточки, кнопки и рамка фокуса остаются видны. */
+  margin-inline: -6px -14px; padding-inline: 6px 14px;
+}
 .sheet__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-3); }
 .sheet__note { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 @keyframes fade { from { opacity: 0; } }
@@ -859,7 +863,10 @@ a { color: inherit; }
 /* Вопрос агента: варианты ответа прокручиваются, кнопки остаются на месте. */
 .perm--ask { border-color: var(--accent); }
 .perm__label--ask { background: var(--accent-soft); color: var(--accent); }
-.ask { display: grid; gap: var(--space-4); max-height: 52dvh; overflow: auto; overscroll-behavior: contain; }
+.ask {
+  display: grid; gap: var(--space-4); max-height: 52dvh; overflow: auto; overscroll-behavior: contain;
+  margin-inline: -6px -14px; padding-inline: 6px 14px; /* место для полосы прокрутки, как в .sheet__body */
+}
 .ask__q { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-2); }
 .ask__legend { padding: 0; display: grid; gap: 4px; margin-bottom: var(--space-1); }
 .ask__chip { justify-self: start; font-size: var(--text-xs); color: var(--text-secondary); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: 0.02em; }
@@ -1040,7 +1047,6 @@ a { color: inherit; }
 /* Полоса прокрутки занимает внешний отступ. Края карточек и фокус остаются видны. */
 .sheet__body:has(> .model-options) {
   grid-template-columns: minmax(0, 1fr);
-  margin-inline: -6px -14px; padding-inline: 6px 14px;
   scrollbar-width: thin;
 }
 .model-options { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
