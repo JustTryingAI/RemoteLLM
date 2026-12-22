@@ -74,6 +74,8 @@ export default {
   'modelContext.effortHigh': 'High',
   'modelContext.effortXhigh': 'Extra high',
   'modelContext.effortMax': 'Max',
+  'modelContext.effortPersistent': 'Persistent',
+  'modelContext.persistentNote': 'Uses up limits faster',
   'modelContext.hintEveryday': 'For complex work and everyday tasks',
   'modelContext.hintToughest': 'For your toughest challenges',
   'modelContext.hintSimple': 'Most efficient for simpler tasks',

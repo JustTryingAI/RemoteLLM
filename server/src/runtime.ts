@@ -491,8 +491,10 @@ export class Runtime {
 
   /** Усилие (effort); undefined — по умолчанию для модели. */
   async setEffort(chatId: string, effort: EffortLevel | undefined): Promise<void> {
-    this.chat(chatId);
-    if (effort && !EFFORT_LEVELS.includes(effort)) throw new HttpError(400, 'effortUnsupported', { effort });
+    const engine = this.engineOf(this.chat(chatId));
+    if (effort && (!EFFORT_LEVELS.includes(effort) || (effort === 'persistent' && engine.id !== 'codex'))) {
+      throw new HttpError(400, 'effortUnsupported', { effort });
+    }
     if (this.defer(this.chat(chatId), { effort: effort ?? null })) return;
     const live = this.live.get(chatId);
     if (live && !live.closing) await live.session.setEffort(effort);

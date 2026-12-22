@@ -107,6 +107,11 @@ function childEnv(): Record<string, string | undefined> {
   return env;
 }
 
+/** Уровня persistent у Claude нет: runtime отклоняет его раньше, здесь это видно и типам. */
+function sdkEffort(effort: SessionOptions['effort']) {
+  return effort === 'persistent' ? undefined : effort;
+}
+
 function modelView(m: ModelInfo): ModelView {
   return {
     value: m.value,
@@ -159,7 +164,7 @@ export class ClaudeSession implements EngineSession {
         ...(opts.resume ? { resume: opts.sessionId } : { sessionId: opts.sessionId }),
         permissionMode: opts.permissionMode,
         ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.effort ? { effort: opts.effort } : {}),
+        ...(opts.effort ? { effort: sdkEffort(opts.effort) } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
@@ -204,7 +209,7 @@ export class ClaudeSession implements EngineSession {
   }
 
   async setEffort(effort: SessionOptions['effort']): Promise<void> {
-    await this.q.applyFlagSettings({ effortLevel: effort ?? null });
+    await this.q.applyFlagSettings({ effortLevel: sdkEffort(effort) ?? null });
   }
 
   async contextUsage(): Promise<ContextDetail> {
