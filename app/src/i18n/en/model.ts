@@ -2,6 +2,7 @@
 export default {
   // common.tsx
   'ui.statusWorking': 'Working',
+  'ui.statusBackground': 'Working in background',
   'ui.statusWaiting': 'Needs permission',
   'ui.connOnline': 'Computer connected',
   'ui.connConnecting': 'Reconnecting…',

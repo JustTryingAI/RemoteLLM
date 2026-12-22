@@ -4,6 +4,7 @@ import type { Dict } from '../types';
 export default {
   // common.tsx
   'ui.statusWorking': 'Работает',
+  'ui.statusBackground': 'Работает в фоне',
   'ui.statusWaiting': 'Нужно разрешение',
   'ui.connOnline': 'Компьютер на связи',
   'ui.connConnecting': 'Переподключение…',

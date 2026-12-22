@@ -59,11 +59,11 @@ function parseAnswers(v: unknown): Record<string, string> | undefined {
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-export type ChatView = Chat & ReturnType<Runtime['steering']> & { live: boolean; pendingPermissions: string[]; agent: AgentInfo };
+export type ChatView = Chat & ReturnType<Runtime['steering']> & { live: boolean; background: number; pendingPermissions: string[]; agent: AgentInfo };
 
 export function chatView(chat: Chat, runtime: Runtime): ChatView {
   return {
-    ...chat, ...runtime.steering(chat), live: runtime.isLive(chat.id),
+    ...chat, ...runtime.steering(chat), live: runtime.isLive(chat.id), background: runtime.backgroundOf(chat.id),
     pendingPermissions: runtime.pendingFor(chat.id), agent: runtime.agentOf(chat),
   };
 }

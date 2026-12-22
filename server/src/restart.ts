@@ -3,7 +3,7 @@
  *
  * npm run restart собирает новую версию в dist-next, помечает её id и просит перезапуск с этим id
  * (чужая или старая сборка в dist-next не подменит работающую). Сервер ждёт, пока
- * ни один чат не работает и не ждёт ответа, и передаёт просьбу супервизору по IPC. Тот меняет
+ * ни один чат не работает, не ждёт ответа и не считает в фоне, и передаёт просьбу супервизору по IPC. Тот меняет
  * сборку, проверяет, что новая версия отвечает, а если нет — возвращает прошлую. Итог приходит
  * обратно новому (или вернувшемуся) серверу, и он пишет заметку в чаты, которые просили.
  */
@@ -21,6 +21,8 @@ export const STARTED_AT = new Date().toISOString();
 const POLL_MS = 2_000;
 const MAX_ERROR = 1_500;
 
+const turnOpen = (c: Chat) => c.status === 'working' || c.status === 'waiting';
+
 export class Restarter {
   private readonly chatIds = new Set<string>();
   private build?: string;
@@ -32,22 +34,24 @@ export class Restarter {
     /** Канал к супервизору; без него сервер запущен сам по себе и перезапускать некому. */
     private readonly send: Send | undefined = process.env.REMOTELLM_SUPERVISOR === '1' ? process.send?.bind(process) : undefined,
     private readonly pollMs = POLL_MS,
+    /** Сколько фоновых задач идёт в чате: перезапуск оборвал бы и их. */
+    private readonly background: (chatId: string) => number = () => 0,
   ) {}
 
   get supervised(): boolean {
     return !!this.send;
   }
 
-  /** Чаты, ход которых оборвал бы перезапуск. */
+  /** Чаты, ход или фоновые задачи которых оборвал бы перезапуск. */
   busy(): Chat[] {
-    return this.store.list(true).filter((c) => c.status === 'working' || c.status === 'waiting');
+    return this.store.list(true).filter((c) => turnOpen(c) || this.background(c.id) > 0);
   }
 
   state() {
     return {
       supervised: this.supervised,
       pending: !!this.timer,
-      waitingFor: this.busy().map((c) => ({ id: c.id, title: c.title, status: c.status })),
+      waitingFor: this.busy().map((c) => ({ id: c.id, title: c.title, status: turnOpen(c) ? c.status : 'background' })),
       ...(this.last ? { last: this.last } : {}),
     };
   }

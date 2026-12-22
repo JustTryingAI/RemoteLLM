@@ -61,6 +61,20 @@ test('restart is refused without the supervisor; now does not wait for busy chat
   assert.deepEqual(sent, [{ type: 'restart', chatIds: [], build: 'build-2' }]);
 });
 
+test('restart also waits for background tasks of an idle chat', async (t) => {
+  const store = tempStore(t);
+  const a = store.create({ projectId: 'p', engine: 'claude', title: 'A', permissionMode: 'default' });
+  let tasks = 1;
+  const sent: unknown[] = [];
+  const restarter = new Restarter(store, (m) => sent.push(m), 10, (id) => (id === a.id ? tasks : 0));
+  assert.deepEqual(restarter.request('build-3').waitingFor, [{ id: a.id, title: 'A', status: 'background' }]);
+  await sleep(60);
+  assert.deepEqual(sent, []);
+  tasks = 0;
+  await sleep(60);
+  assert.equal(sent.length, 1);
+});
+
 // --- supervisor.mjs on fake servers ------------------------------------------------------------
 
 const SUPERVISOR = join(SERVER_ROOT, 'supervisor.mjs');

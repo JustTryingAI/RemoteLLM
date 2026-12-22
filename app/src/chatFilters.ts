@@ -3,9 +3,12 @@ import type { Chat } from './types';
 export type Filter = 'all' | 'attention' | 'working';
 export type Indicator = 'attention' | 'working' | 'done';
 
+/** Ход закончен, но фоновые задачи агента ещё идут. */
+export const inBackground = (chat: Chat) => chat.status === 'idle' && !!chat.background;
+
 function indicator(chat: Chat): Indicator | undefined {
   if (chat.status === 'waiting' || chat.status === 'error') return 'attention';
-  if (chat.status === 'working') return 'working';
+  if (chat.status === 'working' || inBackground(chat)) return 'working';
   if (chat.status === 'idle' && chat.unread) return 'done';
 }
 

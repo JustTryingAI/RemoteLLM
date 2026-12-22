@@ -30,6 +30,8 @@ export type { ModelView, OutgoingImage } from './engine.js';
 const MODELS_TTL_MS = 60 * 60 * 1000;
 const IMPORT_HISTORY_LIMIT = 400;
 const CLOSE_GRACE_MS = 10_000;
+/** Потолок для сессии с фоновыми задачами: забытая команда (например, dev-сервер) не держит процесс вечно. */
+const BACKGROUND_MAX_MINUTES = 12 * 60;
 const SEND_WAIT_MS = 2_000;
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
@@ -65,6 +67,10 @@ type Live = {
   resumeBacklog?: boolean;
   idleTimer?: NodeJS.Timeout;
   closing: boolean;
+  /** Идёт ход самого агента. Его фоновые задачи могут работать и между ходами. */
+  turn: boolean;
+  /** Сколько фоновых задач идёт. */
+  background: number;
   /** Ты нажал «Стоп» — итог этого хода не ошибка, а остановка. */
   interrupted?: boolean;
 };
@@ -187,6 +193,12 @@ export class Runtime {
     return !!live && !live.closing;
   }
 
+  /** Сколько фоновых задач агента идёт в этом чате. */
+  backgroundOf(chatId: string): number {
+    const live = this.live.get(chatId);
+    return live && !live.closing ? live.background : 0;
+  }
+
   pendingFor(chatId: string): string[] {
     return [...this.pending].filter(([, p]) => p.chatId === chatId).map(([id]) => id);
   }
@@ -248,6 +260,7 @@ export class Runtime {
     clearTimeout(live.idleTimer);
     const busy = chat.status === 'working' || chat.status === 'waiting';
     if (!busy) live.interrupted = false;
+    live.turn = true;
 
     const ids = images.map((img) => this.media.save(img.data, img.type));
     this.store.append(chatId, {
@@ -559,7 +572,7 @@ export class Runtime {
     if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'chooseRegularMode');
     if (chat.fullAccess && (!chat.fullAuto || !engine.canFullAccess)) throw new HttpError(409, 'recheckAccessMode');
     const chatId = chat.id;
-    const live: Live = { closing: false } as Live;
+    const live: Live = { closing: false, turn: false, background: 0 } as Live;
 
     // seq задаёт порядок записи в журнал, ответ начинается раньше, при первой дельте.
     let startedAfterSeq: number | undefined;
@@ -595,6 +608,26 @@ export class Runtime {
         this.store.append(chatId, notice('autoDenied'));
         return Promise.resolve({ decision: 'deny', always: false });
       },
+      turnStart: () => {
+        if (this.live.get(chatId) !== live || live.closing) return;
+        clearTimeout(live.idleTimer);
+        if (!live.turn) live.interrupted = false;
+        live.turn = true;
+        const status = this.store.get(chatId)?.status;
+        if (status === 'idle' || status === 'error') this.store.update(chatId, { status: 'working' });
+      },
+      turnDropped: () => {
+        if (this.live.get(chatId) !== live || live.closing) return;
+        live.turn = false;
+        if (this.store.get(chatId)?.status === 'working') this.store.update(chatId, { status: 'idle' });
+        this.armIdle(live);
+      },
+      background: (count) => {
+        if (this.live.get(chatId) !== live || live.closing || live.background === count) return;
+        live.background = count;
+        this.store.update(chatId, {}); // приложение показывает фоновую работу
+        if (!live.turn) this.armIdle(live);
+      },
       turnEnd: (r, queued) => {
         startedAfterSeq = undefined;
         if (this.live.get(chatId) !== live) return;
@@ -618,7 +651,10 @@ export class Runtime {
           ...(l10n ? { l10n } : {}),
         });
         const more = queued || !!live.backlog?.length;
-        this.store.update(chatId, { status: more ? 'working' : ok ? 'idle' : 'error', unread: !more, costUsd: total });
+        live.turn = more;
+        // Фоновая субсессия могла спросить разрешение: её запрос переживает конец хода.
+        const rest = !ok ? 'error' : this.pendingFor(chatId).length ? 'waiting' : 'idle';
+        this.store.update(chatId, { status: more ? 'working' : rest, unread: !more, costUsd: total });
         if (!more && !live.closing) this.armIdle(live);
         if (!live.closing && live.backlog?.length) {
           const next = live.backlog.shift()!;
@@ -676,6 +712,7 @@ export class Runtime {
         const next = live.backlog.shift()!;
         const replacement = this.start(chat);
         replacement.backlog = live.backlog;
+        replacement.turn = true;
         replacement.session.send(next.text, next.images);
         return;
       } catch (error) {
@@ -727,14 +764,17 @@ export class Runtime {
     this.store.append(p.chatId, { kind: 'permission_answer', requestId, outcome, ...(reply.answers ? { answers: reply.answers } : {}) });
     const chat = this.store.get(p.chatId);
     if (chat?.status === 'waiting' && this.pendingFor(p.chatId).length === 0 && this.live.has(p.chatId)) {
-      this.store.update(p.chatId, { status: 'working' });
+      // Между ходами спрашивала фоновая задача: сам агент по-прежнему ждёт.
+      this.store.update(p.chatId, { status: this.live.get(p.chatId)!.turn ? 'working' : 'idle' });
     }
     p.resolve(reply);
   }
 
   private armIdle(live: Live): void {
     clearTimeout(live.idleTimer);
-    live.idleTimer = setTimeout(() => this.close(live), this.cfg.idleCloseMinutes * 60_000);
+    // Вместе с сессией оборвались бы и её фоновые задачи.
+    const minutes = live.background ? Math.max(BACKGROUND_MAX_MINUTES, this.cfg.idleCloseMinutes) : this.cfg.idleCloseMinutes;
+    live.idleTimer = setTimeout(() => this.close(live), minutes * 60_000);
     live.idleTimer.unref();
   }
 

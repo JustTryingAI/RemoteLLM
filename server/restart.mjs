@@ -4,7 +4,7 @@
 //    then moves it to dist-next/. The running server is not touched, so a broken build or a
 //    failing test changes nothing.
 // 2. Marks the build with an id (dist-next/verified.json) and asks the running server to restart
-//    with it. The server waits until no chat is mid-turn (this one included), then supervisor.mjs
+//    with it. The server waits until no chat is mid-turn (this one included) or has background tasks, then supervisor.mjs
 //    swaps in the new build and rolls back if it does not start. --now restarts at once; turns
 //    in progress are cut off.
 //
@@ -115,7 +115,7 @@ const waiting = reply.waitingFor ?? [];
 console.log('\nThe new build passed. Restart scheduled.');
 if (args.has('--now')) console.log('Restarting now: turns in progress will be cut off.');
 else if (waiting.length) {
-  console.log(`It starts once no chat is mid-turn. Busy now: ${waiting.map((c) => `«${c.title}» (${c.status})`).join(', ')}.`);
+  console.log(`It starts once no chat is mid-turn or has background tasks. Busy now: ${waiting.map((c) => `«${c.title}» (${c.status})`).join(', ')}.`);
 }
 
 if (chatId) {

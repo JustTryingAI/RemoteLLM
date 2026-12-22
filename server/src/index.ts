@@ -44,7 +44,7 @@ const media = new Media(path.join(cfg.dataDir, 'media'));
 runtime = new Runtime(cfg, store, media, (ev: ServerEvent) => broadcast(ev));
 refreshProjects(cfg, true); // после Runtime: он подключает движки, а они знают, где уже работали
 store.recoverAfterRestart();
-const restarter = new Restarter(store);
+const restarter = new Restarter(store, undefined, undefined, (id) => runtime.backgroundOf(id));
 // Метка «запущен супервизором» нужна только этому процессу, не агентам и их программам.
 delete process.env.REMOTELLM_SUPERVISOR;
 

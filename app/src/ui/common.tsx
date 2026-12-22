@@ -153,11 +153,12 @@ export function Avatar({ name, status, small }: { name: string; status?: ChatSta
   );
 }
 
-export function StatusBadge({ status }: { status: ChatStatus }) {
+export function StatusBadge({ status: own, background }: { status: ChatStatus; background?: boolean }) {
+  const status = background ? 'working' : own;
   return (
     <span class={`status status--${status}`}>
       <StatusMark status={status} />
-      <span class="status__text">{STATUS_TEXT[status]}</span>
+      <span class="status__text">{background ? t('ui.statusBackground') : STATUS_TEXT[status]}</span>
     </span>
   );
 }

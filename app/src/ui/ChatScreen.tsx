@@ -8,6 +8,7 @@ import { onMessageKey } from '../messageKeys';
 import { useMessageDraft } from '../messageDraft';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
+import { inBackground } from '../chatFilters';
 import { cost } from '../format';
 import { back } from '../router';
 import { resolveFile } from '../files';
@@ -690,7 +691,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
             <span class="chat-head__sub" aria-live="polite">
               <span class="chat-head__project">{projectName}</span>
               <span aria-hidden="true">·</span>
-              {activity === 'compacting' ? <span>{t('chatScreen.compacting')}</span> : <StatusBadge status={chat.status} />}
+              {activity === 'compacting' ? <span>{t('chatScreen.compacting')}</span> : <StatusBadge status={chat.status} background={inBackground(chat)} />}
             </span>
           </span>
         </button>

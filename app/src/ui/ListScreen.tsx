@@ -1,5 +1,5 @@
 import { ChatTitle } from './ChatTitle';
-import { chatFilters, type Filter } from '../chatFilters';
+import { chatFilters, inBackground, type Filter } from '../chatFilters';
 import { IndicatorLegend, ProjectIndicator, projectLabel } from './ProjectIndicators';
 import { SoundSheet } from './SoundSheet';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -46,9 +46,9 @@ export function ChatRow({ chat, project, now, active }: { active?: boolean; chat
       class={`chat-row chat-row--${chat.status}${chat.unread ? ' chat-row--unread' : ''}`}
       href={href({ name: 'chat', id: chat.id })}
       aria-current={active ? 'page' : undefined}
-      aria-label={`${chat.title}. ${preview(chat, agentName)}${chat.unread ? '. ' + t('list.unread') : ''}`}
+      aria-label={`${chat.title}. ${inBackground(chat) ? t('ui.statusBackground') + '. ' : ''}${preview(chat, agentName)}${chat.unread ? '. ' + t('list.unread') : ''}`}
     >
-      <Avatar name={project?.name ?? chat.projectId} status={chat.status} />
+      <Avatar name={project?.name ?? chat.projectId} status={inBackground(chat) ? 'working' : chat.status} />
       <div class="chat-row__body">
         <span class="chat-row__title">{chat.title}</span>
         <p class="chat-row__preview">{preview(chat, agentName)}</p>
