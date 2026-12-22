@@ -438,11 +438,12 @@ export function Feed(props: {
 
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
   useEffect(limitSelectAllToMessage, [props.chatId]);
-  const previews = useApp(s => s.codexImagePreviews);
-  // Пока настройка не загрузилась, показываем картинки, как по умолчанию на сервере.
-  const codexPreviews = agent.id === 'codex' ? previews !== false : undefined;
+  // Одна настройка для всех агентов. Пока она не загрузилась, показываем картинки, как по умолчанию на сервере.
+  const shown = useApp(s => s.codexImagePreviews) !== false;
+  // У Codex скрытые картинки убираем совсем, у остальных они остаются в карточке действия.
+  const previews = shown || (agent.id === 'codex' ? false : undefined);
   // Ленту пересобираем, только когда изменились записи: фрагменты ответа приходят часто.
-  const built = useMemo(() => buildFeed(props.entries, codexPreviews), [props.entries, codexPreviews]);
+  const built = useMemo(() => buildFeed(props.entries, previews), [props.entries, previews]);
   const items: FeedItem[] = props.streaming ? built.slice() : built;
   const lastUser = useMemo(() => {
     for (let i = props.entries.length - 1; i >= 0; i--) {
@@ -502,7 +503,7 @@ export function Feed(props: {
               <div class="bubble bubble--claude tool-image" key={id}>
                 <span class="tool-image__label">
                   <Icon name={item.generated ? 'image' : 'eye'} size={16} />
-                  {item.generated ? t('feed.codexCreatedImage') : t('feed.codexViewedImage')}
+                  {item.generated ? t('feed.codexCreatedImage') : t('feed.viewedImage', { agent: agent.name })}
                 </span>
                 <ImageStrip items={[{ url: mediaUrl(id), alt: item.file ?? id }]} />
               </div>
