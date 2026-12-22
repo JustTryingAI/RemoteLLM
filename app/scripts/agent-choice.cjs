@@ -192,6 +192,18 @@ const scenarios = {
     assert.equal(await t.page.locator('.agent-choice').count(), 0)
     await t.done()
   },
+  async 'a dropped agents request is asked again'(browser) {
+    const t = await open(browser, { storage: { lastAgent: 'claude' } })
+    let asked = 0
+    await t.page.route('**/api/agents', route => ++asked === 1 ? route.abort() : route.fallback())
+    await t.go('#/new/Atlas', false)
+    await t.page.fill('form textarea', 'Задача')
+    await t.submit.click({ timeout: 10000 })
+    await t.page.waitForURL(/chat\/1$/)
+    assert.equal(t.created().engineId, 'claude')
+    assert.ok(asked >= 2)
+    await t.done()
+  },
   async 'equal cards without overflow at 320, 390 and 1280 px'(browser) {
     for (const width of [320, 390, 1280]) {
       const t = await open(browser, { width })

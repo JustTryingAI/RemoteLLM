@@ -186,10 +186,20 @@ async function loadAll(): Promise<void> {
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
   // Сервер может запускать агента, чтобы проверить вход, — список чатов этого не ждёт.
+  loadAgents();
+}
+
+const AGENTS_RETRY_MS = 2000;
+let agentsTimer: ReturnType<typeof setTimeout> | undefined;
+
+function loadAgents(): void {
+  clearTimeout(agentsTimer);
   void api.agents().then((list) => set({ agents: list.map((a) => localAgent(a)) })).catch((err) => {
-    // Обрыв связи (status 0) список не трогает: после подключения спросим снова.
-    // Любой другой неудачный ответ — выбора нет. 404 даёт сервер старше выбора агента.
-    if (!(err instanceof ApiError) || err.status) set({ agents: [] });
+    // Любой неудачный ответ — выбора нет. 404 даёт сервер старше выбора агента.
+    if (!(err instanceof ApiError) || err.status) return set({ agents: [] });
+    // Запрос оборвался (status 0). Связь при этом могла остаться, поэтому переспрашиваем сами:
+    // иначе форма нового чата ждала бы запомненного агента бесконечно. После подключения спросит loadAll.
+    agentsTimer = setTimeout(() => { if (state.conn === 'online') loadAgents(); }, AGENTS_RETRY_MS);
   });
 }
 
