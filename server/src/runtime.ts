@@ -28,6 +28,9 @@ import { errorEntry, notice, type Chat, type ImageScope, type Store } from './st
 export type { ModelView, OutgoingImage } from './engine.js';
 
 const MODELS_TTL_MS = 60 * 60 * 1000;
+const READY_TTL_MS = 10 * 60 * 1000;
+const NOT_READY_TTL_MS = 30_000;
+const READY_WAIT_MS = 15_000;
 const IMPORT_HISTORY_LIMIT = 400;
 const CLOSE_GRACE_MS = 10_000;
 /** Потолок для сессии с фоновыми задачами: забытая команда (например, dev-сервер) не держит процесс вечно. */
@@ -90,6 +93,7 @@ export class Runtime {
   private pending = new Map<string, Pending>();
   private engines = new Map<string, Engine>();
   private modelsCache = new Map<string, { at: number; list: Promise<ModelView[]> }>();
+  private readyCache = new Map<string, { at: number; value: Promise<boolean> }>();
 
   constructor(
     private readonly cfg: Config,
@@ -133,15 +137,54 @@ export class Runtime {
     return engine;
   }
 
+  /** Движок, который выбрали для нового чата; без выбора — движок из config.json. */
+  private newChatEngine(id = this.cfg.engine): Engine {
+    if (!Object.hasOwn(ENGINES, id)) throw new HttpError(400, 'engineMissing', { id, list: Object.keys(ENGINES).join(', ') });
+    return this.engine(id);
+  }
+
+  /** Режим из config.json выбран для движка по умолчанию. Другой агент начинает с запросов разрешений. */
+  private defaultMode(engine: Engine): PermissionMode {
+    if (engine.id === this.cfg.engine) return this.cfg.defaultPermissionMode;
+    return engine.permissionModes.includes('default') ? 'default' : engine.permissionModes[0];
+  }
+
+  /**
+   * Агенты для нового чата: первым — движок из config.json, за ним остальные, где выполнен вход.
+   * Движок из config.json есть в списке всегда: без него чат создать нельзя.
+   */
+  async agents(): Promise<AgentInfo[]> {
+    const others = Object.keys(ENGINES).filter((id) => id !== this.cfg.engine);
+    const ready = await Promise.all(others.map((id) => this.isReady(id)));
+    return [this.cfg.engine, ...others.filter((_, i) => ready[i])].map((id) => this.agentInfo(this.engine(id), true));
+  }
+
+  /** Проверка запускает процесс агента, поэтому ответ помним. Нет входа — переспрашиваем чаще. */
+  private async isReady(id: string): Promise<boolean> {
+    const cached = this.readyCache.get(id);
+    if (cached && Date.now() - cached.at < ((await cached.value) ? READY_TTL_MS : NOT_READY_TTL_MS)) return cached.value;
+    // Агент не установлен или не ответил — для выбора это то же, что нет входа.
+    let timer: NodeJS.Timeout | undefined;
+    const value = Promise.race([
+      Promise.resolve().then(() => this.engine(id).ready?.() ?? true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(resolve, READY_WAIT_MS, false); }),
+    ]).catch(() => false).finally(() => clearTimeout(timer));
+    this.readyCache.set(id, { at: Date.now(), value });
+    return value;
+  }
+
   /** Имя агента для приложения: у чата — его движок, без чата — движок новых чатов. */
   agentOf(chat?: Chat): AgentInfo {
-    const engine = chat ? this.engineOf(chat) : this.engine(this.cfg.engine);
+    return chat ? this.agentInfo(this.engineOf(chat)) : this.agentInfo(this.engine(this.cfg.engine), true);
+  }
+
+  private agentInfo(engine: Engine, newChat = false): AgentInfo {
     return {
       id: engine.id, name: engine.agentName, product: engine.displayName,
       modes: engine.modeDescriptions?.map((m) => ({ id: m.id, ...localized({ title: m.title, hint: m.hint }) })),
       canDenyWithMessage: engine.canDenyWithMessage,
       canShowContext: engine.canShowContext,
-      defaultMode: chat ? undefined : this.cfg.defaultPermissionMode,
+      defaultMode: newChat ? this.defaultMode(engine) : undefined,
       canImport: !!engine.listSessions && !!engine.loadSession,
       canFullAuto: engine.canFullAuto,
       canFullAccess: engine.canFullAccess,
@@ -204,10 +247,10 @@ export class Runtime {
   }
 
   /** lang — язык того, кто создаёт чат: на нём заголовок по умолчанию. */
-  createChat(projectId: string, title?: string, mode?: PermissionMode, lang: Lang = 'en'): Chat {
+  createChat(projectId: string, title?: string, mode?: PermissionMode, lang: Lang = 'en', engineId?: string): Chat {
     this.project(projectId);
-    const engine = this.engine(this.cfg.engine);
-    const permissionMode = mode ?? this.cfg.defaultPermissionMode;
+    const engine = this.newChatEngine(engineId);
+    const permissionMode = mode ?? this.defaultMode(engine);
     this.assertMode(engine, permissionMode);
     return this.store.create({ projectId, engine: engine.id, title: title?.trim() || t(lang, 'newChat'), permissionMode });
   }
@@ -471,8 +514,8 @@ export class Runtime {
   }
 
   /** В истории могут быть чаты разных движков. */
-  models(chatId?: string): Promise<ModelView[]> {
-    return this.modelsOf(chatId ? this.engineOf(this.chat(chatId)) : this.engine(this.cfg.engine));
+  models(chatId?: string, engineId?: string): Promise<ModelView[]> {
+    return this.modelsOf(chatId ? this.engineOf(this.chat(chatId)) : this.newChatEngine(engineId));
   }
 
   /** Кешируем на час: список моделей спрашивать дорого (может понадобиться запуск процесса). */
@@ -516,22 +559,22 @@ export class Runtime {
     this.store.update(chatId, { archived });
   }
 
-  /** Сессии в папке проекта, начатые на компьютере (движком новых чатов). */
-  async projectSessions(projectId: string) {
+  /** Сессии в папке проекта, начатые на компьютере (выбранным движком). */
+  async projectSessions(projectId: string, engineId?: string) {
     const project = this.project(projectId);
-    const engine = this.engine(this.cfg.engine);
+    const engine = this.newChatEngine(engineId);
     if (!engine.listSessions) return [];
     const sessions = await engine.listSessions(engineCwd(project, engine.id));
     return sessions.map((s) => ({ ...s, chatId: this.store.findBySession(s.sessionId)?.id ?? null }));
   }
 
   /** lang — язык того, кто импортирует: на нём заголовок, если у сессии своего нет. */
-  async importSession(projectId: string, sessionId: string, lang: Lang = 'en'): Promise<Chat> {
+  async importSession(projectId: string, sessionId: string, lang: Lang = 'en', engineId?: string): Promise<Chat> {
     const project = this.project(projectId);
     const existing = this.store.findBySession(sessionId);
     if (existing) return existing;
 
-    const engine = this.engine(this.cfg.engine);
+    const engine = this.newChatEngine(engineId);
     if (!engine.loadSession) throw new HttpError(501, 'importUnsupported', { engine: engine.displayName });
     const session = await engine.loadSession(engineCwd(project, engine.id), sessionId, IMPORT_HISTORY_LIMIT);
     if (!session) throw new HttpError(404, 'sessionNotFound');
@@ -544,7 +587,7 @@ export class Runtime {
       projectId,
       engine: engine.id,
       title: inLang(session.title, lang).slice(0, 80),
-      permissionMode: this.cfg.defaultPermissionMode,
+      permissionMode: this.defaultMode(engine),
       sessionId,
       started: true,
     });

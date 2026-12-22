@@ -1,12 +1,13 @@
 import { onMessageKey } from '../messageKeys';
 import { useMessageDraft } from '../messageDraft';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { useAttachments } from '../attachments';
 import { byRecentUse } from '../projects';
 import { back, go, href } from '../router';
-import { actions, useAgent, useApp } from '../store';
+import { actions, engineParam, useApp, useNewChatAgent } from '../store';
 import type { Agent, EffortLevel, ModelInfo, PermissionMode } from '../types';
 import { AUTO_MODES, Icon, IconButton, modeInfo, MODES, ModeSheet, TopBar, dismissSheet } from './common';
+import { AgentChoice } from './AgentChoice';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ModelSheet, modelLabel } from './ModelContext';
 import { t } from '../i18n';
@@ -40,24 +41,40 @@ function lastMode(agent: Agent): PermissionMode {
   return (agent.modes ?? MODES).find((m) => m.id === saved)?.id ?? agent.defaultMode ?? 'acceptEdits';
 }
 
+const lastModel = (agent: Agent) => localStorage.getItem(preferenceKey(LAST_MODEL, agent.id)) ?? '';
+const lastEffort = (agent: Agent) => (localStorage.getItem(preferenceKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '';
+
 export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
   const allProjects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
   const projects = byRecentUse(allProjects, chats);
   const conn = useApp((s) => s.conn);
-  const agent = useAgent();
+  const { agent, agents, pending } = useNewChatAgent();
   const [projectId, setProjectId] = useState(() => preset ?? localStorage.getItem(LAST_PROJECT) ?? '');
   const [mode, setMode] = useState<PermissionMode>(() => lastMode(agent));
-  useEffect(() => setMode(lastMode(agent)), [agent.id, agent.defaultMode]);
   const draft = useMessageDraft();
   const { text, setText, sending: busy } = draft;
   const [sheet, setSheet] = useState<'none' | 'mode' | 'model'>('none');
-  const [model, setModel] = useState(() => localStorage.getItem(preferenceKey(LAST_MODEL, agent.id)) ?? '');
-  const [effort, setEffort] = useState<EffortLevel | ''>(() => (localStorage.getItem(preferenceKey(LAST_EFFORT, agent.id)) as EffortLevel | null) ?? '');
+  const [model, setModel] = useState(() => lastModel(agent));
+  const [effort, setEffort] = useState<EffortLevel | ''>(() => lastEffort(agent));
   const [fast, setFast] = useState<boolean>();
   const [models, setModels] = useState<ModelInfo[]>();
   const files = useAttachments();
-  useEffect(() => void actions.models().then(setModels, () => undefined), []);
+  const [scope, setScope] = useState<AutoScope | undefined>(() => lastAuto(agent));
+  // У каждого агента свои режимы и модели: при смене подставляем его последний выбор.
+  useLayoutEffect(() => {
+    setMode(lastMode(agent));
+    setScope(lastAuto(agent));
+    setModel(lastModel(agent));
+    setEffort(lastEffort(agent));
+    setFast(undefined);
+  }, [agent.id, agent.defaultMode]);
+  useEffect(() => {
+    let current = true;
+    setModels(undefined);
+    if (!pending) actions.models(undefined, agent).then((list) => current && setModels(list), () => undefined);
+    return () => { current = false; };
+  }, [agent.id, pending]);
   const [pickProject, setPickProject] = useState(false);
   const [error, setError] = useState('');
 
@@ -66,11 +83,12 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
 
   async function start(e: Event) {
     e.preventDefault();
-    if (busy || !project || (!text.trim() && !files.items.length) || offline || files.busy) return;
+    if (busy || pending || !project || (!text.trim() && !files.items.length) || offline || files.busy) return;
     draft.begin();
     setError('');
     try {
       const chat = await actions.createChat(project.id, mode, text, {
+        engine: engineParam(agent.id),
         model: model || undefined,
         effort: effort || undefined,
         fast,
@@ -83,6 +101,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
         localStorage.setItem(preferenceKey(LAST_MODE, agent.id),
           automatic === 'full' ? 'full-access' : automatic === 'project' ? 'full-auto' : mode);
         rememberModel(agent.id, model, effort);
+        actions.rememberAgent(agent.id);
         localStorage.setItem(LAST_PROJECT, project.id);
       } catch {
         // Storage failure must not invite a second send.
@@ -96,7 +115,6 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
     }
   }
 
-  const [scope, setScope] = useState<AutoScope | undefined>(() => lastAuto(agent));
   const automatic = agent.canFullAuto && (scope !== 'full' || agent.canFullAccess) ? scope : undefined;
   const m = automatic ? AUTO_MODES[automatic] : modeInfo(mode, agent);
 
@@ -138,6 +156,8 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
             </button>
           )}
         </fieldset>
+
+        <AgentChoice agents={agents} value={agent.id} disabled={busy} />
 
         <div class="group">
           <span class="group__title">{t('newChat.permissionMode')}</span>
@@ -218,7 +238,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
           class="btn btn--primary btn--block"
           type="submit"
           onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
-          disabled={busy || !project || (!text.trim() && !files.items.length) || offline || files.busy}
+          disabled={busy || pending || !project || (!text.trim() && !files.items.length) || offline || files.busy}
         >
           {busy ? t('newChat.creating') : automatic ? t('ui.createAuto', { mode: m.title }) : t('newChat.create')}
         </button>
@@ -244,6 +264,7 @@ export function NewChatScreen({ projectId: preset }: { projectId?: string }) {
       )}
       {sheet === 'model' && (
         <ModelSheet
+          agent={agent}
           value={model}
           fast={fast}
           effort={effort}

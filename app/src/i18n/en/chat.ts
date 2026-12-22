@@ -148,6 +148,7 @@ export default {
   'newChat.project': 'Project',
   'newChat.collapse': 'Collapse',
   'newChat.changeProject': 'Change project · {count}',
+  'newChat.agent': 'Agent',
   'newChat.permissionMode': 'Permission mode',
   'newChat.modeAria': 'Permission mode: {mode}. Change',
   'newChat.model': 'Model',

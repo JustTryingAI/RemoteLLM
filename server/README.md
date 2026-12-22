@@ -63,6 +63,8 @@ npm run restart -- --now       # не ждать чаты: идущие ходы
 
 3. Перезапустите сервер и пересоберите приложение (`remotellm.cmd --build` в Windows). Старые чаты сохраняют свой движок.
 
+Если на компьютере выполнен вход и в Codex, и в Claude Code, менять `config.json` не обязательно: агент выбирается на экране «Новый чат».
+
 | Режим | Права Codex |
 |---|---|
 | `default` | Чтение. Для расширения доступа Codex может запросить разовое подтверждение. |
@@ -122,7 +124,7 @@ npm run restart -- --now       # не ждать чаты: идущие ходы
 | `token` | генерируется | Секрет для всех запросов. Не коммитить. |
 | `projects` | сам RemoteLLM | Белый список папок. Чат можно открыть только в них (плюс найденные через `autoProjectRoots`). |
 | `autoProjectRoots` | папка, где лежит RemoteLLM | Внутри неё проекты находятся сами: любая папка, где уже запускали Claude Code. `[]` — только `projects`. |
-| `engine` | `claude` | Движок новых чатов (см. «Движки»). Уже созданные чаты остаются на своём движке. |
+| `engine` | `claude` | Движок новых чатов по умолчанию (см. «Движки»). Когда готовы несколько агентов, на экране «Новый чат» можно выбрать другого. Уже созданные чаты остаются на своём движке. |
 | `defaultPermissionMode` | `acceptEdits` | Режим новых чатов: `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`. `bypassPermissions` запрещён. |
 | `idleCloseMinutes` | `15` | Через сколько минут простоя закрыть процесс движка у чата. История остаётся, следующее сообщение продолжит сессию. Пока у агента идут фоновые задачи (субсессии, команды), сессия не закрывается, но не дольше 12 часов без сообщений. |
 | `publicDir` | `../app/dist` | Сборка приложения, которую сервер раздаёт как сайт. |
@@ -179,6 +181,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
    - `agentName` и `displayName` — как называть агента в приложении («Codex» в «Codex работает…») и сам продукт («Codex CLI»);
    - `models()` — список моделей (и какие уровни усилия у каждой);
    - `permissionModes` — какие из общих режимов разрешений движок поддерживает;
+   - `ready()` (по желанию) — выполнен ли вход. Агента без входа приложение не предлагает; нет метода — предлагает всегда;
    - по желанию: `listSessions` и `loadSession` (кнопка «Продолжить сессию с компьютера»), `recentDirs` (автопоиск проектов).
 2. В `EngineSession` реализовать `send`, `interrupt`, `setPermissionMode`, `setModel`, `setEffort`, `close`, `done` и по желанию `contextUsage`.
 3. Всё, что делает агент, сообщать через `options.events` (`SessionEvents`):
@@ -190,7 +193,7 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
    - `turnStart` — агент начал ход сам, без сообщения (например, досчитала фоновая задача); `turnDropped` — такой ход оказался пустым;
    - `background` — сколько фоновых задач идёт.
 4. Зарегистрировать конструктор в `src/engines/index.ts`.
-5. В `config.json` указать идентификатор нового движка в `engine` и перезапустить сервер. Новые чаты пойдут через новый движок, старые останутся на своём.
+5. Перезапустить сервер: новый агент появится в выборе на экране «Новый чат». Чтобы он был агентом по умолчанию, указать его идентификатор в `engine` файла `config.json`. Старые чаты останутся на своём движке.
 
 Телефон и HTTP API менять не нужно: приложение показывает только общие записи ленты (`Entry` в `src/store.ts`) и не знает, какой агент их прислал.
 
@@ -260,10 +263,11 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
 | GET | `/api/projects` | | проекты |
 | GET | `/api/server/restart` | | `{supervised, pending, waitingFor[{id, title, status}], last?}` (`status` ещё и `background`: ход закончен, идут фоновые задачи) — запрошенный перезапуск и итог прошлого |
 | POST | `/api/server/restart` | `{build, chatId?, now?}` — `build` из `dist-next/verified.json` | 202, то же — перезапуск, когда чаты свободны (см. [Обновление сервера](#обновление-сервера)) |
-| GET | `/api/agent` | | `{id, name, product}` — движок новых чатов: «Claude», «Claude Code» |
+| GET | `/api/agent` | | `{id, name, product}` — движок новых чатов по умолчанию: «Claude», «Claude Code» |
+| GET | `/api/agents` | | агенты для нового чата в том же виде: первым движок из `config.json`, за ним остальные, где выполнен вход |
 | GET | `/api/folders` | | `{configFile, roots, projects[{name, path, auto}]}` — откуда взялись разрешённые папки |
 | GET | `/api/chats?archived=1` | | чаты, свежие сверху |
-| POST | `/api/chats` | `{projectId, title?, permissionMode?}` | чат |
+| POST | `/api/chats` | `{projectId, title?, permissionMode?, engineId?}` — без `engineId` агент по умолчанию | чат |
 | GET | `/api/chats/:id` | | чат |
 | PATCH | `/api/chats/:id` | `{title?, permissionMode?, model?, effort?, messageMode? (queue/steer), archived?, unread?: false}` (`model`/`effort` = `""` — по умолчанию) | чат |
 | GET | `/api/chats/:id/entries?after=N` | | записи с `seq > N` |
@@ -272,12 +276,12 @@ RemoteLLM — обёртка: чаты, история, телефон, запр
 | GET | `/api/chats/:id/skills` | | навыки проекта для движка чата: `[{name, description}]`, без встроенных команд Claude и отключённых навыков Codex |
 | GET | `/api/chats/:id/image?path=…` | | картинка с диска (путь от папки проекта или абсолютный; только проекты и `imageRoots`) |
 | GET | `/api/media/:id` | | картинка из сообщений чата |
-| GET | `/api/models` | | модели движка и доступные уровни усилия |
+| GET | `/api/models?engineId=…` | | модели движка и доступные уровни усилия; с `chatId` — модели движка этого чата |
 | GET | `/api/connect-info` | | состояние Tailscale и адрес `tailscale serve` для телефона |
 | POST | `/api/chats/:id/interrupt` | | `{interrupted}` |
 | POST | `/api/chats/:id/permissions/:requestId` | `{decision: "allow"\|"deny", always?, message?}` | `{ok}` |
-| GET | `/api/projects/:id/sessions` | | сессии Claude Code в папке проекта (и из десктопа) |
-| POST | `/api/projects/:id/import` | `{sessionId}` | чат с историей этой сессии |
+| GET | `/api/projects/:id/sessions?engineId=…` | | сессии выбранного агента в папке проекта (и из десктопа) |
+| POST | `/api/projects/:id/import` | `{sessionId, engineId?}` | чат с историей этой сессии |
 
 Чат: `status` — `idle` (ждёт тебя), `working`, `waiting` (нужен ответ на запрос разрешения), `error`; `unread`; `asks` — агент закончил вопросом обычным текстом («?» в последнем абзаце), статус при этом `idle`; `pendingPermissions` — id открытых запросов; `background` — сколько фоновых задач агента идёт (может быть больше нуля и при `idle`); `costUsd` — оценка по ценам API (при подписке это не счёт).
 

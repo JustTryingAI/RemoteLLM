@@ -439,6 +439,13 @@ export class ClaudeEngine implements Engine {
     return models.map(modelView);
   }
 
+  /** tokenSource 'none' — входа нет. Ключ API и внешние провайдеры (Bedrock, Vertex) считаются входом. */
+  async ready(): Promise<boolean> {
+    const account = await this.probe((q) => q.accountInfo(), 'probeAccount');
+    return account.tokenSource !== 'none' || (!!account.apiKeySource && account.apiKeySource !== 'none')
+      || (!!account.apiProvider && account.apiProvider !== 'firstParty');
+  }
+
   usageLimits(): Promise<UsageLimits | null> {
     return this.limits.read([...this.open][0]?.q, (fn) => this.probe(fn, 'probeLimits'));
   }

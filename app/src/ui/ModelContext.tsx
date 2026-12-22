@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
 import { actions, useAgent } from '../store';
-import type { Chat, ContextUsage, EffortLevel, ModelInfo } from '../types';
+import type { Agent, Chat, ContextUsage, EffortLevel, ModelInfo } from '../types';
 import { Sheet } from './common';
 import { locale, t, type Key } from '../i18n';
 
@@ -104,6 +104,8 @@ function EffortSlider({ levels, value, model, disabled, onChange, fast, onFast }
  */
 export function ModelSheet(props: {
   chat?: Chat;
+  /** Агент нового чата: самого чата ещё нет. */
+  agent?: Agent;
   value: string;
   effort: EffortLevel | '';
   offline: boolean;
@@ -112,7 +114,8 @@ export function ModelSheet(props: {
   onApply: (model: string, effort: EffortLevel | '', fast?: boolean) => Promise<void> | void;
   onClose: () => void;
 }) {
-  const agent = useAgent(props.chat);
+  const own = useAgent(props.chat);
+  const agent = props.agent ?? own;
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [model, setModel] = useState(props.value || 'default');
@@ -123,7 +126,7 @@ export function ModelSheet(props: {
 
   function load() {
     setLoadError('');
-    actions.models(props.chat).then(setModels, (err) => setLoadError(err instanceof Error ? err.message : String(err)));
+    actions.models(props.chat, agent).then(setModels, (err) => setLoadError(err instanceof Error ? err.message : String(err)));
   }
   useEffect(load, []);
 
