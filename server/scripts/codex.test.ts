@@ -156,6 +156,21 @@ test('контекст Codex учитывает только последний 
   assert.equal(p.contexts[0]?.maxTokens, 828400);
 });
 
+for (const [name, result, expected] of [
+  ['вход выполнен', { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }, true],
+  ['входа нет', { account: null, requiresOpenaiAuth: true }, false],
+  ['свой провайдер без входа OpenAI', { account: null, requiresOpenaiAuth: false }, true],
+] as const) {
+  test('account/read: ' + name, timeout, async (t) => {
+    const p = peer(t);
+    const ready = p.engine.ready();
+    await p.init();
+    const ask = await p.next('account/read');
+    p.send({ id: ask.id, result });
+    assert.equal(await ready, expected);
+  });
+}
+
 test('model/list: страницы, модель по умолчанию и неизвестные уровни', timeout, async (t) => {
   const p = peer(t);
   const models = p.engine.models();

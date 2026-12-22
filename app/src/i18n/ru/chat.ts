@@ -150,6 +150,7 @@ export default {
   'newChat.project': 'Проект',
   'newChat.collapse': 'Свернуть',
   'newChat.changeProject': 'Сменить проект · {count}',
+  'newChat.agent': 'Агент',
   'newChat.permissionMode': 'Режим разрешений',
   'newChat.modeAria': 'Режим разрешений: {mode}. Изменить',
   'newChat.model': 'Модель',

@@ -363,6 +363,14 @@ export class CodexEngine implements Engine {
     });
   }
 
+  /** Своему провайдеру из config.toml вход OpenAI не нужен (requiresOpenaiAuth: false). */
+  async ready(): Promise<boolean> {
+    return this.probe(this.ctx.anyProjectDir() ?? process.cwd(), async rpc => {
+      const { account, requiresOpenaiAuth } = await rpc.call<{ account: unknown; requiresOpenaiAuth: boolean }>('account/read', { refreshToken: false });
+      return !!account || !requiresOpenaiAuth;
+    });
+  }
+
   async models(): Promise<ModelView[]> {
     return this.probe(this.ctx.anyProjectDir() ?? process.cwd(), async rpc => {
       const models: ModelView[] = [];
