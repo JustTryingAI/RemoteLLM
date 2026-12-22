@@ -38,7 +38,10 @@ async function test(browser, engine, width) {
   }
   const busy = {...chat,id:'b',projectId:'p1',status:'working',title:'Собрать приложение'}
   const done = {...busy,id:'c',status:'idle',unread:true,title:'Обновить документацию'}
-  chats.push(busy, done, {...busy,id:'d',status:'waiting',title:'Запрос разрешения'},
+  const asking = {...busy,id:'d',status:'waiting',title:'Запрос разрешения'}
+  // На широком экране выбор проекта сразу открывает его первый чат.
+  Object.assign(fixtures, {'/api/chats/d':asking,'/api/chats/d/entries':[]})
+  chats.push(busy, done, asking,
     {...chat,id:'e',archived:true,status:'working',title:'Архив'})
   await page.goto(home)
   const beacon = page.getByRole('button',{name:/Показать чаты проекта Маяк/})
@@ -56,6 +59,17 @@ async function test(browser, engine, width) {
   socket.send(JSON.stringify({ type:'chat', chat:{...done,unread:false} }))
   await beacon.locator('.project-signal--done').waitFor({state:'detached'})
   assert.equal(await signals.count(),2)
+  const row = page.locator('.chat-row[href$="/c"]')
+  await beacon.click()
+  await page.locator('input[placeholder="Поиск по чатам"]:visible').fill('')
+  socket.send(JSON.stringify({ type:'chat', chat:{...done,asks:true} }))
+  await row.locator('.counter--waiting').waitFor()
+  assert.equal(await row.locator('.counter--waiting').innerText(),'?')
+  assert.match(await row.getAttribute('aria-label'), /Агент задал вопрос/)
+  assert.equal(await beacon.locator('.project-signal--done').count(),0)
+  if (process.env.SHOT) await page.screenshot({path:path.join(process.env.SHOT,`asks-${engine}-${width}.png`)})
+  socket.send(JSON.stringify({ type:'chat', chat:{...done,unread:false,asks:true} }))
+  await row.locator('.counter').waitFor({state:'detached'})
   await settings()
   const toggle = page.getByRole('switch',{name:'Индикаторы состояния проектов'})
   await page.getByRole('button',{name:'Что означают цвета'}).click()

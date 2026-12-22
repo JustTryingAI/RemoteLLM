@@ -56,6 +56,8 @@ export type Chat = {
   archived: boolean;
   status: ChatStatus;
   unread: boolean;
+  /** Агент закончил вопросом обычным текстом; старый сервер поле не присылает. */
+  asks?: boolean;
   createdAt: string;
   updatedAt: string;
   costUsd?: number;
