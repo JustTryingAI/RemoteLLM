@@ -291,7 +291,7 @@ async function shared(browser, width) {
     // Пять часов есть только у Claude, но в общем списке режим доступен.
     await page.locator('.dial-settings input[value=fiveHour]').waitFor()
     assert.equal(await page.locator('.dial-settings').count(), 1)
-    assert.equal(await page.locator('.dial-settings legend').innerText(), 'Индикаторы в шапке чата')
+    assert.equal(await page.locator('.dial-settings legend').innerText(), 'Индикаторы токенов')
     assert.equal(await page.locator('.dial-settings input:checked').count(), 1)
   }
   const stored = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith('remotellm.headerDials'))))

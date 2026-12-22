@@ -187,7 +187,7 @@ export default {
   'usage.reset': 'Resets',
   'usage.untilReset': 'Until reset',
   'usage.dataAt': 'Data as of {time}',
-  'usage.header': 'Chat header indicators',
+  'usage.header': 'Token indicators',
   'usage.autoHint': 'One view for every agent. In Auto, two limits sit to the right of the context: 5-hour usage inside, weekly outside. A single limit goes around the context. If an agent lacks the chosen limit, the available one is shown.',
   'usage.autoNoData': 'Once usage data appears, Auto will add it to the chat context.',
 };
