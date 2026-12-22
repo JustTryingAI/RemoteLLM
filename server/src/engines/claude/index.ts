@@ -39,6 +39,7 @@ import { AsyncQueue } from '../../queue.js';
 import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
 
 const PROBE_TIMEOUT_MS = 60_000;
+const CONTEXT_EVERY_MS = 5_000;
 
 /** what — что спрашивали: «Контекст», «Список моделей», «Лимиты». */
 function withTimeout<T>(p: Promise<T>, ms: number, what: Key): Promise<T> {
@@ -135,6 +136,8 @@ class ClaudeSession implements EngineSession {
    * может начаться заново, тогда прибавляем прежний итог чата.
    */
   private costOffset?: number;
+  /** Когда последний раз спрашивали про контекст. */
+  private contextAskedAt = 0;
   private costBefore: number;
 
   constructor(
@@ -270,6 +273,7 @@ class ClaudeSession implements EngineSession {
         const model = msg.message.model;
         if (model && model !== '<synthetic>') ev.model(model);
         for (const e of assistantEntries(msg.message.content)) ev.entry(e);
+        this.refreshContextMidTurn();
         return;
       }
 
@@ -362,8 +366,17 @@ class ClaudeSession implements EngineSession {
     };
   }
 
-  /** После хода запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
+  /**
+   * Посреди хода узнаём заполненность контекста не чаще, чем раз в CONTEXT_EVERY_MS: ход может
+   * длиться часами, и всё это время кольцо в шапке показывало бы прошлое значение или прочерк.
+   */
+  private refreshContextMidTurn(): void {
+    if (Date.now() - this.contextAskedAt >= CONTEXT_EVERY_MS) void this.refreshContext();
+  }
+
+  /** Запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
   private async refreshContext(): Promise<void> {
+    this.contextAskedAt = Date.now();
     try {
       const u = await withTimeout(this.q.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS, 'probeContext');
       this.opts.events.context({ percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() });
