@@ -26,8 +26,9 @@ import type { Entry } from './store.js';
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk';
 export const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'];
 
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** persistent — долгая работа без остановки (Codex). Модель сообщает, поддерживает ли его. */
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'persistent';
+export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
 
 /** Модель в списке для телефона. */
 export type ModelView = {
@@ -223,6 +224,20 @@ export type LimitWindow = { usedPercent: number; resetsAt: number };
 /** Лимиты аккаунта: окна, которые движок знает; at — когда получены (мс). */
 export type UsageLimits = { fiveHour?: LimitWindow; week?: LimitWindow; at: number };
 
+/** Сведения для окна «Агенты». Почты здесь нет намеренно: окно видно на всех подключённых устройствах. */
+export type AgentAbout = {
+  signedIn: boolean;
+  /** Подписка или способ входа: «Claude Team», «ChatGPT Pro», «API key». */
+  account?: string;
+  /** Версия той программы, которую запускает сервер, а не любой установленной рядом. */
+  version?: string;
+  /** Пакет npm, по которому узнаём свежую версию. */
+  npmPackage?: string;
+  /** Нет — агент обновляется вместе с RemoteLLM. */
+  updateCommand?: string;
+  loginCommand: string;
+};
+
 /** Сессия движка на компьютере — для «Продолжить сессию с компьютера». */
 export type SessionSummary = { sessionId: string; title: string; lastModified: number };
 
@@ -263,6 +278,11 @@ export interface Engine {
 
   /** Запустить или продолжить сессию чата. */
   start(options: SessionOptions): EngineSession;
+  /**
+   * Выполнен ли на компьютере вход для этого агента. Без сообщений и расхода лимитов.
+   * Нужен выбору агента в новом чате; нет метода — считаем, что вход не требуется.
+   */
+  ready?(): Promise<boolean>;
   /** Модели, доступные этому входу. Обёртка кеширует список на час. */
   models(): Promise<ModelView[]>;
 
@@ -274,6 +294,8 @@ export interface Engine {
    */
   usageLimits?(): Promise<UsageLimits | null>;
 
+  /** Версия и вход для окна «Агенты». Ошибка значит, что программы нет или она не отвечает. */
+  about?(): Promise<AgentAbout>;
   /** Сессии движка в папке проекта — в том числе начатые на компьютере (необязательно). */
   listSessions?(cwd: string): Promise<SessionSummary[]>;
   /** История сессии для импорта: заголовок и записи ленты; null — нет такой сессии. */

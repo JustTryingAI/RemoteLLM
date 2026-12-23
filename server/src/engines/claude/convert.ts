@@ -118,12 +118,18 @@ function imagesOf(content: unknown, save?: SaveImage): string[] {
     .filter((id): id is string => !!id);
 }
 
-/** Ответ Claude: текст и вызовы инструментов. Размышления (thinking) не показываем. */
-export function assistantEntries(content: unknown): Entry[] {
+/**
+ * Ответ Claude: текст и вызовы инструментов. Размышления (thinking) не показываем.
+ * Но реплики по ходу работы, в том числе ответы на уточнения, Claude тоже присылает блоками thinking.
+ * SDK перечисляет их номера в narration_block_indexes — это слова человеку, показываем как текст.
+ */
+export function assistantEntries(content: unknown, narration: readonly number[] = []): Entry[] {
   const out: Entry[] = [];
-  for (const b of blocks(content)) {
+  for (const [i, b] of blocks(content).entries()) {
     if (b.type === 'text' && str(b.text)?.trim()) {
       out.push({ kind: 'assistant', text: String(b.text) });
+    } else if (b.type === 'thinking' && narration.includes(i) && str(b.thinking)?.trim()) {
+      out.push({ kind: 'assistant', text: String(b.thinking).trim() });
     } else if (b.type === 'tool_use') {
       const input = (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, unknown>;
       const name = String(b.name ?? 'tool');
@@ -164,7 +170,10 @@ function isInternalText(text: string): boolean {
 /** История существующей сессии (для импорта) → записи чата. */
 export function historyEntries(type: string, message: unknown, save?: SaveImage): Entry[] {
   const msg = (message && typeof message === 'object' ? message : {}) as { content?: unknown };
-  if (type === 'assistant') return assistantEntries(msg.content);
+  if (type === 'assistant') {
+    // В сохранённой истории пометок SDK нет. Текст есть только у реплик, у размышлений он пустой.
+    return assistantEntries(msg.content, blocks(msg.content).map((_, i) => i));
+  }
   if (type !== 'user') return [];
   if (typeof msg.content === 'string') {
     return isInternalText(msg.content) ? [] : [{ kind: 'user', text: msg.content }];

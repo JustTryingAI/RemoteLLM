@@ -62,7 +62,7 @@ export default {
   'feed.turnFailed': 'Ход завершён с ошибкой',
   'feed.steps': { one: '{n} шаг', few: '{n} шага', many: '{n} шагов' },
   'feed.codexCreatedImage': 'Codex создал изображение',
-  'feed.codexViewedImage': 'Codex · просмотр изображения',
+  'feed.viewedImage': '{agent} · просмотр изображения',
   'feed.compactRequested': 'Ты попросил сжать контекст',
   'feed.deliverySteer': 'Уточнение к текущей задаче',
   'feed.deliveryQueue': 'Отправлено в очередь',

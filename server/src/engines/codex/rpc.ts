@@ -103,8 +103,12 @@ export class Rpc {
     if (!this.closing) this.child.stdin.write(JSON.stringify(msg) + '\n');
   }
 
+  /** «remotellm/0.178.0 (Windows …)»: здесь Codex называет свою версию. */
+  userAgent = '';
+
   async initialize(): Promise<void> {
-    await this.call('initialize', { clientInfo: { name: 'remotellm', version: '0.1.0' } });
+    const info = await this.call<{ userAgent?: string }>('initialize', { clientInfo: { name: 'remotellm', version: '0.1.0' } });
+    this.userAgent = info?.userAgent ?? '';
     this.write({ method: 'initialized' });
   }
 

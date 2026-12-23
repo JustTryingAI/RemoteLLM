@@ -436,7 +436,11 @@ a { color: inherit; }
 .sheet__back + .sheet__title { flex: 1; min-width: 0; }
 .sheet__head > .btn { flex: none; }
 .sheet__title { margin: 0; font-size: var(--text-lg); line-height: 24px; font-weight: var(--weight-bold); }
-.sheet__body { overflow-y: auto; min-height: 0; display: grid; gap: var(--space-3); }
+.sheet__body {
+  overflow-y: auto; min-height: 0; display: grid; gap: var(--space-3);
+  /* Полоса прокрутки занимает внешний отступ листа. Карточки, кнопки и рамка фокуса остаются видны. */
+  margin-inline: -6px -14px; padding-inline: 6px 14px;
+}
 .sheet__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-3); }
 .sheet__note { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 @keyframes fade { from { opacity: 0; } }
@@ -454,6 +458,7 @@ a { color: inherit; }
 .menu__item:disabled { color: var(--text-muted); }
 .menu__item:disabled > .icon { color: var(--text-muted); }
 .menu__text { flex: 1; display: grid; }
+.indicator-summary { min-width: 0; grid-template-columns: minmax(0, 1fr); white-space: nowrap; }
 .menu__hint { font-size: var(--text-xs); color: var(--text-muted); font-weight: 400; }
 .menu__value { font-size: var(--text-sm); color: var(--text-secondary); font-weight: 400; }
 .menu__sep { height: 1px; background: var(--border); margin: var(--space-2) var(--space-3); }
@@ -487,6 +492,8 @@ a { color: inherit; }
 .choice--single { min-height: 48px; align-items: center; padding-block: var(--space-2); }
 .choice--single .choice__radio { margin-top: 0; }
 .choice__body { display: grid; gap: 2px; }
+.agent-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.agent-choice .choice { box-shadow: var(--shadow-soft); }
 .choice__title { font-weight: var(--weight-medium); }
 .choice__hint { font-size: var(--text-sm); color: var(--text-secondary); line-height: 19px; }
 .choice__tag { font-size: var(--text-xs); color: var(--accent); font-weight: var(--weight-medium); }
@@ -857,7 +864,10 @@ a { color: inherit; }
 /* Вопрос агента: варианты ответа прокручиваются, кнопки остаются на месте. */
 .perm--ask { border-color: var(--accent); }
 .perm__label--ask { background: var(--accent-soft); color: var(--accent); }
-.ask { display: grid; gap: var(--space-4); max-height: 52dvh; overflow: auto; overscroll-behavior: contain; }
+.ask {
+  display: grid; gap: var(--space-4); max-height: 52dvh; overflow: auto; overscroll-behavior: contain;
+  margin-inline: -6px -14px; padding-inline: 6px 14px; /* место для полосы прокрутки, как в .sheet__body */
+}
 .ask__q { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-2); }
 .ask__legend { padding: 0; display: grid; gap: 4px; margin-bottom: var(--space-1); }
 .ask__chip { justify-self: start; font-size: var(--text-xs); color: var(--text-secondary); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: 0.02em; }
@@ -958,7 +968,7 @@ a { color: inherit; }
 .effort__fast[aria-pressed="true"] ~ .effort__notice { color: var(--accent); font-weight: 600; }
 .effort__value { display: block; font-size: 22px; line-height: 28px; padding-inline: 30px; }
 .effort__model {
-  display: block; margin-top: 3px; color: var(--text-secondary);
+  animation: effort-line 160ms ease; display: block; margin-top: 3px; color: var(--text-secondary);
   font-size: var(--text-md); overflow-wrap: anywhere;
 }
 .effort__slider {
@@ -996,10 +1006,48 @@ a { color: inherit; }
 .effort__slider input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; }
 .effort__slider:has(input:focus-visible) .effort__track { outline: 2px solid var(--accent); outline-offset: 5px; }
 [data-theme="dark"] .effort__ticks span { background: rgb(255 255 255 / 32%); }
+/* «Непрерывное»: кнопка «∞» справа от шкалы. Бегунок уходит в кнопку, шкала становится небом. */
+.effort__slider--persist {
+  --gap: 8px; --sky: #6a43c4; --sky-light: #ab86f2; --slide: 340ms cubic-bezier(.22, 1, .36, 1);
+}
+.effort__slider--persist .effort__track { right: calc(var(--thumb) + var(--gap)); overflow: hidden; transition: right var(--slide); }
+.effort__slider--persist .effort__ticks { transition: opacity 160ms ease; }
+.effort__slider--persist .effort__ticks::after { display: none; }
+.effort__slider--persist input { width: calc(100% - var(--thumb) - var(--gap)); }
+.effort__slider--on .effort__track { right: calc(var(--thumb) / 2); }
+.effort__slider--on .effort__ticks { opacity: 0; }
+.effort__sky {
+  position: absolute; inset: 0; opacity: 0; transition: opacity 260ms ease;
+  background: radial-gradient(ellipse 46% 300% at 50% 50%, var(--sky-light), var(--sky) 100%);
+}
+.effort__sky canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.effort__sky::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 34%; opacity: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 60%), transparent);
+}
+.effort__slider--on .effort__sky { opacity: 1; }
+.effort__slider--on .effort__sky::after { animation: effort-glint 620ms 90ms cubic-bezier(.3, .1, .3, 1); }
+@keyframes effort-line { from { opacity: 0; } }
+@keyframes effort-glint { from { left: 100%; opacity: 1; } to { left: -34%; opacity: 1; } }
+.effort__drops { position: absolute; inset: 0; pointer-events: none; filter: drop-shadow(0 1px 3px #142c4d42); }
+.effort__drops > svg { position: absolute; }
+.effort__drops > div { position: absolute; inset: 0; filter: url(#effort-goo); }
+.effort__drops i { position: absolute; top: 4px; width: var(--thumb); height: var(--thumb); border-radius: 50%; background: white; }
+.effort__drops i:first-child { left: calc((100% - 2 * var(--thumb) - var(--gap)) * var(--part)); transition: left 150ms var(--ease); }
+.effort__drops i:last-child { right: 0; }
+.effort__slider--on .effort__drops i:first-child { left: calc(100% - var(--thumb)); transition: left var(--slide); }
+.effort__persist {
+  position: absolute; right: 0; top: 4px; width: var(--thumb); height: var(--thumb); padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%; background: none;
+  color: #6b7885; transition: color 220ms ease;
+}
+.effort__persist svg { transition: transform 420ms cubic-bezier(.34, 1.56, .64, 1); }
+.effort__persist:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.effort__persist[aria-pressed="true"] { color: var(--sky); }
+.effort__persist[aria-pressed="true"] svg { transform: scale(1.12); }
 /* Полоса прокрутки занимает внешний отступ. Края карточек и фокус остаются видны. */
 .sheet__body:has(> .model-options) {
   grid-template-columns: minmax(0, 1fr);
-  margin-inline: -6px -14px; padding-inline: 6px 14px;
   scrollbar-width: thin;
 }
 .model-options { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }

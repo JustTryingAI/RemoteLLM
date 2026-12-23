@@ -60,6 +60,24 @@ test('the last unread idle chat controls the green indicator across engines', ()
   assert.deepEqual(states(), new Set(['done', 'attention']));
 });
 
+test('a reply that ends with a question asks for attention until it is read', () => {
+  const chats = {
+    question: chat('a', 'idle', { unread: true, asks: true }),
+    background: chat('b', 'idle', { unread: true, asks: true, background: 1 }),
+    busy: chat('c', 'working', { unread: true, asks: true }),
+  };
+  const view = (filter = 'all') => chatFilters(chats, null, '', filter);
+  assert.deepEqual(view().indicators.get('a'), new Set(['attention']));
+  assert.deepEqual(view().indicators.get('b'), new Set(['attention']));
+  assert.deepEqual(view().indicators.get('c'), new Set(['working']));
+  assert.deepEqual(view().counts, { working: 1, attention: 2 });
+  assert.deepEqual(view('attention').list, [chats.question, chats.background]);
+  chats.question.unread = false;
+  chats.background.unread = false;
+  assert.equal(view().indicators.get('a'), undefined);
+  assert.deepEqual(view().indicators.get('b'), new Set(['working']));
+});
+
 test('an archive alone leaves an empty home screen', () => {
   const chats = { a: chat('a', 'error', { archived: true }), b: chat('b', 'working', { archived: true }) };
   const home = chatFilters(chats, null, '', 'all');

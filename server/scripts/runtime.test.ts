@@ -9,7 +9,7 @@ import { askQuestions, summarizeTool } from '../src/engines/claude/convert.js';
 import { ENGINES } from '../src/engines/index.js';
 import { Media } from '../src/media.js';
 import { Runtime } from '../src/runtime.js';
-import { Store } from '../src/store.js';
+import { endsWithQuestion, Store } from '../src/store.js';
 
 /** Runtime с подставным движком: сессии запоминаются, отправленный текст складывается в sent. */
 function setup(t: TestContext, extra: Partial<Engine> = {}) {
@@ -75,6 +75,18 @@ test('Fast is opt-in per chat and cannot carry over to an unsupported model', as
   assert.equal(chat.fast, false);
 });
 
+test('persistent effort is accepted for Codex only', async t => {
+  const codex = setup(t, { id: 'codex' });
+  const { id } = codex.runtime.createChat(codex.projectId);
+  await codex.runtime.setEffort(id, 'persistent');
+  assert.equal(codex.runtime.chat(id).effort, 'persistent');
+  const other = setup(t);
+  const chat = other.runtime.createChat(other.projectId);
+  await other.runtime.setEffort(chat.id, 'max');
+  await assert.rejects(other.runtime.setEffort(chat.id, 'persistent'), (e: { status?: number }) => e.status === 400);
+  assert.equal(other.runtime.chat(chat.id).effort, 'max', 'отказ не меняет прежний уровень');
+});
+
 test('a message sent while a permission request is open keeps the chat waiting (#4)', async t => {
   const { runtime, starts, sent, projectId } = setup(t);
   const { id } = runtime.createChat(projectId);
@@ -92,6 +104,47 @@ test('a message sent while a permission request is open keeps the chat waiting (
   runtime.answer(id, requestId, 'allow', false);
   assert.equal((await reply).decision, 'allow');
   assert.equal(runtime.chat(id).status, 'working', 'после ответа агент снова работает');
+});
+
+test('the agents window starts with the config engine and asks each engine once', async t => {
+  const original = { ...ENGINES };
+  const { runtime } = setup(t, { about: async () => { asked++; return { signedIn: true, loginCommand: 'x' }; } });
+  let asked = 0;
+  for (const id of Object.keys(original)) ENGINES[id] = () => ({ id, agentName: id, displayName: id, permissionModes: ['default'] }) as unknown as Engine;
+  t.after(() => { Object.assign(ENGINES, original); });
+  const [list] = await Promise.all([runtime.agentStatus(), runtime.agentStatus()]);
+  assert.deepEqual(list.map(a => [a.name, a.state]), [['Fixture', 'ready'], ...Object.keys(original).map(id => [id, 'unavailable'])]);
+  assert.equal(asked, 1);
+});
+
+test('a reply that ends with a question marks the chat until the next message', async t => {
+  const { runtime, starts, projectId } = setup(t);
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'go');
+  const { events } = starts[0];
+  const end = () => events.turnEnd({ ok: true, subtype: 'success', durationMs: 1, numTurns: 1 }, false);
+  events.entry({ kind: 'assistant', text: 'Проверить тесты?' });
+  events.entry({ kind: 'tool_use', toolUseId: 't', name: 'Bash', summary: 'npm test' });
+  end();
+  assert.equal(runtime.chat(id).asks, false, 'агент спросил и сам пошёл дальше');
+  events.entry({ kind: 'assistant', text: 'Готово.\n\nВыложить?' });
+  end();
+  assert.equal(runtime.chat(id).status, 'idle');
+  assert.equal(runtime.chat(id).unread, true);
+  assert.equal(runtime.chat(id).asks, true);
+  await runtime.send(id, 'да');
+  assert.equal(runtime.chat(id).asks, false);
+});
+
+test('a question is found in the last paragraph only, outside code and links', () => {
+  for (const text of [
+    'Ship it?', 'Done.\n\n**Ставить в игру?**', 'Берём «сначала передний»?»', 'Готово.\n\nВыложить? Вместе с ним уйдёт и остальное.',
+    'Какой вариант?\n- первый\n- второй',
+  ]) assert.equal(endsWithQuestion(text), true, text);
+  for (const text of [
+    '', 'Готово.', 'Почему упало? Не хватало файла.\n\nИсправил и отправил.', 'Адрес: https://example.com/page?id=1',
+    'Сделано: `a ? b : c`', 'Вот код:\n\n```ts\nconst a = b ? c : d;\n```',
+  ]) assert.equal(endsWithQuestion(text), false, text);
 });
 
 test('two simultaneous imports of one session create one chat (#6)', async t => {

@@ -103,6 +103,7 @@ export const ru: Dict<typeof en> = {
   probeSkills: 'Список навыков',
   probeHooks: 'Список хуков',
   probeModels: 'Список моделей',
+  probeAccount: 'Проверка входа',
   probeLimits: 'Лимиты',
   noProjects: 'Нет ни одного проекта в настройках',
   scopeSession: 'до конца этой сессии',

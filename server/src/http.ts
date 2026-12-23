@@ -190,6 +190,7 @@ export function createApi(
         return runtime.setToolPreviews(value, scope);
       },
     },
+    { method: 'GET', pattern: /^\/api\/agents\/status$/, handler: () => runtime.agentStatus() },
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,
@@ -204,6 +205,8 @@ export function createApi(
       pattern: /^\/api\/agent$/,
       handler: () => runtime.agentOf(),
     },
+    // Кого можно выбрать для нового чата. Первый — движок из config.json.
+    { method: 'GET', pattern: /^\/api\/agents$/, handler: () => runtime.agents() },
     {
       // Какие папки доступны и откуда они взялись. Меняются только в config.json на компьютере.
       method: 'GET',
@@ -234,6 +237,7 @@ export function createApi(
           optString(b.title, 'title'),
           optString(b.permissionMode, 'permissionMode') as PermissionMode | undefined,
           requestLang(req),
+          optString(b.engineId, 'engineId'),
         );
         return view(chat);
       },
@@ -350,7 +354,7 @@ export function createApi(
       pattern: /^\/api\/models$/,
       // Список кешируется на всех; подписи, придуманные сервером, подставляем на языке запроса.
       handler: async ({ req, url }) =>
-        (await runtime.models(url.searchParams.get('chatId') ?? undefined)).map((m) => resolveL10n(m, requestLang(req))),
+        (await runtime.models(url.searchParams.get('chatId') ?? undefined, url.searchParams.get('engineId') ?? undefined)).map((m) => resolveL10n(m, requestLang(req))),
     },
     {
       method: 'GET',
@@ -386,14 +390,16 @@ export function createApi(
     {
       method: 'GET',
       pattern: /^\/api\/projects\/([\w.-]+)\/sessions$/,
-      handler: ({ params }) => runtime.projectSessions(params[0]),
+      handler: ({ params, url }) => runtime.projectSessions(params[0], url.searchParams.get('engineId') ?? undefined),
     },
     {
       method: 'POST',
       pattern: /^\/api\/projects\/([\w.-]+)\/import$/,
       status: 201,
-      handler: async ({ req, params, body }) =>
-        view(await runtime.importSession(params[0], reqString(obj(body).sessionId, 'sessionId'), requestLang(req))),
+      handler: async ({ req, params, body }) => {
+        const b = obj(body);
+        return view(await runtime.importSession(params[0], reqString(b.sessionId, 'sessionId'), requestLang(req), optString(b.engineId, 'engineId')));
+      },
     },
   ];
 

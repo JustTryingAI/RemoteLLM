@@ -13,6 +13,8 @@ async function run() {
   const { Media } = await import('../../server/dist/src/media.js')
   const { Runtime } = await import('../../server/dist/src/runtime.js')
   const { createApi } = await import('../../server/dist/src/http.js')
+  const { ENGINES } = await import('../../server/dist/src/engines/index.js')
+  delete ENGINES.claude // иначе клиент спросит о готовности второго агента и запустит настоящий Claude
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'order-ui-'))
   const project = path.join(root, 'Example')
   const dir = project

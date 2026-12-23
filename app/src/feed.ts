@@ -25,8 +25,10 @@ export type FeedItem =
 /**
  * Лента → элементы для показа. Подряд идущие действия собираются в одну группу,
  * результат и разрешение прикрепляются к своему действию.
+ * previews: true — просмотренные картинки прямо в ленте, false — не показывать,
+ * undefined — оставить в карточке действия.
  */
-export function buildFeed(entries: StoredEntry[], codexPreviews?: boolean): FeedItem[] {
+export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[] {
   const out: FeedItem[] = [];
   const byToolUse = new Map<string, Action>();
   const byHook = new Map<string, Action>();
@@ -90,12 +92,12 @@ export function buildFeed(entries: StoredEntry[], codexPreviews?: boolean): Feed
       }
       case 'tool_result': {
         const action = byToolUse.get(e.toolUseId);
-        if (codexPreviews !== undefined && e.images?.length) {
+        if (previews !== undefined && e.images?.length) {
           if (action) action.result = { ...e, images: undefined };
           const generated = action?.use.name === 'ImageGeneration';
-          if (generated || codexPreviews) {
+          if (generated || previews) {
             group = null;
-            // В summary вызова Codex — путь к файлу картинки (или заглушка без расширения).
+            // В summary вызова — путь к файлу картинки; у снимка экрана или страницы его нет.
             const file = action?.use.summary;
             out.push({ type: 'toolImages', entry: e, generated, ...(file && /\.\w+$/.test(file) ? { file } : {}) });
           }
