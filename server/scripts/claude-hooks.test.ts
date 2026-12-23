@@ -56,6 +56,8 @@ test('the outcome of a hook follows the rules of Claude Code', () => {
   assert.equal(run('PreToolUse', 0, json({ hookSpecificOutput: { permissionDecision: 'deny' } })).status, 'blocked');
   assert.equal(run('Stop', 0, json({ decision: 'block', reason: 'tests' })).status, 'blocked');
   assert.deepEqual(run('PostToolUse', 2, '', 'look'), { status: 'completed', counts: { feedback: 1 } }, 'the tool has already run');
+  assert.deepEqual(run('PostToolBatch', 2, '', 'enough'), { status: 'stopped', counts: { stop: 1, feedback: 1 } }, 'the agent stops here');
+  assert.equal(run('Setup', 2, '', 'note').status, 'completed', 'only the user sees the note');
   assert.deepEqual(run('UserPromptSubmit', 0, 'plain text').counts, { context: 1 });
   assert.deepEqual(run('PostToolUse', 0, 'plain text').counts, {});
   assert.deepEqual(run('PostToolUse', 0, json({ hookSpecificOutput: { additionalContext: 'note' } })).counts, { context: 1 });

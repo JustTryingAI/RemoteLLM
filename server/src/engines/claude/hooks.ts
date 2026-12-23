@@ -47,7 +47,7 @@ export async function listHooks(q: Query): Promise<ProjectHook[]> {
 // Для этих событий обычный вывод хука Claude добавляет в контекст.
 const OUTPUT_IS_CONTEXT = new Set(['SessionStart', 'UserPromptSubmit', 'UserPromptExpansion']);
 // После действия код 2 ничего не отменяет: Claude только получает замечание.
-const TOO_LATE_TO_BLOCK = /^(Post|Notification|Session|SubagentStart|PermissionDenied|StopFailure)/;
+const TOO_LATE_TO_BLOCK = /^(Post|Notification|Session|Setup|SubagentStart|PermissionDenied|StopFailure)/;
 
 function json(text: string): Record<string, unknown> | undefined {
   try {
@@ -63,13 +63,15 @@ export function hookOutcome(msg: Pick<SDKHookResponseMessage, 'hook_event' | 'st
   const out = json(msg.stdout);
   const own = (out?.hookSpecificOutput ?? {}) as Record<string, unknown>;
   const refused = msg.exit_code === 2 || out?.decision === 'block' || own.permissionDecision === 'deny';
-  const status = msg.outcome === 'cancelled' || out?.continue === false ? 'stopped' as const
+  // Отказ после группы инструментов останавливает агента, как и continue: false.
+  const stops = out?.continue === false || (refused && msg.hook_event === 'PostToolBatch');
+  const status = msg.outcome === 'cancelled' || stops ? 'stopped' as const
     : refused && !TOO_LATE_TO_BLOCK.test(msg.hook_event) ? 'blocked' as const
       : msg.outcome === 'error' && !refused ? 'failed' as const : 'completed' as const;
   const counts: NonNullable<HookDetails['counts']> = {};
   if (out ? own.additionalContext : OUTPUT_IS_CONTEXT.has(msg.hook_event) && msg.stdout.trim()) counts.context = 1;
   if (out?.systemMessage) counts.warning = 1;
-  if (out?.continue === false) counts.stop = 1;
+  if (stops) counts.stop = 1;
   if (out?.reason || own.permissionDecisionReason || (refused && msg.stderr.trim())) counts.feedback = 1;
   if (status === 'failed' && msg.stderr.trim()) counts.error = 1;
   return { status, counts };
