@@ -60,7 +60,7 @@ export default {
   'feed.turnFailed': 'Turn ended with an error',
   'feed.steps': { one: '{n} step', other: '{n} steps' },
   'feed.codexCreatedImage': 'Codex created an image',
-  'feed.codexViewedImage': 'Codex · image view',
+  'feed.viewedImage': '{agent} · image view',
   'feed.compactRequested': 'You asked to compact the context',
   'feed.deliverySteer': 'Steering the current task',
   'feed.deliveryQueue': 'Sent to the queue',

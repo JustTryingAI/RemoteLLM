@@ -23,7 +23,7 @@ export function ContextDial(props: Props & { open: boolean; onOpen: () => void }
   const [limitsOpen, setLimitsOpen] = useState(false);
   const pct = props.chat.context?.percentage;
   const agent = useAgent(props.chat);
-  const mode = useDialMode(agent.id);
+  const mode = useDialMode();
   const limits = useLimits(props.chat.id, agent.id, mode !== 'context' && mode !== 'none');
   const { context, paired, separate } = dialLayout(mode, limits);
   const contextLabel = pct == null ? t('contextDial.noData') : t('contextDial.used', { pct });

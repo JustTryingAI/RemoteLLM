@@ -6,8 +6,11 @@ export type Indicator = 'attention' | 'working' | 'done';
 /** Ход закончен, но фоновые задачи агента ещё идут. */
 export const inBackground = (chat: Chat) => chat.status === 'idle' && !!chat.background;
 
+/** Агент закончил вопросом, а ты его ещё не видел. Гаснет, как и «готово», когда чат прочитан. */
+export const asksYou = (chat: Chat) => chat.status === 'idle' && chat.unread && !!chat.asks;
+
 function indicator(chat: Chat): Indicator | undefined {
-  if (chat.status === 'waiting' || chat.status === 'error') return 'attention';
+  if (chat.status === 'waiting' || chat.status === 'error' || asksYou(chat)) return 'attention';
   if (chat.status === 'working' || inBackground(chat)) return 'working';
   if (chat.status === 'idle' && chat.unread) return 'done';
 }

@@ -3,6 +3,7 @@ import type {
   Agent,
   ConnectInfo,
   DeviceInvite,
+  AgentStatus,
   DevicesInfo,
   FoldersInfo,
   ContextUsage,
@@ -65,6 +66,12 @@ export type ProjectFile = {
   kind: 'markdown' | 'text' | 'download' | 'image' | 'large'; data?: string;
 };
 
+/** Строка запроса из заданных полей: '' или '?a=1&b=2'. */
+function query(fields: Record<string, string | undefined>): string {
+  const params = new URLSearchParams(Object.entries(fields).filter((f): f is [string, string] => f[1] !== undefined));
+  return params.size ? '?' + params : '';
+}
+
 export const api = {
   file: (project: string, file: string) => request<ProjectFile>('POST', '/api/files', { project, file }),
   download: (project: string, file: string) => request<{ ticket: string }>('POST', '/api/files', { project, file, download: true }),
@@ -79,8 +86,8 @@ export const api = {
   projects: () => request<Project[]>('GET', '/api/projects'),
   chats: (archived = false) => request<Chat[]>('GET', `/api/chats${archived ? '?archived=1' : ''}`),
   chat: (id: string) => request<Chat>('GET', `/api/chats/${id}`),
-  createChat: (projectId: string, permissionMode: PermissionMode, title?: string) =>
-    request<Chat>('POST', '/api/chats', { projectId, permissionMode, title }),
+  createChat: (projectId: string, permissionMode: PermissionMode, engineId?: string) =>
+    request<Chat>('POST', '/api/chats', { projectId, permissionMode, engineId }),
   patchChat: (
     id: string,
     patch: Partial<{
@@ -113,8 +120,9 @@ export const api = {
   limits: (id: string, signal: AbortSignal) =>
     request<{ limits: UsageLimits | null }>('GET', `/api/chats/${id}/limits`, undefined, token.get(), signal),
   skills: (chatId: string) => request<{ name: string; description: string }[]>('GET', `/api/chats/${encodeURIComponent(chatId)}/skills`),
-  models: (chatId?: string) => request<ModelInfo[]>('GET', chatId ? `/api/models?chatId=${encodeURIComponent(chatId)}` : '/api/models'),
+  models: (chatId?: string, engineId?: string) => request<ModelInfo[]>('GET', '/api/models' + query({ chatId, engineId })),
   connectInfo: () => request<ConnectInfo>('GET', '/api/connect-info'),
+  agentStatus: () => request<AgentStatus[]>('GET', '/api/agents/status'),
   devices: () => request<DevicesInfo>('GET', '/api/devices'),
   createInvite: () => request<DeviceInvite>('POST', '/api/devices/invites'),
   cancelInvite: (id: string) => request<{ ok: true }>('DELETE', `/api/devices/invites/${encodeURIComponent(id)}`),
@@ -125,6 +133,8 @@ export const api = {
   pair: (code: string) => request<{ key: string; name: string }>('POST', '/api/devices/pair', { code }, ''),
   folders: () => request<FoldersInfo>('GET', '/api/folders'),
   agent: () => request<Agent>('GET', '/api/agent'),
+  /** Кого можно выбрать для нового чата. */
+  agents: () => request<Agent[]>('GET', '/api/agents'),
   enableFullAuto: (id: string, projectId: string, engineId: string, fullAccess: boolean) => {
     const scope = fullAccess ? 'full-access' : 'full-auto';
     return request<Chat>('POST', `/api/chats/${id}/${scope}`, { projectId, engineId, scope, confirmed: true });
@@ -132,9 +142,10 @@ export const api = {
   interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
   answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message, answers }),
-  sessions: (projectId: string) => request<SessionInfo[]>('GET', `/api/projects/${projectId}/sessions`),
-  importSession: (projectId: string, sessionId: string) =>
-    request<Chat>('POST', `/api/projects/${projectId}/import`, { sessionId }),
+  sessions: (projectId: string, engineId?: string) =>
+    request<SessionInfo[]>('GET', `/api/projects/${projectId}/sessions${query({ engineId })}`),
+  importSession: (projectId: string, sessionId: string, engineId?: string) =>
+    request<Chat>('POST', `/api/projects/${projectId}/import`, { sessionId, engineId }),
 };
 
 /** Адрес картинки из хранилища чатов (то, что прислал ты или прочитал Claude). */

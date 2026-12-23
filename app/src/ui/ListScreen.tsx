@@ -1,5 +1,5 @@
 import { ChatTitle } from './ChatTitle';
-import { chatFilters, inBackground, type Filter } from '../chatFilters';
+import { asksYou, chatFilters, inBackground, type Filter } from '../chatFilters';
 import { IndicatorLegend, ProjectIndicator, projectLabel } from './ProjectIndicators';
 import { SoundSheet } from './SoundSheet';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -12,10 +12,13 @@ import type { Chat, ImageScope, Project, ToolSettings } from '../types';
 import { Avatar, ConnIndicator, Empty, Icon, IconButton, navigateFromSheet, OfflineBanner, Sheet, dismissSheet, type SheetNavigation } from './common';
 import { PickerField, PickerSheet, type PickerOption } from './Picker';
 import { FoldersSheet } from './FoldersSheet';
+import { AgentsSheet } from './AgentsSheet';
 import { DevicesSheet } from './DevicesSheet';
+import { useWheelStrip } from './wheelStrip';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
 import { Switch } from './Switch';
-import { DialSettings } from './UsageLimits';
+import { readSounds } from '../sounds';
+import { DialSettings, DialSummary } from './UsageLimits';
 import { LANGS, langChoice, setLang, systemLang, t, type LangChoice } from '../i18n';
 
 /** Раз в минуту перерисовать относительное время. */
@@ -41,12 +44,13 @@ const chatAgent = (chat: Chat, fallback: string) => chat.agent?.name ?? fallback
 export function ChatRow({ chat, project, now, active }: { active?: boolean; chat: Chat; project?: Project; now: number }) {
   const agentName = useApp((s) => s.agent.name);
   const waiting = chat.status === 'waiting';
+  const asks = asksYou(chat);
   return (
     <a
       class={`chat-row chat-row--${chat.status}${chat.unread ? ' chat-row--unread' : ''}`}
       href={href({ name: 'chat', id: chat.id })}
       aria-current={active ? 'page' : undefined}
-      aria-label={`${chat.title}. ${inBackground(chat) ? t('ui.statusBackground') + '. ' : ''}${preview(chat, agentName)}${chat.unread ? '. ' + t('list.unread') : ''}`}
+      aria-label={`${chat.title}. ${inBackground(chat) ? t('ui.statusBackground') + '. ' : ''}${preview(chat, agentName)}${chat.unread ? '. ' + t(asks ? 'list.asks' : 'list.unread') : ''}`}
     >
       <Avatar name={project?.name ?? chat.projectId} status={inBackground(chat) ? 'working' : chat.status} />
       <div class="chat-row__body">
@@ -57,6 +61,8 @@ export function ChatRow({ chat, project, now, active }: { active?: boolean; chat
         <span class="chat-row__time">{relTime(chat.updatedAt, now)}</span>
         {waiting ? (
           <span class="counter counter--waiting">{Math.max(1, chat.pendingPermissions.length)}</span>
+        ) : asks ? (
+          <span class="counter counter--waiting">?</span>
         ) : (
           chat.unread && <span class="counter counter--dot" />
         )}
@@ -89,8 +95,37 @@ type SettingsProps = SheetNavigation & {
   onIndicatorsChange: (enabled: boolean) => void;
 };
 
-function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange }: SettingsProps) {
+function IndicatorSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange }: SettingsProps) {
   const [showColors, setShowColors] = useState(false);
+  return (
+    <Sheet title={t('list.indicatorMenu')} onClose={onClose} onBack={onBack}>
+      <div class="group">
+        <Switch
+          label={t('list.indicators')}
+          checked={indicatorsEnabled}
+          onChange={onIndicatorsChange}
+        />
+        <div class="indicator-key">
+          <button type="button" aria-expanded={showColors} aria-controls="indicator-legend"
+            onClick={() => setShowColors(value => !value)}>
+            <span class="color-key" aria-hidden="true" />{t('list.colorsMeaning')} <Icon name="down" size={16} />
+          </button>
+          <div class="indicator-key__panel" id="indicator-legend" aria-hidden={!showColors}>
+            <div>
+              <IndicatorLegend />
+              <p class="sheet__note">{t('list.greenDotNote')}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <DialSettings />
+    </Sheet>
+  );
+}
+
+function SettingsSheet(props: SettingsProps) {
+  const { onClose, onBack, indicatorsEnabled } = props;
+  const [indicators, setIndicators] = useState(false);
   const [sounds, setSounds] = useState(false);
   const [scopePicker, setScopePicker] = useState(false);
   const [scopeReturned, setScopeReturned] = useState(false);
@@ -112,6 +147,7 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
       setBusy(false);
     }
   }
+  if (indicators) return <IndicatorSheet {...props} onBack={() => setIndicators(false)} />;
   if (sounds) return <SoundSheet onClose={onClose} onBack={() => setSounds(false)} />;
   if (langPicker) {
     return (
@@ -126,12 +162,22 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
         onBack={() => { setScopeReturned(true); setScopePicker(false); }} onClose={onClose} />
     );
   }
+  const stateLabel = (enabled: boolean) => t(enabled ? 'list.on' : 'list.off');
   return (
     <Sheet title={t('list.settings')} onClose={onClose} onBack={onBack}>
       <div class="menu">
         <button type="button" class="menu__item" onClick={() => setSounds(true)}>
           <Icon name="bell" />
-          <span class="menu__text">{t('list.soundAlerts')}</span>
+          <span class="menu__text">{t('list.soundAlerts')}
+            <span class="menu__value">{stateLabel(readSounds().enabled)}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>
+        <button type="button" class="menu__item" onClick={() => setIndicators(true)}>
+          <Icon name="indicators" />
+          <span class="menu__text indicator-summary">{t('list.indicatorMenu')}
+            <DialSummary state={stateLabel(indicatorsEnabled)} />
+          </span>
           <Icon name="chevron" />
         </button>
       </div>
@@ -143,28 +189,8 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
         </div>
       </div>
       <MessageKeySettings />
-      <DialSettings />
       <div class="group">
-        <Switch
-          label={t('list.indicators')}
-          checked={indicatorsEnabled}
-          onChange={onIndicatorsChange}
-        />
-        <div class="indicator-key">
-          <button type="button" aria-expanded={showColors} aria-controls="indicator-legend"
-            onClick={() => setShowColors(value => !value)}>
-            <span class="color-key" aria-hidden="true" />{t('list.colorsMeaning')} <Icon name="down" size={16} />
-          </button>
-          <div class="indicator-key__panel" id="indicator-legend" aria-hidden={!showColors}>
-            <div>
-              <IndicatorLegend />
-              <p class="sheet__note">{t('list.greenDotNote')}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="group">
-        <span class="group__title">{t('list.toolsCodex')}</span>
+        <span class="group__title">{t('list.tools')}</span>
         <Switch label={t('list.showAgentImages')} checked={!!previews}
           hint={t('list.showAgentImagesHint')}
           disabled={busy || !online || previews === undefined}
@@ -183,6 +209,7 @@ function SettingsSheet({ onClose, onBack, indicatorsEnabled, onIndicatorsChange 
                 : t('list.scopeCurrentHint')}</span>
         </div>}
         <p class="sheet__note">{t('list.hideNote')}</p>
+        <p class="sheet__note">{t('list.scopeCodexOnly')}</p>
         {previews === undefined && <p class="sheet__note">{t('list.settingUnavailable')}</p>}
         {error && <p role="alert" class="form-error">{error}</p>}
       </div>
@@ -196,7 +223,9 @@ function MoreSheet(props: SettingsProps) {
   const [theme, setThemeState] = useState(themeChoice());
   const [devices, setDevices] = useState(false);
   const [folders, setFolders] = useState(false);
+  const [agents, setAgents] = useState(false);
   if (devices) return <DevicesSheet onClose={onClose} onBack={() => setDevices(false)} />;
+  if (agents) return <AgentsSheet onClose={onClose} onBack={() => setAgents(false)} />;
   if (folders) return <FoldersSheet onClose={onClose} onBack={() => setFolders(false)} />;
   if (settings) return <SettingsSheet {...props} onBack={() => setSettings(false)} />;
   return (
@@ -212,6 +241,13 @@ function MoreSheet(props: SettingsProps) {
           <span class="menu__text">
             {t('list.devices')}
             <span class="menu__hint">{t('list.devicesHint')}</span>
+          </span>
+        </button>
+        <button type="button" class="menu__item" onClick={() => setAgents(true)}>
+          <Icon name="terminal" />
+          <span class="menu__text">
+            {t('agents.title')}
+            <span class="menu__hint">{t('agents.hint')}</span>
           </span>
         </button>
         <button type="button" class="menu__item" onClick={() => setFolders(true)}>
@@ -291,6 +327,8 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
   const [filter, setFilter] = useSessionState<Filter>(FILTER_KEY, 'all');
   const [savedProject, setProject] = useSessionState<string | null>(PROJECT_KEY, null);
   const listRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLElement>(null);
+  useWheelStrip(stripRef);
   const [search, setSearch] = useState<string | null>(null);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
@@ -343,7 +381,7 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
             <Icon name="panel" />
           </button>
         </div>
-        <nav id="project-list" class="projects" aria-label={t('list.projects')}>
+        <nav id="project-list" ref={stripRef} class="projects" aria-label={t('list.projects')}>
           <button type="button" class="project-dot project-dot--new" aria-label={t('list.newChat')} title={t('list.newChat')} onClick={newChat} disabled={!projects.length}>
             <span class="project-dot__circle">
               <Icon name="plus" size={26} />

@@ -23,6 +23,10 @@ export type State = {
   loaded: boolean;
   /** Агент новых чатов — как называть его там, где чата ещё нет. */
   agent: Agent;
+  /** Агенты, готовые вести новый чат. undefined — сервер ещё проверяет вход. */
+  agents?: Agent[];
+  /** Агент, выбранный для нового чата: последний успешный или только что нажатый. */
+  pickedAgent?: string;
   /** Демо-режим (только dev, ?demo): примерные данные без сервера. */
   demo: boolean;
   demoSessions?: SessionInfo[];
@@ -44,8 +48,11 @@ export const limitsByAgent = new Map<string, NonNullable<Awaited<ReturnType<type
 /** Сервер старее движков знал только Claude. */
 const FALLBACK_AGENT: Agent = { id: 'claude', name: 'Claude', product: 'Claude Code' };
 
+const LAST_AGENT = 'remotellm.lastAgent';
+
 let state: State = {
   conn: 'offline',
+  pickedAgent: localStorage.getItem(LAST_AGENT) ?? undefined,
   projects: [],
   chats: {},
   entries: {},
@@ -159,7 +166,7 @@ export function logout(): void {
   clearAttachmentDrafts();
   limitsByAgent.clear();
   token.clear();
-  set({ conn: 'offline', chats: {}, entries: {}, older: {}, streaming: {}, activity: {}, loaded: false });
+  set({ conn: 'offline', chats: {}, entries: {}, older: {}, streaming: {}, activity: {}, agents: undefined, loaded: false });
 }
 
 async function loadAll(): Promise<void> {
@@ -178,6 +185,22 @@ async function loadAll(): Promise<void> {
       codexImageScope: settings?.codexImageScope };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
+  // Сервер может запускать агента, чтобы проверить вход, — список чатов этого не ждёт.
+  loadAgents();
+}
+
+const AGENTS_RETRY_MS = 2000;
+let agentsTimer: ReturnType<typeof setTimeout> | undefined;
+
+function loadAgents(): void {
+  clearTimeout(agentsTimer);
+  void api.agents().then((list) => set({ agents: list.map((a) => localAgent(a)) })).catch((err) => {
+    // Любой неудачный ответ — выбора нет. 404 даёт сервер старше выбора агента.
+    if (!(err instanceof ApiError) || err.status) return set({ agents: [] });
+    // Запрос оборвался (status 0). Связь при этом могла остаться, поэтому переспрашиваем сами:
+    // иначе форма нового чата ждала бы запомненного агента бесконечно. После подключения спросит loadAll.
+    agentsTimer = setTimeout(() => { if (state.conn === 'online') loadAgents(); }, AGENTS_RETRY_MS);
+  });
 }
 
 /** Записей в одной порции ленты: столько грузим при открытии чата и при прокрутке вверх. */
@@ -395,9 +418,9 @@ export const actions = {
     projectId: string,
     mode: PermissionMode,
     firstMessage: string,
-    opts: { model?: string; effort?: EffortLevel; fast?: boolean; images?: ImageUpload[]; autoEngine?: string; fullAccess?: boolean } = {},
+    opts: { engine?: string; model?: string; effort?: EffortLevel; fast?: boolean; images?: ImageUpload[]; autoEngine?: string; fullAccess?: boolean } = {},
   ) => {
-    let chat = putChat(await api.createChat(projectId, mode));
+    let chat = putChat(await api.createChat(projectId, mode, opts.engine));
     set((s) => ({ entries: { ...s.entries, [chat.id]: [] } }));
     if (opts.model || opts.effort || opts.fast !== undefined) {
       chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '', fast: opts.fast }));
@@ -424,22 +447,56 @@ export const actions = {
     });
   },
   /** Список моделей отдельный у каждого движка. */
-  models: (chat?: Chat): Promise<ModelInfo[]> => {
+  models: (chat?: Chat, agent = chat?.agent ?? state.agent): Promise<ModelInfo[]> => {
     if (state.demo) return Promise.resolve(state.demoModels ?? []);
-    const id = (chat?.agent ?? state.agent).id;
+    const { id } = agent;
     const cached = modelsByAgent.get(id);
     if (cached) return cached;
-    const models = api.models(chat?.id).catch((err) => {
+    const models = api.models(chat?.id, chat ? undefined : engineParam(id)).catch((err) => {
       modelsByAgent.delete(id);
       throw err;
     });
     modelsByAgent.set(id, models);
     return models;
   },
-  sessions: (projectId: string): Promise<SessionInfo[]> =>
-    state.demo ? Promise.resolve(state.demoSessions ?? []) : api.sessions(projectId),
-  importSession: async (projectId: string, sessionId: string) => putChat(await api.importSession(projectId, sessionId)),
+  sessions: (projectId: string, agentId: string): Promise<SessionInfo[]> =>
+    state.demo ? Promise.resolve(state.demoSessions ?? []) : api.sessions(projectId, engineParam(agentId)),
+  importSession: async (projectId: string, sessionId: string, agentId: string) =>
+    putChat(await api.importSession(projectId, sessionId, engineParam(agentId))),
+  pickAgent: (id: string) => set({ pickedAgent: id }),
+  /** Чат создан: следующий новый чат откроется с тем же агентом. */
+  rememberAgent: (id: string) => {
+    set({ pickedAgent: id });
+    try {
+      localStorage.setItem(LAST_AGENT, id);
+    } catch {
+      // Чат уже создан: из-за полного хранилища не показываем ошибку создания.
+    }
+  },
 };
+
+/** Агента по умолчанию сервер подставит сам; старый сервер другого и не знает. */
+export function engineParam(id: string): string | undefined {
+  return id === state.agent.id ? undefined : id;
+}
+
+/**
+ * Агент нового чата и из кого выбирать. pending — агент ещё не известен: сервер не ответил или
+ * проверяет, готов ли запомненный агент. Отправлять рано, иначе задача уйдёт не тому.
+ */
+export function useNewChatAgent(): { agent: Agent; agents: Agent[]; checked: boolean; pending: boolean } {
+  const fallback = useApp((s) => s.agent);
+  const agents = useApp((s) => s.agents);
+  const picked = useApp((s) => s.pickedAgent);
+  const demo = useApp((s) => s.demo);
+  const loaded = useApp((s) => s.loaded);
+  return {
+    agent: agents?.find((a) => a.id === picked) ?? fallback,
+    agents: agents ?? [],
+    checked: !!agents || demo,
+    pending: !loaded || (!agents && !demo && !!picked && picked !== fallback.id),
+  };
+}
 
 /** Агент чата; без чата (или у старого сервера) — агент новых чатов. */
 export function useAgent(chat?: Pick<Chat, 'agent'>): Agent {

@@ -60,7 +60,9 @@ async function test(browser, width, engine) {
     await page.goto(home + '?visit=' + (++visit) + '#/')
     await page.locator('[aria-label="Ещё"]:visible,[title="Ещё"]:visible').first().tap()
     await page.locator('.menu__item').filter({ hasText: 'Настройки' }).first().tap()
+    await page.locator('.menu__item').filter({ hasText: 'Индикаторы' }).tap()
     await page.locator('.dial-settings input[value=both]').waitFor()
+    assert.equal(await page.locator('.dial-settings input').first().getAttribute('value'), 'none')
   }
   async function closeCard() {
     await page.keyboard.press('Escape')
@@ -124,6 +126,25 @@ async function test(browser, width, engine) {
   for (const mode of single ? ['compact'] : ['week', 'fiveHour', 'compact', 'splitWeek']) {
     await settings()
     await page.locator('.dial-settings input[value=' + mode + ']').tap()
+    if (mode === 'compact') {
+      await page.keyboard.press('Escape')
+      const line = page.locator('.indicator-summary .chat-title__line')
+      await line.waitFor()
+      assert.match(await line.innerText(), /Контекст и неделя/)
+      if (width === 320) {
+        const aligned = await line.evaluate(el => {
+          const label = el.closest('.menu__text')
+          const motion = el.getAnimations()[0]
+          const { delay, duration } = motion.effect.getTiming()
+          motion.pause()
+          return [0, 2, 4].every(n => {
+            motion.currentTime = delay + duration * n
+            return Math.abs(el.getBoundingClientRect().left - label.getBoundingClientRect().left) < .5
+          })
+        })
+        assert.ok(aligned, 'The returning label must align with the title')
+      }
+    }
     await chat(1)
     await page.waitForFunction(() => document.querySelector('.chat-head [aria-label*="Лимиты аккаунта"]'))
     assert.equal(await dials.count(), mode === 'splitWeek' ? 2 : 1)
@@ -152,8 +173,6 @@ async function test(browser, width, engine) {
   }
   // Выбор, сохранённый в #85, должен по-прежнему давать два отдельных индикатора.
   await page.evaluate(() => {
-    localStorage.removeItem('remotellm.headerDials.codex')
-    localStorage.removeItem('remotellm.headerDials.claude')
     localStorage.setItem('remotellm.headerDials', 'both')
   })
   await chat()
@@ -222,9 +241,124 @@ async function test(browser, width, engine) {
   await page.close()
 }
 
+// Одна настройка на всех агентов: у Codex только неделя, у Claude два окна. Кольцо — дуги снаружи внутрь.
+async function shared(browser, width) {
+  const page = await browser.newPage({ locale: 'ru-RU', viewport: { width, height: 800 }, hasTouch: true, serviceWorkers: 'block' })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const agents = { codex: { id: 'codex', name: 'Codex', product: 'codex' }, claude: { id: 'claude', name: 'Claude', product: 'claude' } }
+  const chats = Object.values(agents).map(agent => ({
+    id: agent.id, projectId: 'demo', agent, title: 'Чат ' + agent.name, status: 'idle', updatedAt: new Date().toISOString(),
+    pendingPermissions: [], permissionMode: 'default',
+    context: { percentage: 43, maxTokens: 1000000, totalTokens: 430000, model: 'model-x', effort: 'high', at: new Date().toISOString() },
+  }))
+  const window = (usedPercent, seconds) => ({ usedPercent, resetsAt: sec(seconds) })
+  const limits = {
+    codex: { week: window(69, 3 * 86400), at: Date.now() },
+    claude: { fiveHour: window(28, 7200), week: window(76, 3 * 86400), at: Date.now() },
+  }
+  const fixtures = { '/api/chats': chats, '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'example' }], '/api/agent': agents.codex }
+  for (const chat of chats) {
+    fixtures['/api/chats/' + chat.id] = chat
+    fixtures['/api/chats/' + chat.id + '/entries'] = [{ kind: 'assistant', text: 'Готов.', at: new Date().toISOString(), seq: 1 }]
+  }
+  await page.routeWebSocket('**/*', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'hello' }))))
+  await page.route('**/*', route => {
+    const name = new URL(route.request().url()).pathname
+    const engine = name.match(/^\/api\/chats\/(\w+)\/limits$/)?.[1]
+    if (engine) return route.fulfill({ json: { limits: limits[engine] } })
+    if (name.startsWith('/api/')) return route.fulfill({ json: fixtures[name] ?? {} })
+    return route.fulfill({ path: path.join(__dirname, '../dist', name === '/' ? 'index.html' : name.slice(1)) })
+  })
+  await page.addInitScript(() => localStorage.setItem('remotellm.token', 'test'))
+  let visit = 0
+  const open = hash => page.goto('http://localhost:38941/?visit=' + (++visit) + hash)
+  const rings = () => page.locator('.chat-head .context-dial:not([hidden]) .context-ring').evaluateAll(list => list.map(ring =>
+    [...ring.querySelectorAll('circle[pathLength]')].map(arc => parseFloat(arc.getAttribute('stroke-dasharray'))).join('+')).join(' '))
+  async function shows(engine, expected, note) {
+    await open('#/chat/' + engine)
+    await page.locator('.feed .bubble').first().waitFor()
+    const until = Date.now() + 3000
+    while (await rings() !== expected && Date.now() < until) await page.waitForTimeout(30)
+    assert.equal(await rings(), expected, engine + ' ' + note)
+  }
+  async function settings() {
+    await open('#/')
+    await page.locator('[aria-label="Ещё"]:visible,[title="Ещё"]:visible').first().tap()
+    await page.locator('.menu__item').filter({ hasText: 'Настройки' }).first().tap()
+    await page.locator('.menu__item').filter({ hasText: 'Индикаторы' }).tap()
+    // Пять часов есть только у Claude, но в общем списке режим доступен.
+    await page.locator('.dial-settings input[value=fiveHour]').waitFor()
+    assert.equal(await page.locator('.dial-settings').count(), 1)
+    assert.equal(await page.locator('.dial-settings legend').innerText(), 'Индикаторы токенов')
+    assert.equal(await page.locator('.dial-settings input:checked').count(), 1)
+  }
+  const stored = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith('remotellm.headerDials'))))
+
+  const modes = [
+    ['none', '', ''],
+    ['auto', '69+43', '43 76+28'],
+    ['context', '43', '43'],
+    ['limits', '69', '76+28'],
+    ['both', '43 69', '43 76+28'],
+    ['fiveHour', '69', '28'],
+    ['week', '69', '76'],
+    ['compact', '69+43', '76+43'],
+    ['splitWeek', '43 69', '43 76'],
+    ['compactShort', '69+43', '28+43'],
+  ]
+  for (const [mode, codex, claude] of modes) {
+    await settings()
+    assert.equal(await page.locator('.dial-settings input').count(), modes.length)
+    await page.locator('.dial-settings input[value=' + mode + ']').tap()
+    assert.deepEqual(await stored(), { 'remotellm.headerDials': mode })
+    await shows('codex', codex, mode)
+    await shows('claude', claude, mode)
+    await settings()
+    assert.ok(await page.locator('.dial-settings input[value=' + mode + ']').isChecked(), mode)
+  }
+
+  // Только пять часов: выбранный вид остаётся, вместо недели стоит доступный период.
+  const both = limits.claude
+  limits.claude = { fiveHour: both.fiveHour, at: Date.now() }
+  for (const [mode, expected] of [['week', '28'], ['splitWeek', '43 28'], ['compact', '28+43'], ['fiveHour', '28']]) {
+    await page.evaluate(mode => localStorage.setItem('remotellm.headerDials', mode), mode)
+    await shows('claude', expected, mode + ', 5 hours only')
+  }
+  // Лимитов нет совсем: остаётся контекст.
+  limits.claude = null
+  for (const mode of ['limits', 'week', 'fiveHour', 'both', 'splitWeek', 'compact', 'compactShort']) {
+    await page.evaluate(mode => localStorage.setItem('remotellm.headerDials', mode), mode)
+    await shows('claude', '43', mode + ', no limits')
+  }
+  limits.claude = both
+
+  // Прежние отдельные ключи: побеждает агент по умолчанию, затем общий ключ, затем другой агент.
+  for (const [agent, saved, expected] of [
+    ['codex', { '.codex': 'week', '.claude': 'both', '': 'limits' }, 'week'],
+    ['claude', { '.codex': 'week', '.claude': 'both', '': 'limits' }, 'both'],
+    ['codex', { '.claude': 'both', '': 'limits' }, 'limits'],
+    ['codex', { '.claude': 'both' }, 'both'],
+  ]) {
+    fixtures['/api/agent'] = agents[agent]
+    await page.evaluate(saved => {
+      localStorage.removeItem('remotellm.headerDials')
+      for (const [suffix, mode] of Object.entries(saved)) localStorage.setItem('remotellm.headerDials' + suffix, mode)
+    }, saved)
+    const [, , claude] = modes.find(([mode]) => mode === expected)
+    await shows('claude', claude, 'migration ' + JSON.stringify(saved))
+    assert.deepEqual(await stored(), { 'remotellm.headerDials': expected })
+  }
+  assert.deepEqual(errors, [])
+  console.log('shared setting', width, 'OK')
+  await page.close()
+}
+
 ;(async () => {
   const b = await chromium.launch({ channel: 'chrome' })
   try {
+    for (const width of [390, 1280]) await shared(b, width)
     for (const width of [390, 320, 1280])
       for (const engine of ['claude', 'codex']) await test(b, width, engine)
   } finally { await b.close() }

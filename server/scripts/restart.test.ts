@@ -156,9 +156,20 @@ async function supervise(t: TestContext, env: Record<string, string> = {}) {
   const { proc, output } = startSupervisor(root, env);
   t.after(async () => {
     // The fake server lives in the supervisor's job (Windows) and dies with it.
-    for (const p of [proc, ...extra]) p.kill();
-    await sleep(300);
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await Promise.all([proc, ...extra].map((p) => {
+      const gone = p.exitCode !== null || p.signalCode !== null ? undefined : once(p, 'exit');
+      p.kill();
+      return gone;
+    }));
+    // On a busy computer Windows holds the folder a little longer; rmSync does not retry EBUSY on every Node 20.
+    await waitFor('the temp folder to be released', () => {
+      try {
+        rmSync(root, { recursive: true, force: true });
+        return true;
+      } catch {
+        return false;
+      }
+    });
   });
   const ready = (version?: string) => events(root).filter((e) => e.event === 'ready' && (!version || e.version === version));
   await waitFor('v1 to start', () => ready().length > 0);

@@ -99,6 +99,7 @@ export const en = {
   probeContext: 'Context',
   probeSkills: 'Skill list',
   probeModels: 'Model list',
+  probeAccount: 'Sign-in check',
   probeLimits: 'Limits',
   noProjects: 'There are no projects in the settings',
   scopeSession: 'until the end of this session',

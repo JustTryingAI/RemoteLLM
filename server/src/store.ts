@@ -51,6 +51,8 @@ export type Chat = {
   status: ChatStatus;
   /** Есть ответ или вопрос, который ты ещё не видел. */
   unread: boolean;
+  /** Последнее слово за агентом, и это вопрос тебе (обычным текстом, не карточкой). */
+  asks?: boolean;
   createdAt: string;
   updatedAt: string;
   /** Оценка стоимости сессии в USD по ценам API (при подписке это не счёт). */
@@ -148,6 +150,17 @@ function plainText(md: string): string {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Агент закончил вопросом: «?» в последнем абзаце. После вопроса часто идёт пояснение
+ * («Выложить сейчас? Вместе с ним уйдёт и остальное»), поэтому смотрим не только на последний знак.
+ * Код не считается, а в ссылках (page?id=1) после «?» нет пробела.
+ */
+export function endsWithQuestion(md: string): boolean {
+  const prose = md.replace(/```[\s\S]*?(```|$)/g, '').replace(/`[^`\n]*`/g, '');
+  const last = prose.trim().split(/\n\s*\n/).pop()!;
+  return /[?？؟][!?？)\]»”"'’*_~]*(?=\s|$)/.test(last);
 }
 
 export class Store {
@@ -296,6 +309,9 @@ export class Store {
       chat.lastPreview = preview.en;
       chat.l10n = mergeL10n(dropL10n(chat.l10n, ['lastPreview']), l10nOf({ lastPreview: preview }));
     }
+    // Вызов инструмента после вопроса — агент не ждал ответа и пошёл дальше.
+    if (entry.kind === 'assistant') chat.asks = endsWithQuestion(entry.text);
+    else if (entry.kind === 'user' || entry.kind === 'tool_use') chat.asks = false;
     this.persist();
     this.listeners.onEntry(chatId, stored);
     return stored;

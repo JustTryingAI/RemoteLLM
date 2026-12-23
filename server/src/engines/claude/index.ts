@@ -2,7 +2,8 @@
  * Движок Claude Code — через Claude Agent SDK. Образец для других движков:
  * всё, что знает про Claude, живёт здесь; обёртка (runtime.ts) видит только контракт engine.ts.
  */
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, type UUID } from 'node:crypto';
@@ -21,9 +22,11 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   EFFORT_LEVELS,
+  type AgentAbout,
   PERMISSION_MODES,
   type AskQuestion,
   type ContextDetail,
+  type ContextSummary,
   type Engine,
   type EngineContext,
   type EngineSession,
@@ -41,6 +44,7 @@ import { AsyncQueue } from '../../queue.js';
 import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
 
 const PROBE_TIMEOUT_MS = 60_000;
+const CONTEXT_EVERY_MS = 5_000;
 
 /** what — что спрашивали: «Контекст», «Список моделей», «Лимиты». */
 function withTimeout<T>(p: Promise<T>, ms: number, what: Key): Promise<T> {
@@ -109,6 +113,11 @@ function childEnv(): Record<string, string | undefined> {
   return env;
 }
 
+/** Уровня persistent у Claude нет: runtime отклоняет его раньше, здесь это видно и типам. */
+function sdkEffort(effort: SessionOptions['effort']) {
+  return effort === 'persistent' ? undefined : effort;
+}
+
 function modelView(m: ModelInfo): ModelView {
   return {
     value: m.value,
@@ -151,6 +160,9 @@ export class ClaudeSession implements EngineSession {
    * может начаться заново, тогда прибавляем прежний итог чата.
    */
   private costOffset?: number;
+  /** Когда последний раз спрашивали про контекст. */
+  private contextAskedAt = 0;
+  private effort: SessionOptions['effort'];
   private costBefore: number;
   /** Ход начат (init), итога ещё не было. */
   private inTurn = false;
@@ -174,6 +186,7 @@ export class ClaudeSession implements EngineSession {
     private readonly onLimits: (info: unknown) => void = () => {},
   ) {
     this.costBefore = opts.costUsd ?? 0;
+    this.effort = opts.effort;
     const canUseTool: CanUseTool = (toolName, toolInput, o) => this.ask(toolName, toolInput, o);
     this.q = query({
       prompt: this.input,
@@ -182,7 +195,7 @@ export class ClaudeSession implements EngineSession {
         ...(opts.resume ? { resume: opts.sessionId } : { sessionId: opts.sessionId }),
         permissionMode: opts.permissionMode,
         ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.effort ? { effort: opts.effort } : {}),
+        ...(opts.effort ? { effort: sdkEffort(opts.effort) } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
@@ -249,13 +262,14 @@ export class ClaudeSession implements EngineSession {
   }
 
   async setEffort(effort: SessionOptions['effort']): Promise<void> {
-    await this.q.applyFlagSettings({ effortLevel: effort ?? null });
+    this.effort = effort;
+    await this.q.applyFlagSettings({ effortLevel: sdkEffort(effort) ?? null });
   }
 
   async contextUsage(): Promise<ContextDetail> {
     const u = await withTimeout(this.q.getContextUsage({ detail: 'full' }), PROBE_TIMEOUT_MS, 'probeContext');
     return {
-      summary: { percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() },
+      summary: this.summary(u),
       model: u.model,
       categories: u.categories
         .filter((c) => c.tokens > 0)
@@ -366,7 +380,10 @@ export class ClaudeSession implements EngineSession {
         this.acted = true;
         const model = msg.message.model;
         if (model && model !== '<synthetic>') ev.model(model);
-        for (const e of assistantEntries(msg.message.content)) ev.entry(e);
+        // Поля narration_block_indexes в типах SDK 0.3.355 нет.
+        const { narration_block_indexes: narration } = msg as { narration_block_indexes?: number[] };
+        for (const e of assistantEntries(msg.message.content, narration)) ev.entry(e);
+        this.refreshContextMidTurn();
         return;
       }
 
@@ -468,14 +485,42 @@ export class ClaudeSession implements EngineSession {
     };
   }
 
-  /** После хода запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
+  /**
+   * Посреди хода узнаём заполненность контекста не чаще, чем раз в CONTEXT_EVERY_MS: ход может
+   * длиться часами, и всё это время кольцо в шапке показывало бы прошлое значение или прочерк.
+   */
+  private refreshContextMidTurn(): void {
+    if (Date.now() - this.contextAskedAt >= CONTEXT_EVERY_MS) void this.refreshContext();
+  }
+
+  private summary(u: Awaited<ReturnType<Query['getContextUsage']>>): ContextSummary {
+    return {
+      percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString(),
+      modelWindow: u.rawMaxTokens, model: u.model, effort: this.effort,
+      // Автосжатие можно выключить: тогда порога нет и считать до него нечего.
+      ...(u.isAutoCompactEnabled && u.autoCompactThreshold ? { compactAt: u.autoCompactThreshold } : {}),
+    };
+  }
+
+  /** Запоминаем, насколько заполнен контекст (дёшево: без подсчёта по категориям). */
   private async refreshContext(): Promise<void> {
+    this.contextAskedAt = Date.now();
     try {
       const u = await withTimeout(this.q.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS, 'probeContext');
-      this.opts.events.context({ percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString() });
+      this.opts.events.context(this.summary(u));
     } catch {
       /* процесс мог закрыться — покажем прошлое значение */
     }
+  }
+}
+
+/** Версия Claude Code внутри SDK. import.meta.resolve появился только в Node 20.6, поэтому createRequire. */
+export function sdkClaudeVersion(): string | undefined {
+  try {
+    const file = path.join(path.dirname(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')), 'package.json');
+    return (JSON.parse(readFileSync(file, 'utf8')) as { claudeCodeVersion?: string }).claudeCodeVersion;
+  } catch {
+    return undefined;
   }
 }
 
@@ -515,8 +560,29 @@ export class ClaudeEngine implements Engine {
     return models.map(modelView);
   }
 
+  async ready(): Promise<boolean> {
+    return (await this.about()).signedIn;
+  }
+
   usageLimits(): Promise<UsageLimits | null> {
     return this.limits.read([...this.open][0]?.q, (fn) => this.probe(fn, 'probeLimits'));
+  }
+
+  /**
+   * Claude Code входит в состав SDK, поэтому отдельной команды обновления нет.
+   * tokenSource 'none' — входа нет. Ключ API и внешние провайдеры (Bedrock, Vertex) считаются входом.
+   */
+  async about(): Promise<AgentAbout> {
+    const { tokenSource, apiKeySource, apiProvider, subscriptionType } = await this.probe((q) => q.accountInfo(), 'probeAccount');
+    const apiKey = !!apiKeySource && apiKeySource !== 'none';
+    const external = apiProvider && apiProvider !== 'firstParty' ? apiProvider : undefined;
+    return {
+      signedIn: tokenSource !== 'none' || apiKey || !!external,
+      account: external ?? subscriptionType ?? (apiKey ? 'API key' : undefined),
+      version: sdkClaudeVersion(),
+      npmPackage: '@anthropic-ai/claude-code',
+      loginCommand: 'claude auth login',
+    };
   }
 
   async listSessions(cwd: string): Promise<SessionSummary[]> {

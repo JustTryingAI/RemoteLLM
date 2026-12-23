@@ -1,0 +1,19 @@
+/* --- Агенты ---------------------------------------------------------------------- */
+.agents { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+.agent { display: grid; gap: 10px; padding: 14px var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.agent__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.agent h3 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-medium); }
+.agent dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px var(--space-3); font-size: var(--text-md); }
+.agent dt { color: var(--text-secondary); }
+.agent dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.agent p { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.agent__dot::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
+.agent__dot--ok::before { background: var(--signal-done); }
+.agent__dot--new::before { background: var(--status-waiting-fill); }
+.agent__dot--bad::before { background: var(--status-error); }
+.agent__command {
+  display: flex; align-items: center; gap: var(--space-2); padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-md); background: var(--surface-raised);
+}
+.agent__command code { flex: 1; min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; user-select: all; }
+.agent__command .btn { flex: none; }

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { byRecentUse } from '../projects';
 import { back, go } from '../router';
-import { actions, useAgent, useApp } from '../store';
+import { actions, useApp, useNewChatAgent } from '../store';
 import type { SessionInfo } from '../types';
+import { AgentChoice } from './AgentChoice';
 import { Empty, Icon, IconButton, TopBar } from './common';
 import { locale, t } from '../i18n';
 
@@ -11,7 +12,11 @@ function fullDate(ms: number): string {
 }
 
 export function ImportScreen({ projectId: initialProject }: { projectId: string }) {
-  const agent = useAgent();
+  const { agent: chosen, agents: ready, checked, pending: unknown } = useNewChatAgent();
+  // Codex пока не отдаёт свои сессии: предлагаем только тех, у кого есть что импортировать.
+  const agents = ready.filter((a) => a.canImport !== false);
+  const agent = agents.find((a) => a.id === chosen.id) ?? agents[0] ?? chosen;
+  const pending = unknown || (!checked && chosen.canImport === false);
   const chats = useApp((s) => s.chats);
   const projects = byRecentUse(useApp((s) => s.projects), chats);
   const conn = useApp((s) => s.conn);
@@ -22,22 +27,27 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
   const [error, setError] = useState('');
 
   function load() {
+    let current = true;
     setSessions(null);
     setPicked('');
     setError('');
-    actions.sessions(projectId).then(
-      (list) => setSessions([...list].sort((a, b) => b.lastModified - a.lastModified)),
-      () => setError(t('importScreen.loadFailed')),
+    if (pending) return;
+    actions.sessions(projectId, agent.id).then(
+      // Ответ мог прийти, когда уже выбран другой проект или агент.
+      (list) => current && setSessions([...list].sort((a, b) => b.lastModified - a.lastModified)),
+      () => current && setError(t('importScreen.loadFailed')),
     );
+    return () => { current = false; };
   }
-  useEffect(load, [projectId]);
+  useEffect(load, [projectId, agent.id, pending]);
 
   async function doImport() {
     if (!picked) return;
     setBusy(true);
     setError('');
     try {
-      const chat = await actions.importSession(projectId, picked);
+      const chat = await actions.importSession(projectId, picked, agent.id);
+      actions.rememberAgent(agent.id);
       go({ name: 'chat', id: chat.id }, true);
     } catch {
       setError(t('importScreen.importFailed'));
@@ -64,6 +74,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
             ))}
           </div>
         </div>
+        <AgentChoice agents={agents} value={agent.id} disabled={busy} />
         <p class="hint">{t('importScreen.hint', { product: agent.product })}</p>
 
         {error && (
@@ -81,7 +92,7 @@ export function ImportScreen({ projectId: initialProject }: { projectId: string 
         )}
         {sessions?.length === 0 && (
           <Empty title={t('importScreen.empty')} text={t('importScreen.emptyHint', { product: agent.product })}>
-            <button class="btn" onClick={load}>
+            <button class="btn" onClick={() => void load()}>
               {t('importScreen.refresh')}
             </button>
           </Empty>

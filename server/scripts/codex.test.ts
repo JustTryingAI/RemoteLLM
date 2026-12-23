@@ -157,6 +157,21 @@ test('контекст Codex учитывает только последний 
   assert.equal(p.contexts[0]?.maxTokens, 828400);
 });
 
+for (const [name, result, expected] of [
+  ['вход выполнен', { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }, true],
+  ['входа нет', { account: null, requiresOpenaiAuth: true }, false],
+  ['свой провайдер без входа OpenAI', { account: null, requiresOpenaiAuth: false }, true],
+] as const) {
+  test('account/read: ' + name, timeout, async (t) => {
+    const p = peer(t);
+    const ready = p.engine.ready();
+    await p.init();
+    const ask = await p.next('account/read');
+    p.send({ id: ask.id, result });
+    assert.equal(await ready, expected);
+  });
+}
+
 test('model/list: страницы, модель по умолчанию и неизвестные уровни', timeout, async (t) => {
   const p = peer(t);
   const models = p.engine.models();
@@ -169,12 +184,34 @@ test('model/list: страницы, модель по умолчанию и не
     serviceTiers: [{ id: 'priority', name: 'Fast' }],
     supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'future' }] },
     { model: 'plain', serviceTiers: [{ id: 'other' }], supportedReasoningEfforts: [] },
-    { model: 'old', supportedReasoningEfforts: [] }] } });
+    { model: 'old', supportedReasoningEfforts: [{ reasoningEffort: 'persistent' }, { reasoningEffort: 'low' }] }] } });
   const result = await models;
   assert.deepEqual(result.map((m) => m.value), ['default', 'test', 'plain', 'old']);
   assert.deepEqual(result.map(m => !!m.supportsFast), [true, true, false, false]);
   assert.deepEqual(result[0].effortLevels, ['medium']);
+  assert.deepEqual(result[3].effortLevels, ['low', 'persistent'], 'persistent доходит до приложения, ultra и future — нет');
 });
+
+for (const [name, result, expected] of [
+  ['подписка без почты', { account: { type: 'chatgpt', planType: 'pro', email: 'someone@example.com', workspaceName: 'Work' }, requiresOpenaiAuth: true }, [true, 'ChatGPT Pro']],
+  ['ключ API', { account: { type: 'apiKey' }, requiresOpenaiAuth: true }, [true, 'API key']],
+  ['входа нет', { account: null, requiresOpenaiAuth: true }, [false, undefined]],
+  ['свой провайдер', { account: null, requiresOpenaiAuth: false }, [true, undefined]],
+] as const) {
+  test('about: ' + name, timeout, async (t) => {
+    const p = peer(t);
+    const about = p.engine.about();
+    const hello = await p.next('initialize');
+    p.send({ id: hello.id, result: { userAgent: 'remotellm/0.178.0 (Windows 10; x86_64) (remotellm; 0.1.0)' } });
+    await p.next('initialized');
+    const ask = await p.next('account/read');
+    p.send({ id: ask.id, result });
+    const info = await about;
+    assert.deepEqual([info.signedIn, info.account], expected);
+    assert.equal(info.version, '0.178.0');
+    assert.doesNotMatch(JSON.stringify(info), /example\.com|Work/, 'почта и рабочее пространство не уходят на устройства');
+  });
+}
 
 test('первое сообщение ждёт запуска, очередь сохраняет порядок, итог не дублируется', timeout, async (t) => {
   const p = session(t);
@@ -191,11 +228,11 @@ test('первое сообщение ждёт запуска, очередь с
   for (let i = 0; i < 2; i++) p.event('item/completed', { turnId: 'a', item: { id: 'm', type: 'agentMessage', text: 'тест' } });
   await p.s.setPermissionMode('plan');
   await p.s.setModel('new-model');
-  await p.s.setEffort('low');
+  await p.s.setEffort('persistent');
   p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
   const second = await p.start('b');
   assert.equal(second.model, 'new-model');
-  assert.equal(second.effort, 'low');
+  assert.equal(second.effort, 'persistent');
   assert.equal(second.approvalPolicy, 'never');
   assert.deepEqual(second.input, [{ type: 'text', text: 'два' }, { type: 'image', url: 'data:image/png;base64,YWJj' }]);
   assert.deepEqual(p.deltas, ['тест']);
