@@ -247,7 +247,7 @@ export class ClaudeSession implements EngineSession {
   /** «Стоп» относится и к непрочитанному: иначе Claude сразу начнёт по нему новый ход. */
   async interrupt(): Promise<void> {
     this.queue = [];
-    // Метода нет в типах SDK. Без него «Стоп» остановит только текущий ход.
+    // Метода нет в типах SDK. Без него Claude ответит на непрочитанные уточнения новым ходом.
     const q = this.q as Query & { cancelAsyncMessage?: (uuid: UUID) => Promise<boolean> };
     for (const uuid of this.steers.splice(0)) void q.cancelAsyncMessage?.(uuid).catch(() => undefined);
     await this.q.interrupt();
