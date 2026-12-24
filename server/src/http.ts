@@ -129,7 +129,8 @@ export function createApi(
     const project = runtime.project(chat.projectId);
     const cwd = runtime.hookCwd(chat);
     const items = await engine.projectHooks(cwd, change);
-    return items.map(h => ({ ...h, cwd, description: project.hookDescriptions?.[h.hash] }));
+    const off = engine.hooksTogether && chat.hooksOff ? { enabled: false, trusted: false } : {};
+    return items.map(h => ({ ...h, ...off, cwd, description: project.hookDescriptions?.[h.hash] }));
   }
 
   const routes: Route[] = [
@@ -150,10 +151,18 @@ export function createApi(
     {
       method: 'POST',
       pattern: /^\/api\/chats\/([\w-]+)\/hooks$/,
-      handler: ({ params, body }) => {
+      handler: async ({ params, body }) => {
         const b = obj(body);
         if (typeof b.enabled !== 'boolean' || (b.enabled && b.confirmed !== true)) {
           throw new HttpError(400, 'confirmHookTrust');
+        }
+        if (runtime.agentOf(runtime.chat(params[0])).hooks === 'all') {
+          // Запрос про один хук нельзя выполнить как «все сразу».
+          if (b.key !== undefined) throw new HttpError(409, 'hooksOnlyTogether');
+          await runtime.setHooksOff(params[0], !b.enabled);
+          const items = await hooks(params[0]);
+          if (b.enabled && items.length && !items.some(h => h.enabled)) throw new HttpError(409, 'hooksOffInSettings');
+          return items;
         }
         return hooks(params[0], {
           key: reqString(b.key, 'key', 4096), hash: reqString(b.hash, 'hash'), enabled: b.enabled,

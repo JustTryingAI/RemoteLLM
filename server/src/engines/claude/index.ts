@@ -39,6 +39,7 @@ import {
 } from '../../engine.js';
 import { HttpError } from '../../errors.js';
 import { localized, texts, textsOf, type Key, type Text } from '../../i18n/index.js';
+import { HookRuns, listHooks } from './hooks.js';
 import { ClaudeLimits } from './limits.js';
 import { AsyncQueue } from '../../queue.js';
 import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
@@ -164,6 +165,7 @@ export class ClaudeSession implements EngineSession {
   private contextAskedAt = 0;
   private effort: SessionOptions['effort'];
   private costBefore: number;
+  private readonly hookRuns = new HookRuns();
   /** Ход начат (init), итога ещё не было. */
   private inTurn = false;
   /** Агент что-то сделал после прошлого итога. */
@@ -199,6 +201,8 @@ export class ClaudeSession implements EngineSession {
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
+        includeHookEvents: true,
+        ...(opts.hooksOff ? { settings: { disableAllHooks: true } } : {}),
         canUseTool,
         env: { ...childEnv(), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : {}) },
         stderr: (data) => {
@@ -264,6 +268,11 @@ export class ClaudeSession implements EngineSession {
   async setEffort(effort: SessionOptions['effort']): Promise<void> {
     this.effort = effort;
     await this.q.applyFlagSettings({ effortLevel: sdkEffort(effort) ?? null });
+  }
+
+  /** Действует только на эту сессию: файлы настроек Claude Code не меняются. */
+  async setHooksOff(off: boolean): Promise<void> {
+    await this.q.applyFlagSettings({ disableAllHooks: off ? true : null });
   }
 
   async contextUsage(): Promise<ContextDetail> {
@@ -364,6 +373,8 @@ export class ClaudeSession implements EngineSession {
             ? texts('compactSizes', { from: k(m.pre_tokens), to: k(m.post_tokens) })
             : texts('compactWas', { from: k(m.pre_tokens) });
           ev.entry({ kind: 'system', ...localized({ text: texts(m.trigger === 'auto' ? 'compactedAuto' : 'compacted', { sizes }) }) });
+        } else if (msg.subtype === 'hook_started' || msg.subtype === 'hook_response') {
+          ev.entry(this.hookRuns.entry(msg));
         }
         return;
 
@@ -552,6 +563,12 @@ export class ClaudeEngine implements Engine {
     const commands = await this.probe(q => q.supportedCommands(), 'probeSkills', cwd);
     const builtin = new Set(commands.filter(c => c.builtin).map(c => c.name));
     return commands.filter(c => !builtin.has(c.name)).map(({ name, description }) => ({ name, description }));
+  }
+
+  readonly hooksTogether = true;
+
+  projectHooks(cwd: string) {
+    return this.probe(listHooks, 'probeHooks', cwd);
   }
 
   async models(): Promise<ModelView[]> {

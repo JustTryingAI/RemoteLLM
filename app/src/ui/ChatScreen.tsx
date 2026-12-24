@@ -125,7 +125,7 @@ function ChatMenu({
       </Sheet>
     );
 
-  if (view === 'hooks') return <ProjectHooks id={chat.id} project={project} onClose={onClose} />;
+  if (view === 'hooks') return <ProjectHooks id={chat.id} project={project} agent={chat.agent} onClose={onClose} />;
   if (view === 'commands') return <CommandSettings chat={chat} onClose={onClose} />;
   if (view === 'rename')
     return (
@@ -207,7 +207,7 @@ function ChatMenu({
           </span>
           <Icon name="chevron" />
         </button>
-        {chat.agent?.id === 'codex' && (
+        {chat.agent?.hooks && (
           <button type="button" class="menu__item" onClick={() => setView('hooks')}>
             <Icon name="gear" />
             <span class="menu__text">{t('chatScreen.projectHooks')}<span class="menu__value">{project}</span></span>

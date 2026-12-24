@@ -20,6 +20,8 @@ export type Agent = {
   canFullAccess?: boolean;
   /** Движок применяет режим, модель и усилие только между ходами (Codex). */
   settingsBetweenTurns?: boolean;
+  /** «Хуки проекта»: переключатель у каждого хука (Codex) или один на все (Claude). */
+  hooks?: 'each' | 'all';
 };
 
 export type Chat = {

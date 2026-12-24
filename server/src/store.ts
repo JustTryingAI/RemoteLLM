@@ -22,6 +22,8 @@ export type Chat = {
   };
   messageMode?: 'queue' | 'steer';
   confirmations?: { double: boolean; scroll: boolean };
+  /** Не запускать хуки в чатах Claude этого проекта. */
+  hooksOff?: boolean;
   id: string;
   projectId: string;
   /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */
@@ -247,6 +249,13 @@ export class Store {
     for (const chat of chats) this.listeners.onChat(chat);
   }
 
+  setHooksOff(projectId: string, off: boolean): void {
+    const chats = [...this.chats.values()].filter(c => c.projectId === projectId);
+    for (const chat of chats) chat.hooksOff = off || undefined;
+    this.persist();
+    for (const chat of chats) this.listeners.onChat(chat);
+  }
+
   findBySession(sessionId: string): Chat | undefined {
     for (const chat of this.chats.values()) if (chat.sessionId === sessionId) return chat;
     return undefined;
@@ -266,6 +275,7 @@ export class Store {
       projectId: input.projectId,
       messageMode: this.steerProjects.has(input.projectId) ? 'steer' : 'queue',
       confirmations: [...this.chats.values()].find(c => c.projectId === input.projectId)?.confirmations,
+      hooksOff: [...this.chats.values()].find(c => c.projectId === input.projectId)?.hooksOff,
       engine: input.engine,
       title: input.title,
       sessionId: input.sessionId ?? randomUUID(),
