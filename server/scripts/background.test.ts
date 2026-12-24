@@ -58,6 +58,7 @@ function setup(t: TestContext) {
       // Настоящий разбор событий, но без процесса Claude Code.
       const session = Object.assign(Object.create(ClaudeSession.prototype), {
         opts, costBefore: opts.costUsd ?? 0, inTurn: false, acted: false, unanswered: false,
+        queue: [], steers: [],
       });
       feed = (msg) => session.handle(msg);
       let finish!: () => void;

@@ -6,6 +6,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID, type UUID } from 'node:crypto';
 import {
   getSessionInfo,
   getSessionMessages,
@@ -33,6 +34,7 @@ import {
   type OutgoingImage,
   type SessionOptions,
   type SessionSummary,
+  type TurnResult,
   type UsageLimits,
 } from '../../engine.js';
 import { HttpError } from '../../errors.js';
@@ -133,6 +135,19 @@ function imageBlockData(block: unknown): Buffer | undefined {
   return Buffer.from(source.data, 'base64');
 }
 
+function userMessage(text: string, images: OutgoingImage[]): SDKUserMessage {
+  const content = images.length
+    ? [
+        ...images.map((img) => ({
+          type: 'image' as const,
+          source: { type: 'base64' as const, media_type: img.type, data: img.data.toString('base64') },
+        })),
+        ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+      ]
+    : text;
+  return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
+}
+
 // --- Сессия ------------------------------------------------------------------
 
 /** Экспорт — для тестов: они подают сюда события SDK. */
@@ -155,6 +170,14 @@ export class ClaudeSession implements EngineSession {
   private acted = false;
   /** Сообщение человека отправлено, итога после него ещё не было. */
   private unanswered = false;
+  /** Ключ хода: уточнение к уже законченному ходу не примем. */
+  steerTarget: string = randomUUID();
+  /** Сообщения, которые ждут конца хода. Отдаём по одному: каждому — свой ход. */
+  private queue: SDKUserMessage[] = [];
+  /** Уточнения этого хода. Успел ли Claude их прочитать, SDK не сообщает. */
+  private steers: UUID[] = [];
+  /** Итог хода с уточнениями: ждём, остановится Claude или начнёт по ним новый ход. */
+  private ending?: TurnResult;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -190,21 +213,43 @@ export class ClaudeSession implements EngineSession {
     });
   }
 
-  send(text: string, images: OutgoingImage[]): void {
-    const content = images.length
-      ? [
-          ...images.map((img) => ({
-            type: 'image' as const,
-            source: { type: 'base64' as const, media_type: img.type, data: img.data.toString('base64') },
-          })),
-          ...(text.trim() ? [{ type: 'text' as const, text }] : []),
-        ]
-      : text;
-    this.unanswered = true;
-    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+  private get busy(): boolean {
+    return this.inTurn || this.unanswered || !!this.ending;
   }
 
+  /** Сообщение, отданное Claude посреди хода, он прочитает в этом же ходе. Поэтому очередь держим сами. */
+  send(text: string, images: OutgoingImage[]): void {
+    const message = userMessage(text, images);
+    if (this.busy) this.queue.push(message);
+    else this.push(message);
+  }
+
+  private push(message: SDKUserMessage): void {
+    this.unanswered = true;
+    this.input.push(message);
+  }
+
+  /** Claude прочитает уточнение после текущего шага (priority: 'next'). */
+  async steer(target: string, text: string, images: OutgoingImage[]): Promise<boolean> {
+    if (target !== this.steerTarget) return false;
+    const message = userMessage(text, images);
+    if (this.busy) {
+      const uuid = randomUUID();
+      this.steers.push(uuid);
+      this.input.push({ ...message, uuid, priority: 'next' });
+    } else {
+      // Ответа ждёт фоновая задача, а сам агент свободен: это обычное сообщение.
+      this.push(message);
+    }
+    return true;
+  }
+
+  /** «Стоп» относится и к непрочитанному: иначе Claude сразу начнёт по нему новый ход. */
   async interrupt(): Promise<void> {
+    this.queue = [];
+    // Метода нет в типах SDK. Без него Claude ответит на непрочитанные уточнения новым ходом.
+    const q = this.q as Query & { cancelAsyncMessage?: (uuid: UUID) => Promise<boolean> };
+    for (const uuid of this.steers.splice(0)) void q.cancelAsyncMessage?.(uuid).catch(() => undefined);
     await this.q.interrupt();
   }
 
@@ -254,7 +299,40 @@ export class ClaudeSession implements EngineSession {
   };
 
   private async pump(): Promise<void> {
-    for await (const msg of this.q) this.handle(msg);
+    try {
+      for await (const msg of this.q) this.handle(msg);
+    } finally {
+      this.queue = [];
+      this.finish();
+    }
+  }
+
+  /** Отдать итог хода; more — следующий ход Claude уже начал сам. */
+  private finish(more = false): void {
+    const result = this.ending;
+    if (!result) return;
+    this.ending = undefined;
+    const next = more ? undefined : this.queue.shift();
+    this.steerTarget = randomUUID();
+    this.opts.events.turnEnd(result, more || !!next);
+    if (next) this.push(next);
+  }
+
+  /** Claude остановился и ничего больше не прочитает сам. */
+  private settled(): void {
+    // SDK успевает сообщить idle между пустым итогом и ходом по сообщению — тот ещё впереди.
+    if (this.unanswered) {
+      this.inTurn = false;
+      return;
+    }
+    this.steers = [];
+    if (this.ending) return this.finish();
+    if (!this.inTurn) return;
+    // Ход начался, но итога не будет (см. пустой итог ниже).
+    this.inTurn = false;
+    const next = this.queue.shift();
+    if (next) this.push(next);
+    else this.opts.events.turnDropped();
   }
 
   private handle(msg: SDKMessage): void {
@@ -262,6 +340,7 @@ export class ClaudeSession implements EngineSession {
     switch (msg.type) {
       case 'system':
         if (msg.subtype === 'init') {
+          this.finish(true);
           ev.started({
             sessionId: msg.session_id,
             model: msg.model,
@@ -275,12 +354,7 @@ export class ClaudeSession implements EngineSession {
           // ambient — служебные наблюдатели, а не работа.
           ev.background(msg.tasks.filter((task) => !task.ambient).length);
         } else if (msg.subtype === 'session_state_changed') {
-          // Ход начался, но итога не будет (см. пустой итог ниже).
-          if (msg.state === 'idle' && this.inTurn) {
-            this.inTurn = false;
-            // SDK успевает сообщить idle между пустым итогом и ходом по сообщению — тот ещё впереди.
-            if (!this.unanswered) ev.turnDropped();
-          }
+          if (msg.state === 'idle') this.settled();
         } else if (msg.subtype === 'status') {
           ev.activity(msg.status);
         } else if (msg.subtype === 'compact_boundary') {
@@ -330,7 +404,7 @@ export class ClaudeSession implements EngineSession {
         this.costOffset ??= msg.total_cost_usd >= this.costBefore ? 0 : this.costBefore;
         const total = this.costOffset + msg.total_cost_usd;
         const errors = msg.subtype !== 'success' ? visibleErrors(msg.errors) : [];
-        ev.turnEnd({
+        this.ending = {
           ok: msg.subtype === 'success' && !msg.is_error,
           subtype: msg.subtype,
           costUsd: Math.max(0, total - this.costBefore),
@@ -338,8 +412,9 @@ export class ClaudeSession implements EngineSession {
           durationMs: msg.duration_ms,
           numTurns: msg.num_turns,
           ...(errors.length ? { errors } : {}),
-        });
+        };
         this.costBefore = total;
+        if (!this.steers.length) this.finish();
         void this.refreshContext();
         return;
       }
@@ -456,6 +531,7 @@ export class ClaudeEngine implements Engine {
   readonly displayName = 'Claude Code';
   readonly agentName = 'Claude';
   readonly permissionModes = PERMISSION_MODES;
+  readonly canSteer = true;
   private readonly open = new Set<ClaudeSession>();
   private readonly limits = new ClaudeLimits();
 
