@@ -10,16 +10,50 @@ import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { loadConfig } from '../src/config.js';
 import type { ProjectHook, SessionOptions } from '../src/engine.js';
 import { hookOutcome, HookRuns, listHooks } from '../src/engines/claude/hooks.js';
+import { ClaudeSession } from '../src/engines/claude/index.js';
 import { ENGINES } from '../src/engines/index.js';
 import { createApi } from '../src/http.js';
 import { Media } from '../src/media.js';
 import { Runtime } from '../src/runtime.js';
 import { Store } from '../src/store.js';
 
+/** Настройки по источникам, как их отдаёт SDK. Наш выключатель — flagSettings. */
+function settings(files: Record<string, boolean> = {}, flags: unknown[] = []) {
+  return {
+    getSettings: async () => ({
+      sources: [...Object.entries(files), ['flagSettings', true] as const]
+        .map(([source, disableAllHooks]) => ({ source, settings: { disableAllHooks } })),
+    }),
+    applyFlagSettings: async (value: { disableAllHooks: unknown }) => { flags.push(value.disableAllHooks); },
+  };
+}
+
+test('hooks turned off in the settings files stay off in the list', async () => {
+  const row = { event: 'Stop', matcher: '', source: 'projectSettings', sourceLabel: '', type: 'command', displayText: 'x', commandText: 'x' };
+  const enabled = async (files: Record<string, boolean>) =>
+    (await listHooks({ ...settings(files), getHooksListing: async () => ({ hooks: [row] }) } as unknown as Query))[0].enabled;
+  assert.equal(await enabled({}), true, 'the list is read with our own switch off');
+  assert.equal(await enabled({ projectSettings: true }), false);
+  assert.equal(await enabled({ userSettings: true, localSettings: false }), true, 'the closest file wins');
+});
+
+test('a session started without hooks runs them again after the switch', async () => {
+  const change = async (off: boolean, hooksOff?: boolean, files?: Record<string, boolean>) => {
+    const flags: unknown[] = [];
+    const session = Object.assign(Object.create(ClaudeSession.prototype), { opts: { hooksOff }, q: settings(files, flags) }) as ClaudeSession;
+    await session.setHooksOff(off);
+    return flags;
+  };
+  assert.deepEqual(await change(true), [true]);
+  assert.deepEqual(await change(false), [null]);
+  assert.deepEqual(await change(false, true), [false], 'null would keep them off');
+  assert.deepEqual(await change(false, true, { userSettings: true }), [null], 'the settings file has the last word');
+});
+
 test('the hook list keeps Claude order and names files, events and commands for the app', async () => {
   const command = 'node ${CLAUDE_PROJECT_DIR}/.tools/check.mjs';
   const row = { matcher: '', source: 'projectSettings', sourceLabel: 'Project settings', type: 'command', timeout: 15 };
-  const q = { getHooksListing: async () => ({ hooks: [
+  const q = { ...settings(), getHooksListing: async () => ({ hooks: [
     { ...row, event: 'PreToolUse', matcher: 'Bash', displayText: command, commandText: command },
     { ...row, event: 'Stop', source: 'userSettings', displayText: 'Sound', commandText: 'play done', statusMessage: 'Sound', disabled: true },
     { ...row, event: 'Stop', source: 'pluginHook', sourceLabel: 'Plugin hooks', pluginName: 'review', displayText: 'x', commandText: 'x' },

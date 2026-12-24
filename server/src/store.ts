@@ -21,6 +21,8 @@ export type Chat = {
     fast?: boolean;
   };
   messageMode?: 'queue' | 'steer';
+  /** Очередь выбрана в меню. Без отметки 'queue' значит «не выбирали»: режим по умолчанию задаёт движок. */
+  queuePicked?: boolean;
   confirmations?: { double: boolean; scroll: boolean };
   /** Не запускать хуки в чатах Claude этого проекта. */
   hooksOff?: boolean;
@@ -237,7 +239,10 @@ export class Store {
     if (!chats.length) return;
     if (mode === 'steer') this.steerProjects.add(projectId);
     else this.steerProjects.delete(projectId);
-    for (const chat of chats) chat.messageMode = mode;
+    for (const chat of chats) {
+      chat.messageMode = mode;
+      chat.queuePicked = mode === 'queue' || undefined;
+    }
     this.persist();
     for (const chat of chats) this.listeners.onChat(chat);
   }
@@ -274,6 +279,7 @@ export class Store {
       id: randomUUID(),
       projectId: input.projectId,
       messageMode: this.steerProjects.has(input.projectId) ? 'steer' : 'queue',
+      queuePicked: [...this.chats.values()].find(c => c.projectId === input.projectId)?.queuePicked,
       confirmations: [...this.chats.values()].find(c => c.projectId === input.projectId)?.confirmations,
       hooksOff: [...this.chats.values()].find(c => c.projectId === input.projectId)?.hooksOff,
       engine: input.engine,

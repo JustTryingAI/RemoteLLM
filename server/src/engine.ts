@@ -249,6 +249,8 @@ export type ProjectHook = {
 
 export interface Engine {
   readonly canSteer?: boolean;
+  /** Пока режим сообщений для проекта не выбран: true — «Скорректировать», иначе очередь. */
+  readonly steerByDefault?: boolean;
   projectHooks?(cwd: string, change?: { key: string; hash: string; enabled: boolean }): Promise<ProjectHook[]>;
   /**
    * Агент сам запускает все хуки и не умеет выключать их по одному (Claude). Тогда change не приходит,

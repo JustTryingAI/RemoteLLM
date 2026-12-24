@@ -277,8 +277,11 @@ export class Runtime {
   }
 
   steering(chat: Chat) {
+    const engine = this.engineOf(chat);
+    const steer = chat.messageMode === 'steer' || (!!engine.steerByDefault && !chat.queuePicked);
     return {
-      canSteer: !!this.engineOf(chat).canSteer,
+      canSteer: !!engine.canSteer,
+      messageMode: steer ? 'steer' as const : 'queue' as const,
       steerTarget: this.live.get(chat.id)?.session.steerTarget,
     };
   }

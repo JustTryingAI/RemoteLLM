@@ -20,10 +20,25 @@ const FILES: Record<string, string> = {
 /** PreToolUse → preToolUse: так события называет Codex, и подписи в приложении общие. */
 const eventId = (name: string) => name.slice(0, 1).toLowerCase() + name.slice(1);
 
-/** Хуки, которые Claude Code запустит в этой папке, — в порядке его собственного меню /hooks. */
+/** Выключены ли хуки в самих файлах настроек. Метод SDK есть, но в его типах не описан. */
+export async function hooksOffInFiles(q: Query): Promise<boolean> {
+  type Source = { source: string; settings?: { disableAllHooks?: boolean } };
+  const api = q as Query & { getSettings?: () => Promise<{ sources: Source[] }> };
+  if (!api.getSettings) throw new HttpError(409, 'hooksUnsupported');
+  // Источники идут от общего к частному, действует последнее заданное значение. flagSettings — наш выключатель.
+  return (await api.getSettings()).sources.reduce(
+    (off, s) => (s.source === 'flagSettings' ? off : s.settings?.disableAllHooks ?? off), false);
+}
+
+/**
+ * Хуки, которые Claude Code запустит в этой папке, — в порядке его собственного меню /hooks.
+ * Процесс для списка запущен с выключенными хуками, поэтому выключенное в файлах узнаём отдельно.
+ */
 export async function listHooks(q: Query): Promise<ProjectHook[]> {
   const api = q as Query & { getHooksListing?: () => Promise<{ hooks: Listed[] }> };
   if (!api.getHooksListing) throw new HttpError(409, 'hooksUnsupported');
+  const off = await hooksOffInFiles(q);
+  await q.applyFlagSettings({ disableAllHooks: false });
   return (await api.getHooksListing()).hooks.map((h, i) => {
     const manifest = {
       eventName: h.event, matcher: h.matcher || undefined, type: h.type, command: h.commandText, if: h.condition,
@@ -36,8 +51,8 @@ export async function listHooks(q: Query): Promise<ProjectHook[]> {
       event: eventId(h.event),
       command: h.commandText,
       matcher: h.matcher || undefined,
-      enabled: !h.disabled,
-      trusted: !h.disabled,
+      enabled: !off && !h.disabled,
+      trusted: !off && !h.disabled,
       source: FILES[h.source] ?? h.pluginName ?? h.sourceLabel,
       manifest,
     };

@@ -77,6 +77,45 @@ function setup(t: TestContext) {
 test('Claude supports both message modes', () => {
   const engine = new ClaudeEngine({ anyProjectDir: () => undefined, saveImage: () => undefined });
   assert.equal(engine.canSteer, true);
+  assert.equal(engine.steerByDefault, true);
+});
+
+test('until a mode is chosen, the engine decides; a chosen queue survives a restart', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'remote-claude-mode-'));
+  const config = loadConfig(join(dir, 'config.json'));
+  const engine = (id: string, steerByDefault: boolean) => () => ({
+    id, displayName: id, agentName: id, canSteer: true, steerByDefault,
+    models: async () => [], permissionModes: ['default' as const],
+    start(): never { throw new Error('not used'); },
+  });
+  ENGINES['mode-steer'] = engine('mode-steer', true);
+  ENGINES['mode-queue'] = engine('mode-queue', false);
+  t.after(() => {
+    delete ENGINES['mode-steer'];
+    delete ENGINES['mode-queue'];
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const projectId = config.projects[0].id;
+  const open = () => {
+    const store = new Store(dir, { onChat() {}, onEntry() {} });
+    const runtime = new Runtime(config, store, new Media(dir), () => {});
+    return { store, mode: (id: string) => runtime.steering(runtime.chat(id)).messageMode };
+  };
+  const create = (store: Store, id: string) => store.create({ projectId, engine: id, title: id, permissionMode: 'default' }).id;
+  const first = open();
+  const a = create(first.store, 'mode-steer');
+  const b = create(first.store, 'mode-queue');
+  assert.deepEqual([first.mode(a), first.mode(b)], ['steer', 'queue']);
+
+  const again = open();
+  assert.deepEqual([again.mode(a), again.mode(b)], ['steer', 'queue'], 'queue saved by default is not a choice');
+  again.store.setProjectMessageMode(projectId, 'queue');
+  assert.deepEqual([again.mode(a), again.mode(create(again.store, 'mode-steer'))], ['queue', 'queue']);
+
+  const last = open();
+  assert.deepEqual([last.mode(a), last.mode(b)], ['queue', 'queue']);
+  last.store.setProjectMessageMode(projectId, 'steer');
+  assert.deepEqual([last.mode(a), last.mode(b)], ['steer', 'steer']);
 });
 
 test('queued messages wait for the end of the turn and run one by one', async (t) => {
@@ -133,6 +172,24 @@ test('a steering message read after the last step continues as a turn of its own
   assert.equal(s.status(), 'idle');
   assert.equal(s.results(), 2);
   assert.equal(s.runtime.chat(s.id).costUsd, 0.7);
+});
+
+test('an answered turn with a steering message does not wait for a background subagent', async (t) => {
+  const s = setup(t);
+  await s.send('start');
+  s.init();
+  await s.steer('more details');
+  await s.send('queued');
+  s.result();
+  // SDK не присылает idle, пока работает фоновый субагент.
+  assert.equal(s.results(), 0, 'Claude may still start a turn for the message');
+  await new Promise((resolve) => setTimeout(resolve, 1700));
+  assert.equal(s.results(), 1);
+  assert.deepEqual(s.texts(), ['start', 'more details', 'queued']);
+  s.init();
+  s.result();
+  assert.equal(s.status(), 'idle');
+  assert.equal(s.results(), 2);
 });
 
 test('the mode can change while Claude works: steer first, then queue', async (t) => {

@@ -39,13 +39,15 @@ import {
 } from '../../engine.js';
 import { HttpError } from '../../errors.js';
 import { localized, texts, textsOf, type Key, type Text } from '../../i18n/index.js';
-import { HookRuns, listHooks } from './hooks.js';
+import { HookRuns, hooksOffInFiles, listHooks } from './hooks.js';
 import { ClaudeLimits } from './limits.js';
 import { AsyncQueue } from '../../queue.js';
 import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
 
 const PROBE_TIMEOUT_MS = 60_000;
 const CONTEXT_EVERY_MS = 5_000;
+/** Сколько после итога ждать хода по непрочитанному уточнению. */
+const STEER_SETTLE_MS = 1_500;
 
 /** what — что спрашивали: «Контекст», «Список моделей», «Лимиты». */
 function withTimeout<T>(p: Promise<T>, ms: number, what: Key): Promise<T> {
@@ -180,6 +182,7 @@ export class ClaudeSession implements EngineSession {
   private steers: UUID[] = [];
   /** Итог хода с уточнениями: ждём, остановится Claude или начнёт по ним новый ход. */
   private ending?: TurnResult;
+  private endingTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -272,7 +275,9 @@ export class ClaudeSession implements EngineSession {
 
   /** Действует только на эту сессию: файлы настроек Claude Code не меняются. */
   async setHooksOff(off: boolean): Promise<void> {
-    await this.q.applyFlagSettings({ disableAllHooks: off ? true : null });
+    // null не снимает выключение, с которым сессия началась, а false перебил бы и файлы настроек.
+    const value = off || (this.opts.hooksOff && !(await hooksOffInFiles(this.q)) ? false : null);
+    await this.q.applyFlagSettings({ disableAllHooks: value });
   }
 
   async contextUsage(): Promise<ContextDetail> {
@@ -321,6 +326,7 @@ export class ClaudeSession implements EngineSession {
     const result = this.ending;
     if (!result) return;
     this.ending = undefined;
+    clearTimeout(this.endingTimer);
     const next = more ? undefined : this.queue.shift();
     this.steerTarget = randomUUID();
     this.opts.events.turnEnd(result, more || !!next);
@@ -426,6 +432,15 @@ export class ClaudeSession implements EngineSession {
         };
         this.costBefore = total;
         if (!this.steers.length) this.finish();
+        else {
+          // Ход по непрочитанному уточнению начинается сразу после итога. А idle может задержаться
+          // на минуты: SDK ждёт фоновых субагентов, хотя ответ уже готов.
+          this.endingTimer = setTimeout(() => {
+            this.steers = [];
+            this.finish();
+          }, STEER_SETTLE_MS);
+          this.endingTimer.unref();
+        }
         void this.refreshContext();
         return;
       }
@@ -543,6 +558,7 @@ export class ClaudeEngine implements Engine {
   readonly agentName = 'Claude';
   readonly permissionModes = PERMISSION_MODES;
   readonly canSteer = true;
+  readonly steerByDefault = true;
   private readonly open = new Set<ClaudeSession>();
   private readonly limits = new ClaudeLimits();
 
@@ -663,7 +679,11 @@ export class ClaudeEngine implements Engine {
   private async probe<T>(fn: (q: Query) => Promise<T>, what: Key, cwd = this.ctx.anyProjectDir()): Promise<T> {
     if (!cwd) throw new HttpError(500, 'noProjects');
     const input = new AsyncQueue<SDKUserMessage>();
-    const q = query({ prompt: input, options: { cwd, settingSources: ['user', 'project', 'local'], env: childEnv() } });
+    // Справочный запрос — не начало работы: SessionStart проекта от него срабатывать не должен.
+    const q = query({
+      prompt: input,
+      options: { cwd, settingSources: ['user', 'project', 'local'], settings: { disableAllHooks: true }, env: childEnv() },
+    });
     try {
       return await withTimeout(fn(q), PROBE_TIMEOUT_MS, what);
     } finally {
