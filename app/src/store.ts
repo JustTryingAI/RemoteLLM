@@ -8,6 +8,8 @@ import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, 
 
 export type State = {
   codexImagePreviews?: boolean;
+  /** Переписка агентов; undefined — сервер её не поддерживает. */
+  agentMail?: boolean;
   codexImageScope?: ImageScope;
   conn: ConnState;
   projects: Project[];
@@ -182,7 +184,7 @@ async function loadAll(): Promise<void> {
     for (const c of Object.values(s.chats)) if (c.archived) next[c.id] = c;
     for (const c of chats) next[c.id] = localChat(c);
     return { projects, chats: next, agent: localAgent(agent), loaded: true, codexImagePreviews: settings?.codexImagePreviews,
-      codexImageScope: settings?.codexImageScope };
+      codexImageScope: settings?.codexImageScope, agentMail: settings?.agentMail };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
   // Сервер может запускать агента, чтобы проверить вход, — список чатов этого не ждёт.
@@ -240,7 +242,7 @@ async function syncEntries(chatId: string): Promise<void> {
 function handleEvent(ev: ServerEvent): void {
   switch (ev.type) {
     case 'toolSettings':
-      set({ codexImagePreviews: ev.codexImagePreviews, codexImageScope: ev.codexImageScope });
+      set({ codexImagePreviews: ev.codexImagePreviews, codexImageScope: ev.codexImageScope, agentMail: ev.agentMail });
       return;
     case 'hello':
       void loadAll();
@@ -253,7 +255,7 @@ function handleEvent(ev: ServerEvent): void {
       const { chatId, entry } = ev;
       const chat = state.chats[chatId];
       if (chat && !chat.archived) notifySound(chatId, entry);
-      if (entry.kind === 'assistant' || entry.kind === 'result' || entry.kind === 'error') clearStreaming(chatId);
+      if ((entry.kind === 'assistant' && !entry.peer) || entry.kind === 'result' || entry.kind === 'error') clearStreaming(chatId);
       const cur = state.entries[chatId];
       if (!cur) return; // чат не открыт — загрузится при открытии
       const last = cur.length ? cur[cur.length - 1].seq : 0;
@@ -341,7 +343,7 @@ export const actions = {
   setConfirmations: (id: string, confirmations: NonNullable<Chat['confirmations']>) => patchChat(id, { confirmations }),
   setToolPreviews: async (value: Partial<ToolSettings>) => {
     const settings = await api.setToolPreviews(value);
-    set({ codexImagePreviews: settings.codexImagePreviews, codexImageScope: settings.codexImageScope });
+    set({ codexImagePreviews: settings.codexImagePreviews, codexImageScope: settings.codexImageScope, agentMail: settings.agentMail });
   },
   openChat: async (chatId: string) => {
     if (state.demo) return;

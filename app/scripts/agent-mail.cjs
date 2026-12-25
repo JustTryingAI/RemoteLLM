@@ -1,0 +1,153 @@
+// After npm run build in app/, run with Playwright Core and local Chrome. SHOTS=<folder> saves screenshots.
+const { chromium } = require('playwright-core')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const at = '2026-12-25T09:20:00.000Z'
+const claude = { id: 'claude', name: 'Claude', product: 'Claude Code' }, codex = { id: 'codex', name: 'Codex', product: 'Codex CLI' }
+const chat = (id, title, agent, status = 'idle') => ({ id, projectId: 'demo', title, sessionId: 's', started: true, permissionMode: 'default', archived: false, status, unread: false,
+  createdAt: at, updatedAt: at, lastSeq: 9, live: false, pendingPermissions: [], agent })
+const feed = list => list.map((e, i) => ({ seq: i + 1, at, ...e }))
+const to = (extra) => ({ chatId: 'c2', title: 'Старое название', agent: 'Codex', ...extra })
+const from = { chatId: 'c1', title: 'Проверка оплаты', agent: 'Claude' }
+const LONG = 'Проверь функцию:\n\n```js\nexport function refund(order) { if (order.cancelled) return order.total; return 0 }\n```\n\nЧто она вернёт для отменённого заказа?'
+const entries = {
+  c1: feed([
+    { kind: 'user', text: 'Проверь возврат денег' },
+    { kind: 'tool_use', toolUseId: 'l', name: 'mcp__remotellm__list_chats', summary: 'Чаты' },
+    { kind: 'tool_result', toolUseId: 'l', isError: false, preview: '[]' },
+    { kind: 'tool_use', toolUseId: 'e', name: 'mcp__remotellm__send_message', summary: 'Неверный адрес' },
+    { kind: 'tool_result', toolUseId: 'e', isError: true, preview: 'There is no such chat' },
+    { kind: 'tool_use', toolUseId: 't', name: 'mcp__remotellm__send_message', summary: 'Сборка' },
+    { kind: 'assistant', text: LONG, peer: to() },
+    { kind: 'tool_result', toolUseId: 't', isError: false, preview: 'Delivered' },
+    { kind: 'user', text: 'Вернёт **сумму** заказа.', peer: to({ reply: true }) },
+    { kind: 'assistant', text: 'Возврат работает.' },
+    { kind: 'error', text: 'Сбой после письма' },
+  ]),
+  c2: feed([
+    { kind: 'user', text: '/compact из письма', peer: from },
+    { kind: 'assistant', text: 'Ответ другому агенту.' },
+    { kind: 'user', text: 'Моё сообщение' },
+    // Codex иногда сообщает о вызове уже после доставки письма.
+    { kind: 'assistant', text: 'Письмо раньше вызова', peer: from },
+    { kind: 'tool_use', toolUseId: 'x', name: 'MCP', summary: 'remotellm / send_message' },
+    { kind: 'tool_result', toolUseId: 'x', isError: false, preview: 'completed' },
+    { kind: 'error', text: 'Сбой после моего сообщения' },
+  ]),
+}
+
+async function open(browser, width, theme, settings, hash = '#/') {
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width, height: 844 }, isMobile: width < 768, hasTouch: true, serviceWorkers: 'block', deviceScaleFactor: 2 })
+  const page = await context.newPage(), errors = [], patches = []
+  let refuse = false
+  page.setDefaultTimeout(5000)
+  page.on('pageerror', e => errors.push(e.message))
+  await page.routeWebSocket('**/*', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'hello', serverTime: at }))))
+  await page.route('**/*', route => {
+    const request = route.request(), name = new URL(request.url()).pathname
+    if (!name.startsWith('/api/')) return route.fulfill({ path: path.join(process.env.READER_DIST || path.join(__dirname, '../dist'), name === '/' ? 'index.html' : name.slice(1)) })
+    if (name === '/api/settings/tools' && request.method() === 'PATCH') {
+      if (refuse) return route.fulfill({ status: 500, json: { error: 'no' } })
+      patches.push(request.postDataJSON())
+      Object.assign(settings, request.postDataJSON())
+    }
+    const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
+    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex) }
+    if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
+    return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
+  })
+  await page.addInitScript(t => { localStorage.setItem('remotellm.token', 'test'); localStorage.setItem('remotellm.theme', t) }, theme)
+  await page.goto('http://localhost:38941/' + hash)
+  const shot = async name => {
+    if (!process.env.SHOTS) return
+    await page.waitForTimeout(350)
+    fs.mkdirSync(process.env.SHOTS, { recursive: true })
+    const cdp = await context.newCDPSession(page)
+    fs.writeFileSync(path.join(process.env.SHOTS, `${name}-${width}-${theme}.webp`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'webp', quality: 90 })).data, 'base64'))
+  }
+  return { page, errors, patches, shot, refuse: v => { refuse = v }, close: () => context.close() }
+}
+
+async function openSettings(page) {
+  await page.locator('.conn--online').waitFor()
+  await page.locator('[aria-label="Ещё"]:visible,[title="Ещё"]:visible').first().click()
+  await page.locator('.sheet .menu__item', { hasText: 'Настройки' }).click()
+  await page.locator('.sheet .menu__item', { hasText: 'Звуковые оповещения' }).waitFor()
+}
+
+async function settings(browser, width, theme) {
+  const p = await open(browser, width, theme, { codexImagePreviews: true, codexImageScope: 'current', agentMail: false }), { page } = p
+  await openSettings(page)
+  const row = page.locator('.sheet .menu__item', { hasText: 'Переписка агентов' })
+  assert.match(await row.textContent(), /Выкл/)
+  await row.click()
+  const toggle = page.getByRole('switch', { name: 'Переписка агентов' })
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  p.refuse(true)
+  await toggle.click()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false', 'отказ сервера не включает переключатель')
+  p.refuse(false)
+  await toggle.click()
+  await page.waitForFunction(() => document.querySelector('[role=switch]').getAttribute('aria-checked') === 'true')
+  assert.deepEqual(p.patches, [{ agentMail: true }])
+  assert.equal(await page.getByRole('alert').count(), 0)
+  await p.shot('settings')
+  await page.getByRole('button', { name: 'Назад', exact: true }).click()
+  await row.waitFor()
+  assert.match(await row.textContent(), /Вкл/)
+  assert.deepEqual(p.errors, [])
+  await p.close()
+}
+
+async function messages(browser, width, theme) {
+  const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c1'), { page } = p
+  const peers = page.locator('.bubble--peer')
+  await peers.nth(1).waitFor()
+  assert.deepEqual(await page.locator('.peer').allTextContents(), ['Кому: ', 'Ответ: '].map(s => s + 'Codex · Сборка магазина с очень длинным названием для проверки ширины'), 'название нынешнее')
+  const box = await peers.evaluateAll(all => all.map(el => {
+    const a = el.getBoundingClientRect(), f = el.closest('.feed').getBoundingClientRect()
+    return { left: a.left - f.left, right: f.right - a.right, wide: el.scrollWidth > el.clientWidth + 1, background: getComputedStyle(el).backgroundColor }
+  }))
+  assert.ok(box[0].left < box[0].right, 'своё слева')
+  assert.ok(box[1].left > box[1].right, 'чужое справа')
+  assert.deepEqual(box.map(b => b.wide), [false, false])
+  const mine = await page.locator('.bubble--me').first().evaluate(el => getComputedStyle(el).backgroundColor)
+  assert.notEqual(box[1].background, mine, 'письмо агента не похоже на сообщение человека')
+  assert.equal(await peers.nth(0).locator('pre code').count(), 1)
+  assert.equal(await peers.nth(1).locator('strong').textContent(), 'сумму')
+  assert.equal(await page.getByRole('button', { name: 'Повторить', exact: false }).count(), 0, 'письмо агента нельзя повторить от имени человека')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const calls = page.locator('.feed').getByRole('button', { expanded: false })
+  assert.equal(await calls.count(), 1, 'одна группа: список чатов и неудачная отправка')
+  await calls.first().click()
+  const text = await page.locator('.feed').innerText()
+  assert.match(text, /Список чатов/)
+  assert.equal(text.split('Сообщение агенту').length - 1, 1, 'доставленное письмо второй строкой не показано, неудачное видно')
+  await p.shot('sender')
+  await page.locator('.peer').first().click()
+  await page.waitForURL('**/#/chat/c2')
+  await page.locator('.peer', { hasText: 'От кого: Claude · Проверка оплаты' }).waitFor()
+  assert.equal((await peers.first().locator('.prose').textContent()).trim(), '/compact из письма', 'команда из письма остаётся текстом')
+  assert.equal(await page.getByText('send_message').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Повторить', exact: false }).count(), 1)
+  await p.shot('receiver')
+  await page.goBack()
+  await page.waitForURL('**/#/chat/c1')
+  assert.deepEqual(p.errors, [])
+  await p.close()
+}
+
+;(async () => {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme)]))
+    const old = await open(browser, 390, 'light', { codexImagePreviews: true })
+    await openSettings(old.page)
+    assert.equal(await old.page.locator('.sheet .menu__item', { hasText: 'Переписка агентов' }).count(), 0, 'старый сервер: строки нет')
+    await old.close()
+    console.log('agent mail: OK')
+  } finally { await browser.close() }
+})().catch(e => { console.error(e); process.exit(1) })

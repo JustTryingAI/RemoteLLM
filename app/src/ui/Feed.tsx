@@ -8,7 +8,7 @@ import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
 import { useAgent, useApp } from '../store';
-import type { StoredEntry } from '../types';
+import type { Peer, StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
 import { openFile, resolveFile } from '../files';
@@ -44,6 +44,8 @@ const KIND: Record<string, string> = {
   WebFetch: t('feed.kindWeb'),
   WebSearch: t('feed.kindWeb'),
   AskUserQuestion: t('feed.kindQuestion'),
+  mcp__remotellm__list_chats: t('feed.kindChats'),
+  mcp__remotellm__send_message: t('feed.kindLetter'),
 };
 
 const dayDate = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
@@ -113,6 +115,26 @@ const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string
     </div>
   );
 });
+
+/** Сообщение между агентами: слева — что написал агент этого чата, справа — что пришло ему. */
+function PeerMessage({ peer, text, at, incoming }: { peer: Peer; text: string; at: string; incoming: boolean }) {
+  // Чат могли переименовать: показываем нынешнее название.
+  const title = useApp((s) => s.chats[peer.chatId]?.title) ?? peer.title;
+  const label = t(!incoming ? 'feed.peerTo' : peer.reply ? 'feed.peerReply' : 'feed.peerFrom', { name: `${peer.agent} · ${title}` });
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return (
+    <div class={incoming ? 'message-line message-line--me' : 'message-line'}>
+      <div class={`bubble bubble--peer${isWide(text) ? ' bubble--wide' : ''}`}>
+        <a class="peer" href={`#/chat/${peer.chatId}`}>
+          <Icon name="talk" size={16} />
+          <span>{label}</span>
+        </a>
+        <MessageBody html={html} />
+      </div>
+      <MessageTools mine={incoming} text={text} at={at} />
+    </div>
+  );
+}
 
 /** Ответ Claude и картинки, пути к которым он упомянул. */
 function AssistantItem({ chatId, text, cursor }: { chatId: string; text: string; cursor?: boolean }) {
@@ -385,7 +407,7 @@ function limitSelectAllToMessage() {
     if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return reset();
     const node = sel.getRangeAt(0).commonAncestorContainer;
     const parent = node instanceof Element ? node : node.parentElement;
-    const target = parent?.closest('.chat-body .bubble--me, .chat-body .bubble--claude .prose');
+    const target = parent?.closest('.chat-body .bubble--me, .chat-body .bubble--claude .prose, .chat-body .bubble--peer .prose');
     if (target === message) return;
     reset();
     if (!target) return;
@@ -448,7 +470,8 @@ export function Feed(props: {
   const lastUser = useMemo(() => {
     for (let i = props.entries.length - 1; i >= 0; i--) {
       const e = props.entries[i];
-      if (e.kind === 'user') return e;
+      // Ход по письму другого агента «Повторить» не умеет: оно ушло бы от имени человека.
+      if (e.kind === 'user') return e.peer ? undefined : e;
     }
   }, [props.entries]);
   // Ключ ответа — его номер от первой записи, с которой чат открыли: ранние записи,
@@ -510,7 +533,9 @@ export function Feed(props: {
             ));
             break;
           case 'user':
-            body = /^\/compact\b/.test(item.entry.text.trim()) ? (
+            body = item.entry.peer ? (
+              <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} incoming />
+            ) : /^\/compact\b/.test(item.entry.text.trim()) ? (
               <div class="pill-note">
                 <Icon name="layers" size={14} />
                 {t('feed.compactRequested')}
@@ -533,7 +558,9 @@ export function Feed(props: {
             );
             break;
           case 'assistant':
-            body = <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} />;
+            body = item.entry.peer
+              ? <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} incoming={false} />
+              : <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} />;
             break;
           case 'actions':
             body = (
@@ -571,7 +598,7 @@ export function Feed(props: {
         return (
           <Fragment key={item.type === 'assistant' ? `${props.chatId}:a${answer++}` : item.type === 'actions' ? `g${item.key}` : item.entry.seq}>
             {datePill}
-            {item.type === 'assistant' ? (
+            {item.type === 'assistant' && !item.entry.peer ? (
               <div class="message-line">
                 {body}
                 <MessageTools mine={false} text={loc(item.entry, 'text', item.entry.text)} at={item.entry.at} />

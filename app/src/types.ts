@@ -5,7 +5,7 @@ export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
 
 export type Project = { id: string; name: string; path: string };
 export type ImageScope = 'current' | 'projects' | 'all';
-export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: ImageScope };
+export type ToolSettings = { codexImagePreviews: boolean; codexImageScope?: ImageScope; agentMail?: boolean };
 
 /** Агент (движок на компьютере): name — для фраз («Claude работает…»), product — продукт («Claude Code»). */
 export type Agent = {
@@ -153,10 +153,13 @@ export type HookDetails = {
   counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
 };
 
+/** Переписка агентов: у записи user — кто написал этому чату, у assistant — кому написал его агент. reply — ответ на сообщение отсюда. */
+export type Peer = { chatId: string; title: string; agent: string; reply?: boolean };
+
 export type Entry =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
-  | { kind: 'assistant'; text: string; startedAfterSeq?: number }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer }
+  | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
   | {
