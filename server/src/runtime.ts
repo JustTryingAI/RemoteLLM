@@ -18,13 +18,14 @@ import {
   type PermissionReply,
   type SessionEvents,
 } from './engine.js';
+import { letter, mailAccess, noReply, reply, type MailChat, type MailHost, type NoReply } from './agentMail.js';
 import { agentStatus, type AgentStatus } from './agentStatus.js';
 import { ENGINES } from './engines/index.js';
-import { errorTexts, HttpError } from './errors.js';
+import { errorTexts, HttpError, LocalizedError } from './errors.js';
 import { dropL10n, inLang, l10nOf, LANGS, localized, mergeL10n, t, textsOf, type L10n, type Lang, type Texts } from './i18n/index.js';
 import { readImageFile, readViewedImage, sniffImage, type ImageFile, type Media } from './media.js';
 import { engineCwd, refreshProjects, registerDirSource } from './projects.js';
-import { errorEntry, notice, type Chat, type ImageScope, type Store } from './store.js';
+import { errorEntry, notice, type Chat, type Entry, type ImageScope, type Peer, type Store } from './store.js';
 
 export type { ModelView, OutgoingImage } from './engine.js';
 
@@ -37,6 +38,10 @@ const CLOSE_GRACE_MS = 10_000;
 /** Потолок для сессии с фоновыми задачами: забытая команда (например, dev-сервер) не держит процесс вечно. */
 const BACKGROUND_MAX_MINUTES = 12 * 60;
 const SEND_WAIT_MS = 2_000;
+/** Письмо агента терпит дольше, чем человек: дожидаемся и принудительного закрытия. */
+const MAIL_WAIT_MS = CLOSE_GRACE_MS + 5_000;
+/** Codex берёт ждавшее сообщение другой программы за доли секунды после хода. Закрывать сессию можно после этого. */
+const REOPEN_DELAY_MS = 1_000;
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
 /** Чаты, созданные до появления движков, вёл Claude. */
@@ -69,7 +74,7 @@ type Live = {
    * Сообщения, присланные во время хода движку, который применяет настройки между ходами,
    * но не умеет configureNextTurn: его сессию перезапускаем, поэтому сообщения ждут здесь.
    */
-  backlog?: { text: string; images: OutgoingImage[] }[];
+  backlog?: { text: string; images: OutgoingImage[]; messageId?: string }[];
   resumeBacklog?: boolean;
   idleTimer?: NodeJS.Timeout;
   closing: boolean;
@@ -79,6 +84,14 @@ type Live = {
   background: number;
   /** Ты нажал «Стоп» — итог этого хода не ошибка, а остановка. */
   interrupted?: boolean;
+  /** Письма от агентов других чатов, на которые этот ещё не ответил: messageId → чат отправителя. */
+  letters: Map<string, string>;
+  /** Последний ответ агента в этом ходе. */
+  answer?: string;
+  /** Ответы этого хода, после которых человек уточнил задачу. */
+  earlier?: string[];
+  /** Переписку включили или выключили во время работы: инструменты сменятся в новой сессии. */
+  restart?: boolean;
 };
 
 type Pending = {
@@ -91,7 +104,12 @@ type Pending = {
 /** Сколько символов можно написать в одном ответе на вопрос агента. */
 const ANSWER_MAX = 2000;
 
-export class Runtime {
+export class Runtime implements MailHost {
+  private stopping = false;
+  /** Сколько раз человек нажимал «Стоп» в чате: письмо, начатое до него, не отправляем. */
+  private stops = new Map<string, number>();
+  /** Письма и ответы, которые ждут, пока закроется прежняя сессия чата. */
+  private mailing = new Map<string, number>();
   private live = new Map<string, Live>();
   private pending = new Map<string, Pending>();
   private engines = new Map<string, Engine>();
@@ -304,9 +322,24 @@ export class Runtime {
       const saved = images.map((img) => this.media.save(img.data, img.type));
       const accepted = await live.session.steer(target, text, images);
       if (!accepted) throw new HttpError(409, 'turnUnavailable');
+      if (live.answer) (live.earlier ??= []).push(live.answer);
+      live.answer = undefined;
       this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...(saved.length ? { images: saved } : {}) });
       return;
     }
+    live = await this.open(chatId);
+    const ids = images.map((img) => this.media.save(img.data, img.type));
+    this.hand(live, chat, { kind: 'user', text, ...(ids.length ? { images: ids } : {}) }, text, images);
+    if (isDefaultTitle(chat.title)) {
+      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
+      if (title) this.store.update(chatId, { title });
+    }
+    this.store.update(chatId, { unread: false }, true);
+  }
+
+  /** Живая сессия чата: прежняя, а если её нет — новая. */
+  private async open(chatId: string, waitMs = SEND_WAIT_MS, check?: () => void): Promise<Live> {
+    let live = this.live.get(chatId);
     if (live?.closing) {
       // Не оставляем отправку в фоне после отказа. До этой точки ни текст,
       // ни вложения ещё не записаны.
@@ -314,7 +347,7 @@ export class Runtime {
       try {
         await Promise.race([
           live.session.done.catch(() => undefined),
-          new Promise<void>(resolve => { timer = setTimeout(resolve, SEND_WAIT_MS); }),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); }),
         ]);
       } finally {
         clearTimeout(timer);
@@ -323,28 +356,118 @@ export class Runtime {
       if (live?.closing) throw new HttpError(409, 'sessionClosing');
       if (this.chat(chatId).archived) throw new HttpError(409, 'chatArchived');
     }
-    live ??= this.start(chat);
+    if (this.stopping) throw new LocalizedError('sessionClosed');
+    check?.();
+    return live ?? this.start(this.chat(chatId));
+  }
+
+  /** Запись в ленту и сообщение агенту: своим ходом сейчас или после текущего. */
+  private hand(live: Live, chat: Chat, entry: Entry, text: string, images: OutgoingImage[] = [], messageId?: string): void {
     clearTimeout(live.idleTimer);
     const busy = chat.status === 'working' || chat.status === 'waiting';
     if (!busy) live.interrupted = false;
     live.turn = true;
-
-    const ids = images.map((img) => this.media.save(img.data, img.type));
-    this.store.append(chatId, {
-      kind: 'user', text, ...(busy ? { delivery: 'queue' as const } : {}), ...(ids.length ? { images: ids } : {}),
-    });
-    if (isDefaultTitle(chat.title)) {
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
-      if (title) this.store.update(chatId, { title });
-    }
-    if ((chat.status === 'working' || chat.status === 'waiting') && this.restartsForSettings(chat, live)) {
-      (live.backlog ??= []).push({ text, images });
-    } else {
-      live.session.send(text, images);
-    }
+    this.store.append(chat.id, entry.kind === 'user' && busy ? { ...entry, delivery: 'queue' } : entry);
+    if (busy && this.restartsForSettings(chat, live)) (live.backlog ??= []).push({ text, images, messageId });
+    else live.session.send(text, images, messageId);
     // Новое сообщение не отвечает на открытый запрос разрешения: агент всё ещё ждёт тебя.
-    const status = this.pendingFor(chatId).length ? 'waiting' : 'working';
-    this.store.update(chatId, { status, unread: false }, true);
+    this.store.update(chat.id, { status: this.pendingFor(chat.id).length ? 'waiting' : 'working' }, true);
+  }
+
+  /** Включить или выключить переписку агентов. Инструменты даёт запуск сессии, поэтому свободные переоткроем сразу, занятые — после работы. */
+  setAgentMail(enabled: boolean) {
+    const changed = enabled !== this.store.toolSettings().agentMail;
+    const settings = this.store.setAgentMail(enabled);
+    this.emit({ type: 'toolSettings', ...settings });
+    if (changed) for (const live of this.live.values()) {
+      if (live.closing) continue;
+      live.restart = true;
+      if (!live.turn && !live.background) this.close(live);
+    }
+    return settings;
+  }
+
+  private mailChat(chat: Chat, ownProject = chat.projectId): MailChat {
+    return {
+      id: chat.id, title: chat.title, agent: this.engineOf(chat).agentName, status: chat.status, last_active: chat.updatedAt,
+      project: this.cfg.projects.find((p) => p.id === chat.projectId)?.name ?? chat.projectId, same_project: chat.projectId === ownProject,
+    };
+  }
+
+  /** Сессия для письма. Пока ждём, человек мог выключить переписку, и тогда ничего не запускаем. */
+  private async openForMail(chatId: string, check?: () => void): Promise<Live> {
+    this.mailing.set(chatId, this.mailWaiting(chatId) + 1);
+    try {
+      return await this.open(chatId, MAIL_WAIT_MS, () => {
+        if (!this.mailOn) throw new Error('the user has switched off messages between agents');
+        check?.();
+      });
+    } finally {
+      const left = this.mailWaiting(chatId) - 1;
+      if (left) this.mailing.set(chatId, left);
+      else this.mailing.delete(chatId);
+    }
+  }
+
+  /** Сколько писем ждёт этот чат. Перезапуск сервера оборвал бы и их. */
+  mailWaiting(chatId: string): number {
+    return this.mailing.get(chatId) ?? 0;
+  }
+
+  get mailOn(): boolean {
+    return this.store.toolSettings().agentMail;
+  }
+
+  mailChats(chatId: string): MailChat[] {
+    const { projectId } = this.chat(chatId);
+    // Список уже отсортирован по времени, сортировка сохраняет этот порядок внутри проекта.
+    return this.store.list(false).filter((c) => c.id !== chatId).map((c) => this.mailChat(c, projectId))
+      .sort((a, b) => Number(b.same_project) - Number(a.same_project));
+  }
+
+  private peer(chat: Chat): Peer {
+    return { chatId: chat.id, title: chat.title, agent: this.engineOf(chat).agentName };
+  }
+
+  /** Агент чата from пишет агенту чата to. Права у каждого свои, согласие человека сообщение не заменяет. */
+  async mailSend(from: string, to: string, text: string): Promise<void> {
+    const [sender, chat] = [this.chat(from), this.chat(to)];
+    if (chat.archived) throw new HttpError(409, 'chatArchived');
+    const stops = this.stops.get(from);
+    const live = await this.openForMail(to, () => {
+      if (this.stops.get(from) !== stops) throw new Error('the user stopped this chat');
+    });
+    const id = randomUUID();
+    live.letters.set(id, from);
+    this.hand(live, chat, { kind: 'user', text, peer: this.peer(sender) }, letter(this.mailChat(sender), text), [], id);
+    this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat) });
+  }
+
+  /** Вернуть отправителю ответ или причину, по которой его не будет. На ответ ответа не ждём, поэтому обмен заканчивается сам. */
+  private async mailReply(to: string, from: string, result: { text: string } | NoReply): Promise<void> {
+    if (this.stopping || !this.mailOn) return;
+    const [chat, sender] = [this.store.get(to), this.store.get(from)];
+    if (!chat || chat.archived || !sender) return;
+    const who = this.mailChat(sender);
+    try {
+      const live = await this.openForMail(to);
+      if (typeof result === 'object') {
+        this.hand(live, chat, { kind: 'user', text: result.text, peer: { ...this.peer(sender), reply: true } }, reply(who, result.text));
+      } else this.hand(live, chat, notice('mailNoReply', { agent: who.agent, title: who.title }), noReply(who, result));
+    } catch (err) {
+      if (this.stopping || !this.mailOn || !this.store.get(to)) return;
+      this.store.append(to, notice('mailLost', { agent: who.agent, title: who.title, reason: errorTexts(err) }));
+    }
+  }
+
+  /** Ответов на эти письма не будет: сказать отправителям почему. */
+  private dropLetters(chatId: string, live: Live, reason: NoReply, ids = [...live.letters.keys()]): void {
+    for (const id of ids) {
+      const from = live.letters.get(id);
+      if (!from) continue;
+      live.letters.delete(id);
+      void this.mailReply(from, chatId, reason);
+    }
   }
 
   async interrupt(chatId: string): Promise<boolean> {
@@ -357,7 +480,16 @@ export class Runtime {
     live.backlog = [];
     if (live.closing) return false;
     live.interrupted = true;
-    await live.session.interrupt();
+    this.stops.set(chatId, (this.stops.get(chatId) ?? 0) + 1);
+    // Ответы, которых ждал остановленный агент, снова запустили бы его.
+    for (const other of this.live.values()) for (const [id, from] of other.letters) if (from === chatId) other.letters.delete(id);
+    // Письма пока остаются на месте: отправителя могут остановить, а процесс — упасть раньше, чем агент подтвердит «Стоп».
+    const asked = [...live.letters.keys()];
+    try {
+      await live.session.interrupt();
+    } finally {
+      this.dropLetters(chatId, live, 'stopped', asked);
+    }
     return true;
   }
 
@@ -623,6 +755,7 @@ export class Runtime {
   }
 
   shutdown(): void {
+    this.stopping = true;
     for (const id of [...this.pending.keys()]) {
       this.finishPending(id, { decision: 'deny', always: false, message: 'The server is stopping' }, 'cancelled');
     }
@@ -641,7 +774,7 @@ export class Runtime {
     if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'chooseRegularMode');
     if (chat.fullAccess && (!chat.fullAuto || !engine.canFullAccess)) throw new HttpError(409, 'recheckAccessMode');
     const chatId = chat.id;
-    const live: Live = { closing: false, turn: false, background: 0 } as Live;
+    const live = { closing: false, turn: false, background: 0, letters: new Map() } as unknown as Live;
 
     // seq задаёт порядок записи в журнал, ответ начинается раньше, при первой дельте.
     let startedAfterSeq: number | undefined;
@@ -658,6 +791,7 @@ export class Runtime {
           } : {}),
         }),
       entry: (entry) => {
+        if (entry.kind === 'assistant') live.answer = entry.text;
         if (entry.kind === 'assistant' && startedAfterSeq !== undefined) {
           this.store.append(chatId, { ...entry, startedAfterSeq });
         } else this.store.append(chatId, entry);
@@ -702,6 +836,8 @@ export class Runtime {
         if (this.live.get(chatId) !== live) return;
         const stopped = !!live.interrupted;
         live.interrupted = false;
+        const answer = [...(live.earlier ?? []), live.answer ?? ''].join('\n\n').trim();
+        live.answer = live.earlier = undefined;
         const ok = r.ok || stopped;
         const prior = this.store.get(chatId)?.costUsd;
         const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
@@ -727,8 +863,14 @@ export class Runtime {
         if (!more && !live.closing) this.armIdle(live);
         if (!live.closing && live.backlog?.length) {
           const next = live.backlog.shift()!;
-          live.session.send(next.text, next.images);
+          live.session.send(next.text, next.images, next.messageId);
         }
+        const asked = r.messageId && live.letters.get(r.messageId);
+        if (!asked) return;
+        live.letters.delete(r.messageId!);
+        // Вопрос в конце ответа обращён к агенту, человек чату не нужен.
+        if (this.store.get(chatId)?.asks) this.store.update(chatId, { asks: false });
+        void this.mailReply(asked, chatId, stopped ? 'stopped' : !r.ok ? 'failed' : answer ? { text: answer } : 'silent');
       },
       context: (summary) => {
         if (this.store.get(chatId)) this.store.update(chatId, { context: summary });
@@ -738,6 +880,7 @@ export class Runtime {
 
     live.session = engine.start({
       chatId,
+      ...(this.store.toolSettings().agentMail ? { mail: mailAccess(this.cfg, chatId) } : {}),
       cwd: engineCwd(project, engine.id),
       sessionId: chat.sessionId,
       resume: chat.started,
@@ -782,15 +925,18 @@ export class Runtime {
         const next = live.backlog.shift()!;
         const replacement = this.start(chat);
         replacement.backlog = live.backlog;
+        replacement.letters = live.letters;
         replacement.turn = true;
-        replacement.session.send(next.text, next.images);
+        replacement.session.send(next.text, next.images, next.messageId);
         return;
       } catch (error) {
         this.store.append(chatId, errorEntry(error));
         this.store.update(chatId, { status: 'error', unread: true });
+        this.dropLetters(chatId, live, 'failed');
         return;
       }
     }
+    this.dropLetters(chatId, live, err !== undefined && !live.closing ? 'failed' : 'closed');
     if (chat && (chat.status === 'working' || chat.status === 'waiting')) {
       if (!live.closing) this.store.append(chatId, notice('agentDiedMidTurn', undefined, 'interrupted'));
       this.store.update(chatId, { status: 'idle' });
@@ -844,7 +990,7 @@ export class Runtime {
     clearTimeout(live.idleTimer);
     // Вместе с сессией оборвались бы и её фоновые задачи.
     const minutes = live.background ? Math.max(BACKGROUND_MAX_MINUTES, this.cfg.idleCloseMinutes) : this.cfg.idleCloseMinutes;
-    live.idleTimer = setTimeout(() => this.close(live), minutes * 60_000);
+    live.idleTimer = setTimeout(() => this.close(live), live.restart && !live.background ? REOPEN_DELAY_MS : minutes * 60_000);
     live.idleTimer.unref();
   }
 

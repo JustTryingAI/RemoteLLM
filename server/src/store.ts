@@ -78,10 +78,16 @@ export type HookDetails = {
   counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
 };
 
+/**
+ * Переписка агентов. У записи user — кто написал этому чату, у assistant — кому написал его агент.
+ * reply — это ответ на сообщение отсюда. Название сохраняем: чат могут переименовать или удалить.
+ */
+export type Peer = { chatId: string; title: string; agent: string; reply?: boolean };
+
 type EntryBody =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer' }
-  | { kind: 'assistant'; text: string; startedAfterSeq?: number }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer }
+  | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
   | {
@@ -171,6 +177,7 @@ export class Store {
   private readonly toolsFile: string;
   private previews = true;
   private imageScope: ImageScope = 'current';
+  private agentMail = false;
   private chats = new Map<string, Chat>();
   // Все чаты проекта, включая архивные, сохраняются вместе в chats.json.
   private readonly steerProjects = new Set<string>();
@@ -184,6 +191,7 @@ export class Store {
         const settings = JSON.parse(readFileSync(this.toolsFile, 'utf8'));
         this.previews = settings?.codexImagePreviews !== false;
         if (isImageScope(settings?.codexImageScope)) this.imageScope = settings.codexImageScope;
+        this.agentMail = settings?.agentMail === true;
       } catch (err) {
         // Испорченный файл настроек не должен мешать запуску — берём значения по умолчанию.
         console.warn(`tool-settings.json is unreadable, using defaults: ${(err as Error).message}`);
@@ -215,12 +223,18 @@ export class Store {
     }
   }
 
-  toolSettings() { return { codexImagePreviews: this.previews, codexImageScope: this.imageScope }; }
+  toolSettings() { return { codexImagePreviews: this.previews, codexImageScope: this.imageScope, agentMail: this.agentMail }; }
 
   setToolPreviews(enabled = this.previews, scope = this.imageScope) {
-    writeAtomic(this.toolsFile, JSON.stringify({ codexImagePreviews: enabled, codexImageScope: scope }));
+    writeAtomic(this.toolsFile, JSON.stringify({ ...this.toolSettings(), codexImagePreviews: enabled, codexImageScope: scope }));
     this.previews = enabled;
     this.imageScope = scope;
+    return this.toolSettings();
+  }
+
+  setAgentMail(enabled: boolean) {
+    writeAtomic(this.toolsFile, JSON.stringify({ ...this.toolSettings(), agentMail: enabled }));
+    this.agentMail = enabled;
     return this.toolSettings();
   }
 
@@ -320,13 +334,14 @@ export class Store {
       const preview = textsOf((lang) => {
         const source = entry.l10n?.[lang]?.text ?? entry.text;
         const text = (plainText(source) || (entry.kind === 'user' && entry.images?.length ? t(lang, 'previewImage') : '')).slice(0, PREVIEW_LEN);
+        if (entry.kind === 'user' && entry.peer) return `${entry.peer.agent}: ${text}`;
         return entry.kind === 'user' ? t(lang, 'previewYou', { text }) : text;
       });
       chat.lastPreview = preview.en;
       chat.l10n = mergeL10n(dropL10n(chat.l10n, ['lastPreview']), l10nOf({ lastPreview: preview }));
     }
     // Вызов инструмента после вопроса — агент не ждал ответа и пошёл дальше.
-    if (entry.kind === 'assistant') chat.asks = endsWithQuestion(entry.text);
+    if (entry.kind === 'assistant' && !entry.peer) chat.asks = endsWithQuestion(entry.text);
     else if (entry.kind === 'user' || entry.kind === 'tool_use') chat.asks = false;
     this.persist();
     this.listeners.onEntry(chatId, stored);

@@ -120,6 +120,8 @@ export type TurnResult = {
   numTurns: number;
   /** Ошибки для человека, если ход не удался. */
   errors?: Text[];
+  /** На какое сообщение отвечал ход: messageId из send. */
+  messageId?: string;
 };
 
 /**
@@ -163,10 +165,15 @@ export interface SessionEvents {
   log(line: string): void;
 }
 
+/** Почта агента (agentMail.ts): MCP-сервер по HTTP с заголовком Authorization: Bearer <key>. */
+export type AgentMailAccess = { url: string; key: string };
+
 /** Что нужно движку, чтобы открыть сессию чата. */
 export type SessionOptions = {
   /** Чат RemoteLLM: агент получает его в REMOTELLM_CHAT_ID (npm run restart пишет туда итог). */
   chatId?: string;
+  /** Переписка с агентами других чатов включена: подключить её инструменты без запросов разрешения. */
+  mail?: AgentMailAccess;
   fullAuto?: boolean;
   fullAccess?: boolean;
   /** Папка проекта — рабочая папка агента. */
@@ -197,8 +204,8 @@ export interface EngineSession {
   /** Ключ меняется при смене хода. true означает, что движок принял уточнение именно для target. */
   readonly steerTarget?: string;
   steer?(target: string, text: string, images: OutgoingImage[]): Promise<boolean>;
-  /** Отправить сообщение. Ответ придёт через SessionEvents. */
-  send(text: string, images: OutgoingImage[]): void;
+  /** Отправить сообщение. Ответ придёт через SessionEvents, messageId вернётся в итоге хода. */
+  send(text: string, images: OutgoingImage[], messageId?: string): void;
   /** Остановить текущий ход. Движок всё равно должен прислать turnEnd. */
   interrupt(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
