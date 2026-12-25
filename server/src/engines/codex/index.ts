@@ -18,6 +18,10 @@ type Active = {
   /** Codex уже прислал событие этого хода: только теперь он примет turn/interrupt. */
   running?: boolean;
   interruptSent?: boolean;
+  /** Ход нашего сообщения из ответа на turn/start. Пока он другой или неизвестен, id — чужой ход, который идёт перед нашим. */
+  ownId?: string;
+  /** Ход закончился раньше, чем пришёл ответ на turn/start. */
+  ended?: Turn;
 };
 type Thread = { thread: { id: string; cwd?: string }; cwd?: string; model: string; reasoningEffort?: string };
 
@@ -41,6 +45,10 @@ class CodexSession implements EngineSession {
   private hookRuns = new Map<string, string[]>();
   private queue: Prompt[] = [];
   private active?: Active;
+  /** Метки сообщений, отправленных отсюда. Codex возвращает их в userMessage. */
+  private sent = new Set<string>();
+  /** С чем шёл последний ход: чужое сообщение Codex выполняет с этими же настройками. */
+  private last?: { model: string; effort?: string };
   private announced = false;
   private requests = new Map<Id, AbortController>();
   private closing = false;
@@ -93,9 +101,42 @@ class CodexSession implements EngineSession {
     const active = this.active;
     if (!this.thread || this.closing || !active?.id || active.stopping || active.key !== target) return false;
     const result = await this.rpc.call<{ turnId: string }>('turn/steer', {
-      threadId: this.thread.thread.id, expectedTurnId: active.id, input: turnInput(text, images),
+      threadId: this.thread.thread.id, expectedTurnId: active.id, input: turnInput(text, images), clientUserMessageId: this.mark(),
     });
     return result.turnId === active.id;
+  }
+
+  private mark(): string {
+    const id = randomUUID();
+    this.sent.add(id);
+    return id;
+  }
+
+  private announce(): void {
+    if (this.announced) return;
+    this.opts.events.started({ sessionId: this.thread!.thread.id, model: this.thread!.model });
+    this.announced = true;
+  }
+
+  /** Ход начал не RemoteLLM: сообщение прислала другая программа (codex queue) или Codex продолжил сам.
+   * Ведём его как обычный, сообщения человека ждут его конца. */
+  private adopt(id: string): void {
+    const { model, effort } = this.last ?? { model: this.thread!.model, effort: this.thread!.reasoningEffort };
+    this.active = {
+      key: randomUUID(), id, ownId: id, model, effort, started: Date.now(), stopping: false,
+      items: new Items(this.opts.events, this.context, this.opts.cwd),
+    };
+    this.announce();
+    this.opts.events.turnStart();
+  }
+
+  /** Свои сообщения уже в ленте. Чужое показываем: иначе ответ будет без вопроса. */
+  private outsideMessage(item: Item): void {
+    if (!item.clientId || this.sent.delete(item.clientId)) return;
+    const text = (item.content ?? []).flatMap((part) => (part.type === 'text' && part.text ? [part.text] : [])).join('\n');
+    if (!text) return;
+    this.opts.events.entry({ kind: 'system', ...localized({ text: texts('codexOutsideMessage') }) });
+    this.opts.events.entry({ kind: 'user', text });
   }
 
   private pump(): void {
@@ -110,12 +151,9 @@ class CodexSession implements EngineSession {
     };
     this.active = active;
     // started публикует чат на телефоне. К этому моменту steerTarget уже должен указывать на первый ход.
-    if (!this.announced) {
-      this.opts.events.started({ sessionId: this.thread.thread.id, model: this.thread.model });
-      this.announced = true;
-    }
+    this.announce();
     void this.startTurn(active, next).catch(err => {
-      if (this.active === active && !this.closing) this.finish('failed', errorTexts(err));
+      if (this.active === active && !this.closing) this.startFailed(active, errorTexts(err));
     });
   }
 
@@ -128,7 +166,7 @@ class CodexSession implements EngineSession {
         edits: [], reloadUserConfig: true,
       });
       if (this.closing || this.active !== active) return;
-      if (active.stopping) return this.finish('interrupted');
+      if (active.stopping) return this.startFailed(active);
       if (result.status !== 'ok' || hookConfigVersion(this.cwd) !== version) {
         throw new LocalizedError('codexSettingsChanged');
       }
@@ -139,15 +177,44 @@ class CodexSession implements EngineSession {
     const input = turnInput(next.text, next.images);
     // Codex запоминает переопределения между ходами. Явно передаём выбранные настройки на каждый ход.
     this.opts.events.model(model);
+    this.last = { model, effort };
     const { turn } = await this.rpc.call<{ turn: Turn }>('turn/start', {
       threadId: this.thread!.thread.id, input, model, effort,
       ...(this.opts.fast === undefined ? {} : { serviceTierForTurn: this.opts.fast ? 'priority' : 'default' }),
-      sandboxPolicy, approvalPolicy, approvalsReviewer,
+      sandboxPolicy, approvalPolicy, approvalsReviewer, clientUserMessageId: this.mark(),
     });
     if (this.active !== active || this.closing) return;
     if (!turn.id) throw new LocalizedError('codexNoTurnId');
     // Остановить сразу нельзя: ход ещё не активен. «Стоп» уйдёт с первым событием хода.
+    // Если чужой ход ещё идёт, Codex добавил сообщение в него и вернул его id.
+    active.ownId = turn.id;
     active.id ??= turn.id;
+    if (active.ended) this.turnOver(active, active.ended);
+  }
+
+  /** Ход active.id закончен. Если это чужой ход перед нашим, показываем его итог и ждём свой. */
+  private turnOver(active: Active, turn: Turn): void {
+    active.ended = undefined;
+    if (turn.id === active.ownId) this.finish(turn.status, turn.error?.message);
+    else this.nextTurn(active, turn, active.ownId);
+  }
+
+  private nextTurn(active: Active, over: Turn, id: string | undefined): void {
+    // «Стоп» относится и к нашему ходу: итог будет один, в конце.
+    if (active.stopping) this.settle();
+    else this.report(active, over.status, over.error?.message, true);
+    Object.assign(active, {
+      id, ended: undefined, running: false, interruptSent: false, started: Date.now(),
+      items: new Items(this.opts.events, this.context, this.opts.cwd),
+    });
+  }
+
+  /** Сообщение не отправлено. Чужой ход, который уже идёт, ведём до конца. */
+  private startFailed(active: Active, error?: Text): void {
+    if (active.ended) this.nextTurn(active, active.ended, undefined);
+    if (!active.id) return this.finish(active.stopping ? 'interrupted' : 'failed', error);
+    active.ownId = active.id;
+    if (error) this.opts.events.entry({ kind: 'error', ...localized({ text: error }) });
   }
 
   private receive({ method, params: p, id }: Message): void {
@@ -184,14 +251,18 @@ class CodexSession implements EngineSession {
       });
       return;
     }
+    const turn = p.turn as Turn | undefined;
+    const turnId = turn?.id ?? p.turnId;
+    if (method === 'turn/started' && turn?.id && !this.active && !this.closing && p.threadId === this.thread?.thread.id) this.adopt(turn.id);
     const a = this.active;
     if (!a || !this.thread || p.threadId !== this.thread.thread.id) {
       if (id !== undefined) this.rpc.unsupported(id);
       return;
     }
-    const turn = p.turn as Turn | undefined;
-    const turnId = turn?.id ?? p.turnId;
-    if (method === 'turn/started' && turn && !a.id) a.id = turn.id;
+    if (method === 'turn/started' && turn) {
+      if (a.ended) this.nextTurn(a, a.ended, turn.id);
+      else a.id ??= turn.id;
+    }
     if (!a.id || turnId !== a.id) {
       if (id !== undefined) this.rpc.unsupported(id);
       return;
@@ -221,11 +292,14 @@ class CodexSession implements EngineSession {
         percentage: Math.min(100, Math.round(totalTokens * 100 / maxTokens)),
       });
     } else if (method === 'turn/completed' && turn) {
-      this.finish(turn.status, turn.error?.message);
+      a.ended = turn;
+      if (a.ownId) this.turnOver(a, turn);
     } else if (method === 'item/agentMessage/delta' && typeof p.delta === 'string') {
       a.items.delta(typeof p.itemId === 'string' ? p.itemId : undefined, p.delta);
     } else if (method === 'item/started' || method === 'item/completed') {
-      a.items.update(p.item as Item, method === 'item/completed');
+      const item = p.item as Item;
+      if (item.type !== 'userMessage') a.items.update(item, method === 'item/completed');
+      else if (method === 'item/completed') this.outsideMessage(item);
     }
   }
 
@@ -284,26 +358,36 @@ class CodexSession implements EngineSession {
     if (!a.id || !a.running || a.interruptSent) return;
     a.interruptSent = true;
     this.stopTimer = setTimeout(() => this.rpc.fail(new LocalizedError('codexStopTimeout')), 15_000);
-    void this.rpc.call('turn/interrupt', { threadId: this.thread!.thread.id, turnId: a.id })
-      .catch((err) => { if (this.active === a) this.rpc.fail(err); });
+    // Отказ значит, что ход как раз заканчивается: итог придёт следом. Если не придёт, сработает таймер.
+    void this.rpc.call('turn/interrupt', { threadId: this.thread!.thread.id, turnId: a.id }).catch(() => undefined);
   }
 
   private cleanup(): void {
+    this.settle();
+    this.active = undefined;
+  }
+
+  /** Ход закончен: незаконченный ответ — в ленту, запросы разрешений снять. */
+  private settle(): void {
     this.active?.items.flushDraft();
     clearTimeout(this.stopTimer);
     for (const controller of this.requests.values()) controller.abort();
     this.requests.clear();
-    this.active = undefined;
+  }
+
+  private report(active: Active, status: string, error: Text | undefined, more: boolean): void {
+    this.settle();
+    const ok = status === 'completed';
+    this.opts.events.turnEnd({
+      ok, subtype: status, durationMs: Date.now() - active.started, numTurns: 1,
+      ...(!ok && error ? { errors: [error] } : {}),
+    }, more);
   }
 
   private finish(status: string, error?: Text): void {
     const active = this.active!;
     this.cleanup();
-    const ok = status === 'completed';
-    this.opts.events.turnEnd({
-      ok, subtype: status, durationMs: Date.now() - active.started, numTurns: 1,
-      ...(!ok && error ? { errors: [error] } : {}),
-    }, this.queue.length > 0);
+    this.report(active, status, error, this.queue.length > 0);
     this.pump();
   }
 
