@@ -3,7 +3,7 @@ import { Fragment } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
-import { buildFeed, failedTask, placeReply, type Action, type FeedItem } from '../feed';
+import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
@@ -480,7 +480,13 @@ export function Feed(props: {
   // Ленту пересобираем, только когда изменились записи: фрагменты ответа приходят часто.
   const built = useMemo(() => buildFeed(props.entries, previews), [props.entries, previews]);
   const items: FeedItem[] = props.streaming ? built.slice() : built;
-  const failed = useMemo(() => failedTask(props.entries), [props.entries]);
+  const lastUser = useMemo(() => {
+    for (let i = props.entries.length - 1; i >= 0; i--) {
+      const e = props.entries[i];
+      // Письмо другого агента повторить нельзя: оно ушло бы от имени человека.
+      if (e.kind === 'user') return e.peer ? undefined : e;
+    }
+  }, [props.entries]);
   // Ключ ответа — его номер от первой записи, с которой чат открыли: ранние записи,
   // вставленные сверху, получают отрицательные номера и не сдвигают ключи показанных ответов.
   const pivot = useRef({ chat: '', seq: 0 });
@@ -588,8 +594,8 @@ export function Feed(props: {
                 <div class="bubble bubble--claude bubble--error" role="alert">
                   <strong>{t('feed.taskFailed')}</strong>
                   <div>{loc(item.entry, 'text', item.entry.text)}</div>
-                  {props.onRetry && failed && !props.working && (
-                    <button type="button" class="btn btn--small" style={{ marginTop: 8 }} onClick={() => props.onRetry!(failed.text)}>
+                  {props.onRetry && lastUser && !props.working && (
+                    <button type="button" class="btn btn--small" style={{ marginTop: 8 }} onClick={() => props.onRetry!(lastUser.text)}>
                       {t('feed.retryTask')}
                     </button>
                   )}

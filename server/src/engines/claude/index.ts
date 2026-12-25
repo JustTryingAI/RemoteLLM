@@ -179,9 +179,10 @@ export class ClaudeSession implements EngineSession {
   steerTarget: string = randomUUID();
   /** Сообщения, которые ждут конца хода. Отдаём по одному: каждому — свой ход. */
   private queue: { message: SDKUserMessage; messageId?: string }[] = [];
-  /** Сообщение, на которое Claude сейчас отвечает. */
+  /** Последнее отданное сообщение: его метка для SDK и messageId, если оно от другого агента. */
+  private current?: UUID;
   private answering?: string;
-  /** Уточнения этого хода. Успел ли Claude их прочитать, SDK не сообщает. */
+  /** Уточнения, которых Claude ещё не прочитал. */
   private steers: UUID[] = [];
   /** Итог хода с уточнениями: ждём, остановится Claude или начнёт по ним новый ход. */
   private ending?: TurnResult;
@@ -245,7 +246,8 @@ export class ClaudeSession implements EngineSession {
   private push({ message, messageId }: { message: SDKUserMessage; messageId?: string }): void {
     this.unanswered = true;
     this.answering = messageId;
-    this.input.push(message);
+    this.current = randomUUID();
+    this.input.push({ ...message, uuid: this.current });
   }
 
   /** Claude прочитает уточнение после текущего шага (priority: 'next'). */
@@ -431,10 +433,13 @@ export class ClaudeSession implements EngineSession {
         if (empty) return;
         this.inTurn = false;
         this.acted = false;
-        // Агента разбудила фоновая задача, а сообщение пришло следом: этот итог ещё не ответ на него.
-        // В очереди SDK могут ждать и уточнения, сообщение — то, что сверх них.
-        const earlier = this.unanswered && msg.origin?.kind === 'task-notification' && (msg.queued_turn_count ?? 0) > this.steers.length;
+        // Какие сообщения прочитал этот ход, SDK перечисляет сам. Если Claude начал ход без человека (origin)
+        // и нашего сообщения не читал, это ещё не ответ на него.
+        const read = msg.user_message_uuids;
+        const earlier = this.unanswered && (read ? !read.includes(this.current!) : !!msg.origin);
+        const messageId = this.unanswered && !earlier ? this.answering : undefined;
         this.unanswered = earlier;
+        this.steers = this.steers.filter((uuid) => !read?.includes(uuid));
         this.costOffset ??= msg.total_cost_usd >= this.costBefore ? 0 : this.costBefore;
         const total = this.costOffset + msg.total_cost_usd;
         const errors = msg.subtype !== 'success' ? visibleErrors(msg.errors) : [];
@@ -446,9 +451,8 @@ export class ClaudeSession implements EngineSession {
           durationMs: msg.duration_ms,
           numTurns: msg.num_turns,
           ...(errors.length ? { errors } : {}),
-          ...(this.answering && !earlier ? { messageId: this.answering } : {}),
+          ...(messageId ? { messageId } : {}),
         };
-        if (!earlier) this.answering = undefined;
         this.costBefore = total;
         if (!this.steers.length) this.finish();
         else {

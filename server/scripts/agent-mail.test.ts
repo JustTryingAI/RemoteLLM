@@ -109,7 +109,8 @@ test('a message reaches the agent, both feeds show it, the final reply comes bac
   assert.equal(sent.isError, false);
   const got = s.session(b).sent[0];
   assert.match(got.text, /^\[RemoteLLM\] Message from the agent of another chat: "Tests" \(Fixture, project "Shop", chat id /);
-  assert.match(got.text, /not from the user/);
+  assert.match(got.text, /The user has switched on messages between these agents/);
+  assert.match(got.text, /written by an agent, not by the user/);
   assert.ok(got.text.endsWith('\n\nWhich build is on the stand?'));
   assert.equal(s.runtime.chat(b).status, 'working');
   await s.finish(a, 'asked');
@@ -118,6 +119,7 @@ test('a message reaches the agent, both feeds show it, the final reply comes bac
   s.session(b).opts.events.entry({ kind: 'assistant', text: 'Looking' });
   await s.finish(b, 'Build 1.8.2');
   assert.match(s.session(a).sent[0].text, /^\[RemoteLLM\] Reply to your message from the agent of chat "Build"/);
+  assert.match(s.session(a).sent[0].text, /written by an agent, not by the user/);
   assert.ok(s.session(a).sent[0].text.endsWith('\n\nBuild 1.8.2'));
   assert.equal(s.session(a).sent[0].messageId, undefined);
   await s.finish(a, 'Thanks, 1.8.2');
@@ -221,6 +223,23 @@ test('settings are checked as a whole and applied together', async (t) => {
   assert.deepEqual(await (await patch({ agentMail: true, codexImagePreviews: false })).json(), { codexImagePreviews: false, codexImageScope: 'current', agentMail: true });
 });
 
+test('an archived chat neither writes nor starts anyone', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  s.hooks.closeMs = 200;
+  await s.runtime.send(b, 'go');
+  await s.finish(b, 'done');
+  await s.runtime.archive(b, true);
+  await s.runtime.archive(b, false);
+  const waiting = s.tool(a, 'send_message', { chat: b, message: 'hello' }); // ждёт, пока закроется прежняя сессия
+  await s.settle();
+  await s.runtime.archive(a, true);
+  assert.equal((await waiting).isError, true);
+  assert.equal((await s.tool(a, 'send_message', { chat: b, message: 'hello' })).isError, true);
+  assert.equal(s.runtime.isLive(b), false);
+  assert.equal(s.feed(b).some((e) => e.kind === 'user' && e.peer), false);
+});
+
 test('a clarification in the middle loses nothing: the sender gets the answers before and after it', async (t) => {
   const s = await setup(t);
   const [a, b] = [s.chat('A'), s.chat('B')];
@@ -232,6 +251,87 @@ test('a clarification in the middle loses nothing: the sender gets the answers b
   await s.tool(a, 'send_message', { chat: b, message: 'again' });
   await s.finish(b);
   assert.match(s.session(a).sent.at(-1)!.text, /without a text reply/, 'an old answer is never sent again');
+});
+
+test('an answer the agent was writing when the user clarified is part of the reply', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.tool(a, 'send_message', { chat: b, message: 'which build?' });
+  await s.runtime.send(b, 'and the date?', [], 'turn');
+  const { events } = s.session(b).opts;
+  events.entry({ kind: 'assistant', text: 'Build 1.8.2' }); // начат до уточнения, закончен после
+  await s.finish(b, 'Built today');
+  assert.ok(s.session(a).sent[0].text.endsWith('\n\nBuild 1.8.2\n\nBuilt today'));
+});
+
+test('a question to the user outlives a crash and a restart in the middle of a letter', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  const work = () => s.session(b).opts.events.entry({ kind: 'tool_use', toolUseId: 't', name: 'Read', summary: 'file' });
+  await s.runtime.send(b, 'prepare the release');
+  await s.finish(b, 'Deploy to production now?');
+  await s.tool(a, 'send_message', { chat: b, message: 'which build?' });
+  work();
+  s.session(b).crash(new Error('the process died'));
+  await s.settle();
+  assert.equal(s.runtime.chat(b).asks, true);
+  await s.tool(a, 'send_message', { chat: b, message: 'which build?' });
+  work();
+  const later = new Store(s.dir, { onChat() {}, onEntry() {} });
+  later.recoverAfterRestart();
+  assert.equal(later.get(b)!.asks, true);
+});
+
+test('a question asked while a letter was waiting is marked after a restart too', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(b, 'prepare the release');
+  await s.tool(a, 'send_message', { chat: b, message: 'which build?' });
+  await s.finish(b, 'Deploy to production now?');
+  const later = new Store(s.dir, { onChat() {}, onEntry() {} });
+  later.recoverAfterRestart();
+  assert.deepEqual([later.get(b)!.asks, later.get(b)!.unread], [true, true]);
+});
+
+test('a letter sent right after Stop is not delivered', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(a, 'go');
+  await s.runtime.interrupt(a); // агент ещё не подтвердил остановку
+  assert.equal((await s.tool(a, 'send_message', { chat: b, message: 'hello' })).isError, true);
+  assert.deepEqual(s.feed(b), []);
+  await s.finish(a, undefined, { ok: false, subtype: 'interrupted' });
+  await s.runtime.send(a, 'go on');
+  assert.equal((await s.tool(a, 'send_message', { chat: b, message: 'hello' })).isError, false);
+});
+
+test('a question to the user keeps waiting for the user while the agent answers another one', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  const asks = () => !!s.runtime.chat(b).asks;
+  const ask = (message: string) => s.tool(a, 'send_message', { chat: b, message });
+  await s.runtime.send(b, 'prepare the release');
+  await ask('queued'); // пришло до вопроса
+  await s.finish(b, 'Deploy to production now?');
+  assert.equal(asks(), true);
+  s.session(b).opts.events.entry({ kind: 'tool_use', toolUseId: 't', name: 'Read', summary: 'file' });
+  await s.finish(b, 'Build 1.8.2');
+  assert.equal(asks(), true);
+
+  // Сессия закрылась по простою и открылась письмом.
+  await s.runtime.archive(b, true);
+  await s.runtime.archive(b, false);
+  await s.settle();
+  await ask('after a pause');
+  await s.finish(b, 'Which one do you mean?');
+  assert.equal(asks(), true);
+
+  await ask('one more');
+  await s.runtime.send(b, 'yes, deploy'); // человек ответил, пока агент занят письмом
+  await s.finish(b, 'Is it urgent?');
+  assert.equal(asks(), false, 'this question is for the other agent');
+  await s.finish(b, 'Done');
+  assert.equal(asks(), false);
 });
 
 test('a reply waits for a session that closes slowly', async (t) => {
@@ -378,57 +478,185 @@ test('each chat has its own key: another chat and the app token do not fit', asy
   assert.deepEqual(result.tools.map((tool) => tool.name), ['list_chats', 'send_message']);
 });
 
+/**
+ * Очередь сообщений Claude Code. Ход берёт из неё одно сообщение, уточнение может прочитать и посреди работы (fold).
+ * В итоге SDK 0.3.355 перечисляет всё прочитанное, у хода фоновой задачи списка нет: prototypes/messages/turn-uuids.mjs.
+ */
+function sdkQueue() {
+  const waiting: string[] = [];
+  let read: string[] = [];
+  return {
+    push: (m: { uuid?: string }) => { waiting.push(m.uuid!); },
+    start: (woken: boolean) => { read = woken ? [] : waiting.splice(0, 1); },
+    fold: () => { read.push(...waiting.splice(0)); },
+    result: () => (read.length ? { user_message_uuids: read } : {}),
+  };
+}
+
 function claude() {
   const ends: (string | undefined)[] = [];
   const queued: boolean[] = [];
   const pushed: string[] = [];
+  const sdk = sdkQueue();
   const session = Object.assign(Object.create(ClaudeSession.prototype), {
     opts: { events: { started() {}, turnStart() {}, turnDropped() {}, turnEnd: (r: TurnResult, more: boolean) => { ends.push(r.messageId); queued.push(more); }, context() {}, log() {} } },
     costBefore: 0, inTurn: false, acted: false, unanswered: false, queue: [], steers: [],
-    input: { push: (m: { message: { content: string } }) => pushed.push(m.message.content), close() {} },
+    input: { push: (m: { uuid: string; message: { content: string } }) => { pushed.push(m.message.content); sdk.push(m); }, close() {} },
     q: { getContextUsage: () => Promise.reject(new Error('no process')) },
   }) as ClaudeSession;
   const feed = (msg: object) => (session as unknown as { handle(m: object): void }).handle(msg);
-  const turn = (extra: object = {}) => {
-    feed({ type: 'system', subtype: 'init', session_id: 's', model: 'm', apiKeySource: 'none' });
-    feed({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1, total_cost_usd: 0, ...extra });
-  };
-  return { session, turn, ends, queued, pushed };
+  const init = (woken = false) => { sdk.start(woken); feed({ type: 'system', subtype: 'init', session_id: 's', model: 'm', apiKeySource: 'none' }); };
+  const result = (extra: object = {}) => feed({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1, total_cost_usd: 0, ...sdk.result(), ...extra });
+  const turn = () => { init(); result(); };
+  return { session, init, result, turn, fold: sdk.fold, ends, queued, pushed };
 }
 
+/** Настоящие Runtime и ClaudeSession, вместо Claude Code — события его SDK. */
+async function letterToClaude(t: TestContext, script: (step: { init(woken?: boolean): void; fold(): void; later(): Promise<unknown>; say(text: string): void; tool(): void; result(woken?: boolean): void; empty(): void; idle(): void; steer(text: string): Promise<void>; send(text: string): Promise<void>; letter(): Promise<void>; stopSender(): Promise<unknown> }) => Promise<void>) {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  const sdk = sdkQueue();
+  let session!: ClaudeSession;
+  const engine = s.runtime.engine(s.config.engine) as unknown as { start(opts: SessionOptions): object };
+  const start = engine.start.bind(engine);
+  engine.start = (opts) => opts.chatId !== b ? start(opts) : (session = Object.assign(Object.create(ClaudeSession.prototype), {
+    opts, costBefore: 0, inTurn: false, acted: false, unanswered: false, steerTarget: 'first', queue: [], steers: [],
+    done: new Promise<void>(() => {}), close() {}, input: { push: sdk.push, close() {} },
+    q: { getContextUsage: () => Promise.reject(new Error('no process')) },
+  }));
+  const feed = (msg: object) => (session as unknown as { handle(m: object): void }).handle(msg);
+  const result = (extra: object = {}) => feed({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1, total_cost_usd: 0, ...sdk.result(), ...extra });
+  const woken = { origin: { kind: 'task-notification' }, queued_turn_count: 0 };
+  await script({
+    init: (own = false) => { sdk.start(own); feed({ type: 'system', subtype: 'init', session_id: 's', model: 'm', apiKeySource: 'none' }); },
+    fold: sdk.fold,
+    later: () => new Promise((resolve) => setTimeout(resolve, 1700)),
+    say: (text) => feed({ type: 'assistant', parent_tool_use_id: null, message: { model: 'm', content: [{ type: 'text', text }] } }),
+    tool: () => feed({ type: 'assistant', parent_tool_use_id: null, message: { model: 'm', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }] } }),
+    result: (own = false) => result(own ? woken : {}),
+    empty: () => result({ ...woken, num_turns: 0 }),
+    idle: () => feed({ type: 'system', subtype: 'session_state_changed', state: 'idle' }),
+    steer: (text) => s.runtime.send(b, text, [], session.steerTarget),
+    send: (text) => s.runtime.send(b, text),
+    letter: () => s.runtime.mailSend(a, b, 'which build?'),
+    stopSender: () => s.runtime.interrupt(a),
+  });
+  await s.settle();
+  const { asks, unread } = s.runtime.chat(b);
+  return { got: s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer?.reply ? [e.text] : e.kind === 'system' ? ['no reply'] : [])), marked: !!asks && unread };
+}
+
+test('Claude: what the sender of a letter gets when the user clarifies the task', async (t) => {
+  const cases: [string, Parameters<typeof letterToClaude>[1], string[]][] = [
+    ['read in the same turn, while an answer was being written', async (b) => {
+      await b.letter(); b.init(); await b.steer('and the date?'); b.say('Build 1.8.2'); b.tool(); b.fold(); b.say('Built today'); b.result(); b.idle();
+    }, ['Build 1.8.2\n\nBuilt today']],
+    ['read in a turn of its own', async (b) => {
+      await b.letter(); b.init(); b.say('Checking'); b.tool(); b.say('Build 1.8.2'); await b.steer('look again'); b.result(); b.init(); b.say('No, 1.9.0'); b.result(); b.idle();
+    }, ['Checking\n\nBuild 1.8.2']],
+    ['read, then a background task speaks', async (b) => {
+      await b.letter(); b.init(); await b.steer('and the date?'); b.fold(); b.say('Build 1.8.2'); b.result(); b.init(true); b.say('Payroll export: 3 errors'); b.result(true); b.idle();
+    }, ['Build 1.8.2']],
+    ['a background task speaks first', async (b) => {
+      await b.letter(); b.init(); await b.steer('look again'); b.say('Build 1.8.2'); b.result(); b.init(true); b.say('Payroll export: 3 errors'); b.result(true); b.init(); b.say('No, 1.9.0'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['nothing was said', async (b) => {
+      await b.letter(); b.init(); await b.steer('never mind'); b.result(); b.init(true); b.empty(); b.idle();
+    }, ['no reply']],
+    ['nothing was said, then a background task speaks', async (b) => {
+      await b.letter(); b.init(); await b.steer('never mind'); b.fold(); b.result(); b.init(true); b.say('Payroll export: 3 errors'); b.result(true); b.idle();
+    }, ['no reply']],
+    ['before the letter: the answer to the user stays here', async (b) => {
+      await b.send('salaries?'); b.init(); await b.steer('for March'); b.fold(); b.say('PRIVATE'); b.result(); b.init(true); b.empty(); b.idle();
+      await b.letter(); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['before a letter that already waits', async (b) => {
+      await b.send('salaries?'); b.init(); await b.letter(); await b.steer('for March'); b.fold(); b.say('PRIVATE'); b.result(); b.init(true); b.empty(); b.idle();
+      b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['a background task speaks while the letter is being handed over', async (b) => {
+      await b.send('refactor'); b.init(); await b.letter(); b.say('Done'); b.result(); b.init(true); b.say('PRIVATE'); b.result(true); b.idle(); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['a background task wakes a free Claude just before the letter', async (b) => {
+      await b.send('refactor'); b.init(); b.say('Done'); b.result(); b.idle(); await b.letter(); b.init(true); b.say('PRIVATE'); b.result(true); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['Claude reads the letter in the turn of a background task', async (b) => {
+      await b.send('refactor'); b.init(); b.say('Done'); b.result(); b.idle(); await b.letter(); b.init(true); b.tool(); b.fold(); b.say('Build 1.8.2'); b.result(true); b.idle();
+    }, ['Build 1.8.2']],
+    ['a message of the user after the reply', async (b) => {
+      await b.letter(); b.init(); await b.steer('look again'); b.fold(); b.say('Build 1.8.2'); await b.send('salaries?'); b.result(); b.idle(); b.init(); b.say('PRIVATE'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['Claude takes the clarification late, a letter already waits', async (b) => {
+      await b.send('salaries?'); b.init(); await b.letter(); b.say('PRIVATE'); await b.steer('for March'); b.result(); await b.later();
+      b.init(); b.say('PRIVATE for March'); b.result(); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['Claude takes the clarification late, a letter comes meanwhile', async (b) => {
+      await b.send('salaries?'); b.init(); b.say('PRIVATE'); await b.steer('for March'); b.result(); await b.later(); await b.letter();
+      b.init(); b.say('PRIVATE for March'); b.result(); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['Claude takes a late clarification of a letter together with a message of the user', async (b) => {
+      await b.letter(); b.init(); b.say('Build 1.8.2'); await b.steer('look again'); b.result(); await b.later(); await b.send('salaries?');
+      b.init(); b.fold(); b.say('PRIVATE'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+  ];
+  await Promise.all(cases.map(async ([name, script, expected]) => assert.deepEqual((await letterToClaude(t, script)).got, expected, name)));
+});
+
+test('Claude: a question to the user who has joined is marked, even when the sender no longer waits', async (t) => {
+  const { marked } = await letterToClaude(t, async (b) => {
+    await b.letter(); b.init(); b.say('Build 1.8.2'); await b.steer('look again'); b.result(); b.init(); await b.stopSender(); b.say('Deploy to production now?'); b.result(); b.idle();
+  });
+  assert.equal(marked, true);
+});
+
 test('Claude: the turn result names the message it answers, a turn of its own names none', () => {
-  const { session, turn, ends, pushed } = claude();
+  const { session, turn, init, result, ends, pushed } = claude();
   session.send('user', []);
   session.send('letter', [], 'm1');
   session.send('user again', []);
   turn();
   turn();
   turn();
-  turn(); // агента разбудила его фоновая задача
+  init(true); // агента разбудила его фоновая задача
+  result({ origin: { kind: 'task-notification' } });
   assert.deepEqual(pushed, ['user', 'letter', 'user again']);
   assert.deepEqual(ends, [undefined, 'm1', undefined, undefined]);
 });
 
 test('Claude: the result of a background task is not the answer to a message sent at that moment', () => {
-  const { session, turn, ends, queued, pushed } = claude();
+  const { session, turn, init, result, fold, ends, queued, pushed } = claude();
   session.send('letter', [], 'm1');
   session.send('letter 2', [], 'm2');
-  turn({ origin: { kind: 'task-notification' }, queued_turn_count: 1 });
+  init(true);
+  result({ origin: { kind: 'task-notification' }, queued_turn_count: 0 }); // так отвечает настоящий SDK, хотя письмо ждёт
   assert.deepEqual([ends, queued, pushed], [[undefined], [true], ['letter']], 'the next message waits for its own turn');
   turn();
   turn();
   assert.deepEqual(ends, [undefined, 'm1', 'm2']);
-  // Письмо Claude прочитал в этом же ходе, а в очереди осталось уточнение человека.
-  session.send('read', [], 'm4');
-  (session as unknown as { steers: string[] }).steers = ['clarification'];
-  turn({ origin: { kind: 'task-notification' }, queued_turn_count: 1 });
-  (session as unknown as { finish(more: boolean): void }).finish(true);
-  assert.equal(ends.at(-1), 'm4');
-  (session as unknown as { steers: string[] }).steers = [];
   // Claude прочитал сообщение в этом же ходе: другого итога не будет.
   session.send('letter 3', [], 'm3');
-  turn({ origin: { kind: 'task-notification' }, queued_turn_count: 0 });
+  init(true);
+  fold();
+  result({ origin: { kind: 'task-notification' }, queued_turn_count: 0 });
   assert.deepEqual([ends.at(-1), queued.at(-1)], ['m3', false]);
+});
+
+test('Claude: a clarification that has been read does not hold the end of the turn', async () => {
+  const { session, init, result, fold, ends, queued } = claude();
+  session.send('user', []);
+  init();
+  await session.steer(session.steerTarget, 'more', []);
+  fold();
+  result();
+  assert.deepEqual([ends, queued], [[undefined], [false]]);
+});
+
+test('Claude: a command that names no message still ends its turn', () => {
+  const { session, init, result, ends, queued } = claude();
+  session.send('/context', []);
+  init();
+  result({ user_message_uuids: undefined });
+  assert.deepEqual([ends, queued], [[undefined], [false]]);
 });
 
 test('Codex: the mail server is set up for this run only, the key stays out of the command line', () => {

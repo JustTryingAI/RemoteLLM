@@ -57,6 +57,8 @@ export type Chat = {
   unread: boolean;
   /** Последнее слово за агентом, и это вопрос тебе (обычным текстом, не карточкой). */
   asks?: boolean;
+  /** Вопрос человеку, на который он ещё не ответил. asks меняет и ход по письму другого агента, отсюда его возвращаем. */
+  asked?: boolean;
   createdAt: string;
   updatedAt: string;
   /** Оценка стоимости сессии в USD по ценам API (при подписке это не счёт). */
@@ -140,6 +142,9 @@ export function notice(key: Key, params?: Params, code?: 'interrupted'): Entry {
   return { kind: 'system', ...localized({ text: texts(key, params) }), ...(code ? { code } : {}) };
 }
 
+/** Отметка в списке чатов, когда ход оборвался: вопрос человеку, заданный раньше, всё ещё ждёт. */
+export const openQuestion = (chat: Chat) => (chat.asked ? { asks: true, unread: true } : { asks: false });
+
 /** Ошибка в чате на всех языках. */
 export function errorEntry(err: unknown): Entry {
   return { kind: 'error', ...localized({ text: errorTexts(err) }) };
@@ -219,7 +224,7 @@ export class Store {
       if (chat.status === 'working' || chat.status === 'waiting') {
         this.append(chat.id, notice('serverRestarted', undefined, 'interrupted'));
         if (chat.nextSettings) this.append(chat.id, notice('queuedCancelledRestart'));
-        this.update(chat.id, { status: 'idle', nextSettings: undefined });
+        this.update(chat.id, { status: 'idle', nextSettings: undefined, ...openQuestion(chat) });
       }
     }
   }
@@ -343,7 +348,7 @@ export class Store {
     }
     // Вызов инструмента после вопроса — агент не ждал ответа и пошёл дальше.
     if (entry.kind === 'assistant' && !entry.peer) chat.asks = endsWithQuestion(entry.text);
-    else if (entry.kind === 'user' || entry.kind === 'tool_use') chat.asks = false;
+    else if ((entry.kind === 'user' && !entry.peer) || entry.kind === 'tool_use') chat.asks = false;
     this.persist();
     this.listeners.onEntry(chatId, stored);
     return stored;

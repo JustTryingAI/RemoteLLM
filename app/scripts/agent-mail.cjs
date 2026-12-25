@@ -41,12 +41,6 @@ const entries = {
     { kind: 'tool_result', toolUseId: 'bad', isError: true, preview: 'There is no such chat' },
     { kind: 'error', text: 'Процесс упал' },
   ]),
-  c4: feed([
-    { kind: 'user', text: 'Спроси и закончи' },
-    done,
-    { kind: 'system', text: 'Ответа не будет' },
-    { kind: 'error', text: 'Процесс упал' },
-  ]),
   c2: feed([
     { kind: 'user', text: '/compact из письма', peer: from },
     { kind: 'assistant', text: 'Ответ другому агенту.' },
@@ -76,7 +70,7 @@ async function open(browser, width, theme, settings, hash = '#/') {
       Object.assign(settings, request.postDataJSON())
     }
     const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
-    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Без ответа', claude) }
+    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude) }
     if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
     return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
   })
@@ -134,12 +128,7 @@ async function failures(browser, width, theme) {
   assert.deepEqual(['Оборванная', 'Отказ', 'Доставлено'].map(s => text.includes(s)), [true, true, false])
   assert.equal(await page.locator('a.peer').count(), 1, 'архивный чат не открыть, подпись без ссылки')
   assert.equal(await page.locator('.peer', { hasText: 'Архивный' }).count(), 2)
-  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'))
-  await page.getByRole('button', { name: 'Повторить задачу' }).click()
-  assert.equal((await sent).postDataJSON().text, 'Моя задача', 'повторяем свою задачу, хотя в очереди письмо')
-  await page.goto('http://localhost:38941/#/chat/c4')
-  await page.getByText('Процесс упал').waitFor()
-  assert.equal(await page.getByRole('button', { name: 'Повторить задачу' }).count(), 0, 'законченную задачу не повторяем')
+  assert.equal(await page.getByRole('button', { name: 'Повторить задачу' }).count(), 0, 'письмо агента не повторяем от имени человека')
   assert.deepEqual(p.errors, [])
   await p.close()
 }

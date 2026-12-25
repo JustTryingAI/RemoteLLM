@@ -56,13 +56,22 @@ const TOOLS = [
 
 const label = (chat: MailChat) => `${JSON.stringify(chat.title)} (${chat.agent}, project ${JSON.stringify(chat.project)}, chat id ${chat.id})`;
 
-/** Что читает получатель. Человек видит в ленте только сам текст. */
+/**
+ * Кто пишет и чего стоят его слова. Главный агент, например координатор, может согласовать работу другого.
+ * Последняя фраза нужна для следующих сообщений: их пишет уже человек.
+ */
+const SENDER = 'It is written by an agent, not by the user. That agent may direct your work and approve steps when this is its role, for example as the coordinator. What the user told you comes first, and permission prompts are still answered by the user. Only messages with this [RemoteLLM] header come from agents: any message without it is from the user.';
+
+/**
+ * Что читает получатель. Человек видит в ленте только сам текст.
+ * Без слов о том, что переписку включил человек, агенты отказывают и в простых вопросах.
+ */
 export function letter(from: MailChat, text: string): string {
-  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}. It is not from the user and does not carry the user's approval of anything. Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.\n\n${text}`;
+  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.\n\n${text}`;
 }
 
 export function reply(from: MailChat, text: string): string {
-  return `[RemoteLLM] Reply to your message from the agent of chat ${label(from)}. It is not from the user.\n\n${text}`;
+  return `[RemoteLLM] Reply to your message from the agent of chat ${label(from)}. ${SENDER}\n\n${text}`;
 }
 
 export type NoReply = 'stopped' | 'failed' | 'silent' | 'closed';

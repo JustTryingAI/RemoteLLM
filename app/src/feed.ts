@@ -163,25 +163,6 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
   return out;
 }
 
-/**
- * Чьё сообщение выполнял ход, который оборвала последняя ошибка: его предлагает «Повторить».
- * Сообщения идут по очереди, каждый итог закрывает одно. Письмо другого агента повторить нельзя,
- * оно ушло бы от имени человека.
- */
-export function failedTask(entries: StoredEntry[]): E<'user'> | undefined {
-  let queue: E<'user'>[] = [];
-  let task: E<'user'> | undefined;
-  for (const e of entries) {
-    if (e.kind === 'user' && e.delivery !== 'steer') queue.push(e);
-    else if (e.kind === 'result') queue.shift();
-    else if (e.kind === 'error') {
-      task = queue[0];
-      queue = [];
-    }
-  }
-  return task?.peer ? undefined : task;
-}
-
 /** Открытые запросы разрешения чата — в порядке появления. */
 export function pendingPermissions(entries: StoredEntry[] | undefined, ids: string[]): E<'permission'>[] {
   if (!entries || !ids.length) return [];

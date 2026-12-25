@@ -25,7 +25,7 @@ import { errorTexts, HttpError, LocalizedError } from './errors.js';
 import { dropL10n, inLang, l10nOf, LANGS, localized, mergeL10n, t, textsOf, type L10n, type Lang, type Texts } from './i18n/index.js';
 import { readImageFile, readViewedImage, sniffImage, type ImageFile, type Media } from './media.js';
 import { engineCwd, refreshProjects, registerDirSource } from './projects.js';
-import { errorEntry, notice, type Chat, type Entry, type ImageScope, type Peer, type Store } from './store.js';
+import { errorEntry, notice, openQuestion, type Chat, type Entry, type ImageScope, type Peer, type Store } from './store.js';
 
 export type { ModelView, OutgoingImage } from './engine.js';
 
@@ -86,10 +86,10 @@ type Live = {
   interrupted?: boolean;
   /** Письма от агентов других чатов, на которые этот ещё не ответил: messageId → чат отправителя. */
   letters: Map<string, string>;
-  /** Последний ответ агента в этом ходе. */
-  answer?: string;
-  /** Ответы этого хода, после которых человек уточнил задачу. */
-  earlier?: string[];
+  /** Что агент сказал в этом ходе. */
+  said: string[];
+  /** Человек уточнил задачу в этом ходе. Ответом тогда считаем всё сказанное: последнее может быть только об уточнении. */
+  steered?: boolean;
   /** Переписку включили или выключили во время работы: инструменты сменятся в новой сессии. */
   restart?: boolean;
 };
@@ -322,8 +322,8 @@ export class Runtime implements MailHost {
       const saved = images.map((img) => this.media.save(img.data, img.type));
       const accepted = await live.session.steer(target, text, images);
       if (!accepted) throw new HttpError(409, 'turnUnavailable');
-      if (live.answer) (live.earlier ??= []).push(live.answer);
-      live.answer = undefined;
+      live.steered = true;
+      if (chat.asked) this.store.update(chatId, { asked: false });
       this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...(saved.length ? { images: saved } : {}) });
       return;
     }
@@ -367,11 +367,12 @@ export class Runtime implements MailHost {
     const busy = chat.status === 'working' || chat.status === 'waiting';
     if (!busy) live.interrupted = false;
     live.turn = true;
+    const asked = entry.kind === 'user' && !entry.peer ? false : busy ? chat.asked : chat.asks;
     this.store.append(chat.id, entry.kind === 'user' && busy ? { ...entry, delivery: 'queue' } : entry);
     if (busy && this.restartsForSettings(chat, live)) (live.backlog ??= []).push({ text, images, messageId });
     else live.session.send(text, images, messageId);
     // Новое сообщение не отвечает на открытый запрос разрешения: агент всё ещё ждёт тебя.
-    this.store.update(chat.id, { status: this.pendingFor(chat.id).length ? 'waiting' : 'working' }, true);
+    this.store.update(chat.id, { status: this.pendingFor(chat.id).length ? 'waiting' : 'working', asked }, true);
   }
 
   /** Включить или выключить переписку агентов. Инструменты даёт запуск сессии, поэтому свободные переоткроем сразу, занятые — после работы. */
@@ -437,7 +438,7 @@ export class Runtime implements MailHost {
     if (chat.archived) throw new HttpError(409, 'chatArchived');
     const stops = this.stops.get(from);
     const live = await this.openForMail(to, () => {
-      if (this.stops.get(from) !== stops) throw new Error('the user stopped this chat');
+      if (this.stops.get(from) !== stops || this.live.get(from)?.interrupted || sender.archived) throw new Error('the user stopped this chat');
     });
     const id = randomUUID();
     live.letters.set(id, from);
@@ -776,7 +777,7 @@ export class Runtime implements MailHost {
     if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'chooseRegularMode');
     if (chat.fullAccess && (!chat.fullAuto || !engine.canFullAccess)) throw new HttpError(409, 'recheckAccessMode');
     const chatId = chat.id;
-    const live = { closing: false, turn: false, background: 0, letters: new Map() } as unknown as Live;
+    const live = { closing: false, turn: false, background: 0, letters: new Map(), said: [] } as unknown as Live;
 
     // seq задаёт порядок записи в журнал, ответ начинается раньше, при первой дельте.
     let startedAfterSeq: number | undefined;
@@ -793,7 +794,7 @@ export class Runtime implements MailHost {
           } : {}),
         }),
       entry: (entry) => {
-        if (entry.kind === 'assistant') live.answer = entry.text;
+        if (entry.kind === 'assistant') live.said.push(entry.text);
         if (entry.kind === 'assistant' && startedAfterSeq !== undefined) {
           this.store.append(chatId, { ...entry, startedAfterSeq });
         } else this.store.append(chatId, entry);
@@ -838,8 +839,10 @@ export class Runtime implements MailHost {
         if (this.live.get(chatId) !== live) return;
         const stopped = !!live.interrupted;
         live.interrupted = false;
-        const answer = [...(live.earlier ?? []), live.answer ?? ''].join('\n\n').trim();
-        live.answer = live.earlier = undefined;
+        const { steered, said } = live;
+        const answer = (steered ? said : said.slice(-1)).join('\n\n').trim();
+        live.said = [];
+        live.steered = false;
         const ok = r.ok || stopped;
         const prior = this.store.get(chatId)?.costUsd;
         const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
@@ -859,20 +862,21 @@ export class Runtime implements MailHost {
         });
         const more = queued || !!live.backlog?.length;
         live.turn = more;
+        // Вопрос в конце ответа на письмо обращён к агенту, если человек в разговор не вступал. Его самого ждёт тот, что был до письма.
+        const { asks, asked: open } = this.store.get(chatId) ?? {};
+        const question = r.messageId && !steered ? { asks: !!open } : { asked: asks };
         // Фоновая субсессия могла спросить разрешение: её запрос переживает конец хода.
         const rest = !ok ? 'error' : this.pendingFor(chatId).length ? 'waiting' : 'idle';
-        this.store.update(chatId, { status: more ? 'working' : rest, unread: !more, costUsd: total });
+        this.store.update(chatId, { status: more ? 'working' : rest, unread: !more, costUsd: total, ...question });
         if (!more && !live.closing) this.armIdle(live);
         if (!live.closing && live.backlog?.length) {
           const next = live.backlog.shift()!;
           live.session.send(next.text, next.images, next.messageId);
         }
-        const asked = r.messageId && live.letters.get(r.messageId);
-        if (!asked) return;
+        const from = r.messageId && live.letters.get(r.messageId);
+        if (!from) return;
         live.letters.delete(r.messageId!);
-        // Вопрос в конце ответа обращён к агенту, человек чату не нужен.
-        if (this.store.get(chatId)?.asks) this.store.update(chatId, { asks: false });
-        void this.mailReply(asked, chatId, stopped ? 'stopped' : !r.ok ? 'failed' : answer ? { text: answer } : 'silent');
+        void this.mailReply(from, chatId, stopped ? 'stopped' : !r.ok ? 'failed' : answer ? { text: answer } : 'silent');
       },
       context: (summary) => {
         if (this.store.get(chatId)) this.store.update(chatId, { context: summary });
@@ -916,7 +920,7 @@ export class Runtime implements MailHost {
     }
     if (err !== undefined && !live.closing) {
       this.store.append(chatId, errorEntry(err));
-      this.store.update(chatId, { status: 'error', unread: true });
+      this.store.update(chatId, { status: 'error', ...openQuestion(this.store.get(chatId)!), unread: true });
     }
     for (const id of this.pendingFor(chatId)) {
       this.finishPending(id, { decision: 'deny', always: false, message: 'The session ended' }, 'cancelled');
@@ -941,7 +945,7 @@ export class Runtime implements MailHost {
     this.dropLetters(chatId, live, err !== undefined && !live.closing ? 'failed' : 'closed');
     if (chat && (chat.status === 'working' || chat.status === 'waiting')) {
       if (!live.closing) this.store.append(chatId, notice('agentDiedMidTurn', undefined, 'interrupted'));
-      this.store.update(chatId, { status: 'idle' });
+      this.store.update(chatId, { status: 'idle', ...openQuestion(chat) });
     }
   }
 
