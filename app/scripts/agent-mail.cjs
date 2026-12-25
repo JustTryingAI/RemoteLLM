@@ -11,6 +11,7 @@ const chat = (id, title, agent, status = 'idle') => ({ id, projectId: 'demo', ti
 const feed = list => list.map((e, i) => ({ seq: i + 1, at, ...e }))
 const to = (extra) => ({ chatId: 'c2', title: 'Старое название', agent: 'Codex', ...extra })
 const from = { chatId: 'c1', title: 'Проверка оплаты', agent: 'Claude', project: 'Банк' }
+const done = { kind: 'result', ok: true, subtype: 'success', durationMs: 1, numTurns: 1 }
 const LONG = 'Проверь функцию:\n\n```js\nexport function refund(order) { if (order.cancelled) return order.total; return 0 }\n```\n\nЧто она вернёт для отменённого заказа?'
 const entries = {
   c1: feed([
@@ -22,13 +23,34 @@ const entries = {
     { kind: 'tool_use', toolUseId: 't', name: 'mcp__remotellm__send_message', summary: 'Сборка' },
     { kind: 'assistant', text: LONG, peer: to() },
     { kind: 'tool_result', toolUseId: 't', isError: false, preview: 'Delivered' },
+    done,
     { kind: 'user', text: 'Вернёт **сумму** заказа.', peer: to({ reply: true }) },
     { kind: 'assistant', text: 'Возврат работает.' },
     { kind: 'error', text: 'Сбой после письма' },
   ]),
+  // Отправку оборвал перезапуск, потом две доставки подряд и отказ. Адресат уже в архиве.
+  c3: feed([
+    { kind: 'user', text: 'Моя задача' },
+    { kind: 'tool_use', toolUseId: 'cut', name: 'mcp__remotellm__send_message', summary: 'Оборванная' },
+    { kind: 'system', text: 'Сервер перезапущен' },
+    { kind: 'user', text: 'Письмо в очереди', peer: from, delivery: 'queue' },
+    ...['p', 'q'].map(id => ({ kind: 'tool_use', toolUseId: id, name: 'mcp__remotellm__send_message', summary: 'Доставлено ' + id })),
+    ...['p', 'q'].map(id => ({ kind: 'assistant', text: 'Письмо ' + id, peer: { chatId: 'gone', title: 'Архивный', agent: 'Codex' } })),
+    ...['p', 'q'].map(id => ({ kind: 'tool_result', toolUseId: id, isError: false, preview: 'Delivered' })),
+    { kind: 'tool_use', toolUseId: 'bad', name: 'mcp__remotellm__send_message', summary: 'Отказ' },
+    { kind: 'tool_result', toolUseId: 'bad', isError: true, preview: 'There is no such chat' },
+    { kind: 'error', text: 'Процесс упал' },
+  ]),
+  c4: feed([
+    { kind: 'user', text: 'Спроси и закончи' },
+    done,
+    { kind: 'system', text: 'Ответа не будет' },
+    { kind: 'error', text: 'Процесс упал' },
+  ]),
   c2: feed([
     { kind: 'user', text: '/compact из письма', peer: from },
     { kind: 'assistant', text: 'Ответ другому агенту.' },
+    done,
     { kind: 'user', text: 'Моё сообщение' },
     // Codex иногда сообщает о вызове уже после доставки письма.
     { kind: 'assistant', text: 'Письмо раньше вызова', peer: from },
@@ -54,7 +76,7 @@ async function open(browser, width, theme, settings, hash = '#/') {
       Object.assign(settings, request.postDataJSON())
     }
     const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
-    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex) }
+    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Без ответа', claude) }
     if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
     return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
   })
@@ -102,6 +124,26 @@ async function settings(browser, width, theme) {
   await p.close()
 }
 
+async function failures(browser, width, theme) {
+  const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c3'), { page } = p
+  await page.locator('.bubble--peer').nth(2).waitFor()
+  const groups = page.locator('.feed .actions__head, .feed .actions > button')
+  assert.equal(await groups.count(), 2, 'оборванная и отклонённая отправки видны, доставленные скрыты')
+  for (const group of await groups.all()) if (await group.getAttribute('aria-expanded') !== 'true') await group.click()
+  const text = await page.locator('.feed').innerText()
+  assert.deepEqual(['Оборванная', 'Отказ', 'Доставлено'].map(s => text.includes(s)), [true, true, false])
+  assert.equal(await page.locator('a.peer').count(), 1, 'архивный чат не открыть, подпись без ссылки')
+  assert.equal(await page.locator('.peer', { hasText: 'Архивный' }).count(), 2)
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'))
+  await page.getByRole('button', { name: 'Повторить задачу' }).click()
+  assert.equal((await sent).postDataJSON().text, 'Моя задача', 'повторяем свою задачу, хотя в очереди письмо')
+  await page.goto('http://localhost:38941/#/chat/c4')
+  await page.getByText('Процесс упал').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Повторить задачу' }).count(), 0, 'законченную задачу не повторяем')
+  assert.deepEqual(p.errors, [])
+  await p.close()
+}
+
 async function messages(browser, width, theme) {
   const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c1'), { page } = p
   const peers = page.locator('.bubble--peer')
@@ -135,7 +177,9 @@ async function messages(browser, width, theme) {
   assert.equal(await page.getByText('send_message').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Повторить', exact: false }).count(), 1)
   await p.shot('receiver')
-  await page.goBack()
+  // На широком экране список чатов рядом и кнопки «Назад» в чате нет.
+  if (width < 768) await page.getByRole('button', { name: 'Назад', exact: true }).first().click()
+  else await page.goBack()
   await page.waitForURL('**/#/chat/c1')
   assert.deepEqual(p.errors, [])
   await p.close()
@@ -144,7 +188,7 @@ async function messages(browser, width, theme) {
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
-    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme)]))
+    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme), ...(w === 390 ? [failures(browser, w, theme)] : [])]))
     const old = await open(browser, 390, 'light', { codexImagePreviews: true })
     await openSettings(old.page)
     assert.equal(await old.page.locator('.sheet .menu__item', { hasText: 'Переписка агентов' }).count(), 0, 'старый сервер: строки нет')

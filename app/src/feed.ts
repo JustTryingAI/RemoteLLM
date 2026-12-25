@@ -22,11 +22,9 @@ export type FeedItem =
   | { type: 'result'; entry: E<'result'> }
   | { type: 'note'; entry: E<'system'> | E<'error'> };
 
-/** Агент отправляет письмо другому агенту. Доставленное письмо стоит в ленте само, строка вызова рядом лишняя. */
+/** Агент отправляет письмо другому агенту. Доставленное письмо стоит в ленте само, поэтому строку удачного вызова убираем. */
 const isSend = (e: E<'tool_use'>) =>
   e.name === 'mcp__remotellm__send_message' || (e.name === 'MCP' && e.summary === 'remotellm / send_message');
-/** Письмо и его вызов записаны рядом, но в любом порядке. */
-const SEND_NEAR = 6;
 
 /**
  * Лента → элементы для показа. Подряд идущие действия собираются в одну группу,
@@ -44,16 +42,15 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
   const earlyAnswer = new Map<string, E<'permission_answer'>>();
   let group: Extract<FeedItem, { type: 'actions' }> | null = null;
   let lastAction: Action | null = null;
-  const sends: Action[] = [];
-  const letters: number[] = [];
 
-  /** Убрать строку вызова, у которой появилось письмо. */
-  const hideSend = (action: Action) => {
+  const hide = (action: Action) => {
     const i = out.findIndex((item) => item.type === 'actions' && item.actions.includes(action));
     const item = out[i];
     if (item?.type !== 'actions') return;
     item.actions = item.actions.filter((a) => a !== action);
-    if (!item.actions.length) out.splice(i, 1);
+    if (item.actions.length) return;
+    out.splice(i, 1);
+    if (group === item) group = null;
   };
 
   const answer = (action: Action, a: E<'permission_answer'>) => {
@@ -93,15 +90,6 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
       }
       case 'tool_use': {
         const action: Action = { use: e };
-        if (isSend(e)) {
-          const early = letters.findIndex((seq) => e.seq - seq <= SEND_NEAR);
-          if (early >= 0) {
-            letters.splice(early, 1);
-            byToolUse.set(e.toolUseId, action);
-            break;
-          }
-          sends.push(action);
-        }
         if (!group || group.actions[0]?.hook) {
           group = { type: 'actions', key: e.seq, actions: [] };
           out.push(group);
@@ -118,6 +106,10 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
       }
       case 'tool_result': {
         const action = byToolUse.get(e.toolUseId);
+        if (action && !e.isError && isSend(action.use)) {
+          hide(action);
+          break;
+        }
         if (previews !== undefined && e.images?.length) {
           if (action) action.result = { ...e, images: undefined };
           const generated = action?.use.name === 'ImageGeneration';
@@ -154,11 +146,6 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         out.push({ type: 'user', entry: e });
         break;
       case 'assistant':
-        if (e.peer) {
-          const i = sends.findIndex((a) => !a.result && e.seq - a.use.seq <= SEND_NEAR);
-          if (i >= 0) hideSend(sends.splice(i, 1)[0]);
-          else letters.push(e.seq);
-        }
         group = null;
         placeReply(out, { type: 'assistant', entry: e });
         break;
@@ -174,6 +161,25 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
     }
   }
   return out;
+}
+
+/**
+ * Чьё сообщение выполнял ход, который оборвала последняя ошибка: его предлагает «Повторить».
+ * Сообщения идут по очереди, каждый итог закрывает одно. Письмо другого агента повторить нельзя,
+ * оно ушло бы от имени человека.
+ */
+export function failedTask(entries: StoredEntry[]): E<'user'> | undefined {
+  let queue: E<'user'>[] = [];
+  let task: E<'user'> | undefined;
+  for (const e of entries) {
+    if (e.kind === 'user' && e.delivery !== 'steer') queue.push(e);
+    else if (e.kind === 'result') queue.shift();
+    else if (e.kind === 'error') {
+      task = queue[0];
+      queue = [];
+    }
+  }
+  return task?.peer ? undefined : task;
 }
 
 /** Открытые запросы разрешения чата — в порядке появления. */

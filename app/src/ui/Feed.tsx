@@ -3,7 +3,7 @@ import { Fragment } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
-import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
+import { buildFeed, failedTask, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
@@ -12,6 +12,7 @@ import type { Peer, StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
 import { openFile, resolveFile } from '../files';
+import { go, href } from '../router';
 
 function userText(text: string) {
   const links = webLinks(text);
@@ -119,7 +120,9 @@ const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string
 /** Сообщение между агентами: слева — что написал агент этого чата, справа — что пришло ему. */
 function PeerMessage({ peer, text, at, incoming }: { peer: Peer; text: string; at: string; incoming: boolean }) {
   // Чат могли переименовать: показываем нынешнее название.
-  const title = useApp((s) => s.chats[peer.chatId]?.title) ?? peer.title;
+  const known = useApp((s) => s.chats[peer.chatId]?.title);
+  const title = known ?? peer.title;
+  const route = { name: 'chat' as const, id: peer.chatId };
   const label = t(!incoming ? 'feed.peerTo' : peer.reply ? 'feed.peerReply' : 'feed.peerFrom', {
     name: [peer.agent, title, peer.project && t('feed.peerProject', { project: peer.project })].filter(Boolean).join(' · '),
   });
@@ -127,10 +130,18 @@ function PeerMessage({ peer, text, at, incoming }: { peer: Peer; text: string; a
   return (
     <div class={incoming ? 'message-line message-line--me' : 'message-line'}>
       <div class={`bubble bubble--peer${isWide(text) ? ' bubble--wide' : ''}`}>
-        <a class="peer" href={`#/chat/${peer.chatId}`}>
-          <Icon name="talk" size={16} />
-          <span>{label}</span>
-        </a>
+        {known === undefined ? (
+          // Чат в архиве: открывать нечего.
+          <div class="peer">
+            <Icon name="talk" size={16} />
+            <span>{label}</span>
+          </div>
+        ) : (
+          <a class="peer" href={href(route)} onClick={(e) => { e.preventDefault(); go(route); }}>
+            <Icon name="talk" size={16} />
+            <span>{label}</span>
+          </a>
+        )}
         <MessageBody html={html} />
       </div>
       <MessageTools mine={incoming} text={text} at={at} />
@@ -321,7 +332,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
       {open ? (
         <div class="actions__list">
           {actions.map((a) => (
-            <ActionItem action={a} />
+            <ActionItem key={a.use.seq} action={a} />
           ))}
         </div>
       ) : (
@@ -469,13 +480,7 @@ export function Feed(props: {
   // Ленту пересобираем, только когда изменились записи: фрагменты ответа приходят часто.
   const built = useMemo(() => buildFeed(props.entries, previews), [props.entries, previews]);
   const items: FeedItem[] = props.streaming ? built.slice() : built;
-  const lastUser = useMemo(() => {
-    for (let i = props.entries.length - 1; i >= 0; i--) {
-      const e = props.entries[i];
-      // Ход по письму другого агента «Повторить» не умеет: оно ушло бы от имени человека.
-      if (e.kind === 'user') return e.peer ? undefined : e;
-    }
-  }, [props.entries]);
+  const failed = useMemo(() => failedTask(props.entries), [props.entries]);
   // Ключ ответа — его номер от первой записи, с которой чат открыли: ранние записи,
   // вставленные сверху, получают отрицательные номера и не сдвигают ключи показанных ответов.
   const pivot = useRef({ chat: '', seq: 0 });
@@ -583,8 +588,8 @@ export function Feed(props: {
                 <div class="bubble bubble--claude bubble--error" role="alert">
                   <strong>{t('feed.taskFailed')}</strong>
                   <div>{loc(item.entry, 'text', item.entry.text)}</div>
-                  {props.onRetry && lastUser && !props.working && (
-                    <button type="button" class="btn btn--small" style={{ marginTop: 8 }} onClick={() => props.onRetry!(lastUser.text)}>
+                  {props.onRetry && failed && !props.working && (
+                    <button type="button" class="btn btn--small" style={{ marginTop: 8 }} onClick={() => props.onRetry!(failed.text)}>
                       {t('feed.retryTask')}
                     </button>
                   )}
