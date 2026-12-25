@@ -492,6 +492,42 @@ test('чужой ход закончился до ответа на turn/start: 
   assert.equal(p.counts.turnStart, 0);
 });
 
+test('права, выбранные во время хода, Codex получает до чужого хода, который ждёт', timeout, async t => {
+  const p = session(t, false, undefined, true, true);
+  const plan = { permissionMode: 'plan' as const, fullAuto: false, fullAccess: false };
+  assert.equal(p.s.opening, true);
+  p.s.send('mine', []);
+  p.s.configureNextTurn(plan);
+  await p.init();
+  p.send({ id: (await p.next('config/read')).id, result: { config: {} } });
+  const opened = await p.next('thread/start');
+  assert.deepEqual([opened.params.sandbox, opened.params.approvalPolicy], ['read-only', 'never'], 'чужое сообщение начнётся вместе с открытием');
+  p.send({ id: opened.id, result: { thread: { id: 'new' }, model: 'test-model', reasoningEffort: 'low' } });
+  const m = await p.start('a');
+  assert.equal(p.s.opening, false);
+  assert.equal((m.sandboxPolicy as { type: string }).type, 'readOnly', 'ход ещё не начат, поэтому новый режим получает и он');
+  const passed = async (type: string, approvalPolicy: string) => {
+    const { id, params } = await p.next('thread/settings/update');
+    assert.equal(params.threadId, 'new');
+    assert.equal((params.sandboxPolicy as { type: string }).type, type);
+    assert.equal(params.approvalPolicy, approvalPolicy);
+    p.send({ id, error: { code: -32601, message: 'unknown method' } }); // старый Codex: чат работает дальше
+  };
+  // turn/start ушёл, но первым может начаться чужой ход: права передаём сразу.
+  p.s.nextRights(plan);
+  await passed('readOnly', 'never');
+  // turn/start мог записать прежние права поверх: повторяем.
+  p.event('turn/started', { turn: { id: 'a', status: 'inProgress' } });
+  await passed('readOnly', 'never');
+  p.s.nextRights({ permissionMode: 'default', fullAuto: true, fullAccess: true });
+  await passed('dangerFullAccess', 'never');
+  p.s.nextRights(plan);
+  await passed('readOnly', 'never');
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].ok, true);
+});
+
 /** Наш turn/start уже отправлен, а Codex в это время ведёт чужой ход x. */
 async function behindOutside(t: TestContext, ask?: SessionEvents['ask']) {
   const p = session(t, false, ask);

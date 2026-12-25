@@ -437,7 +437,16 @@ export class Runtime {
     const text = this.describeSettings(chat, next);
     if (JSON.stringify(next) === JSON.stringify(chat.nextSettings ?? {})) return true;
     this.store.update(chat.id, { nextSettings: text.en ? next : undefined });
+    const live = this.live.get(chat.id);
+    if (live?.session.opening) {
+      this.applyDeferred(chat, live);
+      return true;
+    }
     this.store.append(chat.id, text.en ? notice('queuedSettings', { settings: text }) : notice('queuedCancelled'));
+    if (change.mode) {
+      const { permissionMode, fullAuto, fullAccess } = { ...chat, ...next.mode };
+      live?.session.nextRights?.({ permissionMode, fullAuto, fullAccess });
+    }
     return true;
   }
 

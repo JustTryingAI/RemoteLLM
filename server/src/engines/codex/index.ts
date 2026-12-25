@@ -41,6 +41,7 @@ class CodexSession implements EngineSession {
   get cwd(): string {
     return this.thread?.cwd ?? this.thread?.thread.cwd ?? this.opts.cwd;
   }
+  get opening(): boolean { return !this.thread; }
   private earlyHooks: Message[] = [];
   private hookRuns = new Map<string, string[]>();
   private queue: Prompt[] = [];
@@ -49,6 +50,8 @@ class CodexSession implements EngineSession {
   private sent = new Set<string>();
   /** С чем шёл последний ход: чужое сообщение Codex выполняет с этими же настройками. */
   private last?: { model: string; effort?: string };
+  /** Права, которые человек выбрал во время хода последними. Их должны получить и ходы, начатые не RemoteLLM. */
+  private rights?: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess'>;
   private announced = false;
   private requests = new Map<Id, AbortController>();
   private closing = false;
@@ -65,7 +68,6 @@ class CodexSession implements EngineSession {
   private async open(): Promise<void> {
     await this.rpc.initialize();
     if (this.closing) return;
-    const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     const { resume, sessionId, cwd } = this.opts;
     const [catalog, settings] = await Promise.all([
       windowModels(),
@@ -77,6 +79,8 @@ class CodexSession implements EngineSession {
       this.windowConfig = { model_context_window, model_auto_compact_token_limit, model_auto_compact_token_limit_scope };
     }
     if (this.closing) return;
+    // Режим могли сменить, пока чат открывался. Чужое сообщение, которое ждало в закрытом чате, Codex начнёт сразу.
+    const { sandbox, approvalPolicy, approvalsReviewer } = policy(this.opts.permissionMode, this.opts.fullAuto, this.opts.fullAccess);
     this.thread = await this.rpc.call<Thread>(resume ? 'thread/resume' : 'thread/start', {
       ...(resume ? { threadId: sessionId, excludeTurns: true } : {}), cwd, sandbox, approvalPolicy, approvalsReviewer,
     });
@@ -260,6 +264,8 @@ class CodexSession implements EngineSession {
       return;
     }
     if (method === 'turn/started' && turn) {
+      // turn/start мог уйти ещё с прежними правами, и Codex запомнил бы для следующих ходов их.
+      this.passRights();
       if (a.ended) this.nextTurn(a, a.ended, turn.id);
       else a.id ??= turn.id;
     }
@@ -389,6 +395,20 @@ class CodexSession implements EngineSession {
     this.cleanup();
     this.report(active, status, error, this.queue.length > 0);
     this.pump();
+  }
+
+  nextRights(rights: NonNullable<CodexSession['rights']>): void {
+    this.rights = rights;
+    this.passRights();
+  }
+
+  /** Меняет только следующие ходы. Старый Codex метода не знает, тогда права сменит новая сессия. */
+  private passRights(): void {
+    if (!this.rights) return;
+    const { permissionMode, fullAuto, fullAccess } = this.rights;
+    const { sandboxPolicy, approvalPolicy, approvalsReviewer } = policy(permissionMode, fullAuto, fullAccess);
+    void this.rpc.call('thread/settings/update', { threadId: this.thread!.thread.id, sandboxPolicy, approvalPolicy, approvalsReviewer })
+      .catch((err) => this.opts.events.log(`new permissions not delivered: ${(err as Error).message}`));
   }
 
   configureNextTurn(settings: Pick<CodexOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort' | 'fast'>): void {
