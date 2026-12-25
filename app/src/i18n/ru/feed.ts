@@ -68,6 +68,7 @@ export default {
   'feed.compactRequested': 'Ты попросил сжать контекст',
   'feed.peerTo': 'Кому: {name}',
   'feed.peerFrom': 'От кого: {name}',
+  'feed.peerProject': 'проект\u00a0{project}',
   'feed.peerReply': 'Ответ: {name}',
   'feed.deliverySteer': 'Уточнение к текущей задаче',
   'feed.deliveryQueue': 'Отправлено в очередь',

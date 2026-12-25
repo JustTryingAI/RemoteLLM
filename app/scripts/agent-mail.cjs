@@ -10,7 +10,7 @@ const chat = (id, title, agent, status = 'idle') => ({ id, projectId: 'demo', ti
   createdAt: at, updatedAt: at, lastSeq: 9, live: false, pendingPermissions: [], agent })
 const feed = list => list.map((e, i) => ({ seq: i + 1, at, ...e }))
 const to = (extra) => ({ chatId: 'c2', title: 'Старое название', agent: 'Codex', ...extra })
-const from = { chatId: 'c1', title: 'Проверка оплаты', agent: 'Claude' }
+const from = { chatId: 'c1', title: 'Проверка оплаты', agent: 'Claude', project: 'Банк' }
 const LONG = 'Проверь функцию:\n\n```js\nexport function refund(order) { if (order.cancelled) return order.total; return 0 }\n```\n\nЧто она вернёт для отменённого заказа?'
 const entries = {
   c1: feed([
@@ -129,7 +129,8 @@ async function messages(browser, width, theme) {
   await p.shot('sender')
   await page.locator('.peer').first().click()
   await page.waitForURL('**/#/chat/c2')
-  await page.locator('.peer', { hasText: 'От кого: Claude · Проверка оплаты' }).waitFor()
+  await page.locator('.peer', { hasText: 'От кого: Claude · Проверка оплаты · проект\u00a0Банк' }).waitFor()
+  assert.deepEqual(await page.locator('.peer span').evaluateAll(all => all.map(e => e.scrollWidth > e.clientWidth + 1)), [false, false], 'подпись видна целиком')
   assert.equal((await peers.first().locator('.prose').textContent()).trim(), '/compact из письма', 'команда из письма остаётся текстом')
   assert.equal(await page.getByText('send_message').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Повторить', exact: false }).count(), 1)

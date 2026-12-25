@@ -123,10 +123,14 @@ test('a message reaches the agent, both feeds show it, the final reply comes bac
   await s.finish(a, 'Thanks, 1.8.2');
   assert.deepEqual(s.session(b).sent, [], 'a reply is not answered');
 
-  const peers = (id: string) => s.feed(id).flatMap((e) => ((e.kind === 'user' || e.kind === 'assistant') && e.peer ? [[e.kind, e.text, e.peer.title, !!e.peer.reply]] : []));
-  assert.deepEqual(peers(a), [['assistant', 'Which build is on the stand?', 'Build', false], ['user', 'Build 1.8.2', 'Build', true]]);
-  assert.deepEqual(peers(b), [['user', 'Which build is on the stand?', 'Tests', false]]);
+  const peers = (id: string) => s.feed(id).flatMap((e) => ((e.kind === 'user' || e.kind === 'assistant') && e.peer ? [[e.kind, e.text, e.peer.title, e.peer.project, !!e.peer.reply]] : []));
+  assert.deepEqual(peers(a), [['assistant', 'Which build is on the stand?', 'Build', 'Bank', false], ['user', 'Build 1.8.2', 'Build', 'Bank', true]]);
+  assert.deepEqual(peers(b), [['user', 'Which build is on the stand?', 'Tests', 'Shop', false]]);
   assert.equal(s.runtime.chat(b).title, 'Build');
+
+  const near = s.chat('Near');
+  await s.tool(a, 'send_message', { chat: near, message: 'hi' });
+  assert.deepEqual(peers(near), [['user', 'hi', 'Tests', undefined, false]], 'the project is named only when it is another one');
 });
 
 test('a busy agent finishes first, and every reply goes to the one who asked', async (t) => {

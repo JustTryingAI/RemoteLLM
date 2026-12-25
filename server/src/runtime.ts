@@ -425,8 +425,10 @@ export class Runtime implements MailHost {
       .sort((a, b) => Number(b.same_project) - Number(a.same_project));
   }
 
-  private peer(chat: Chat): Peer {
-    return { chatId: chat.id, title: chat.title, agent: this.engineOf(chat).agentName };
+  /** Собеседник, каким его видит человек в чате seenIn. */
+  private peer(chat: Chat, seenIn: Chat): Peer {
+    const { title, agent, project, same_project } = this.mailChat(chat, seenIn.projectId);
+    return { chatId: chat.id, title, agent, ...(same_project ? {} : { project }) };
   }
 
   /** Агент чата from пишет агенту чата to. Права у каждого свои, согласие человека сообщение не заменяет. */
@@ -439,8 +441,8 @@ export class Runtime implements MailHost {
     });
     const id = randomUUID();
     live.letters.set(id, from);
-    this.hand(live, chat, { kind: 'user', text, peer: this.peer(sender) }, letter(this.mailChat(sender), text), [], id);
-    this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat) });
+    this.hand(live, chat, { kind: 'user', text, peer: this.peer(sender, chat) }, letter(this.mailChat(sender), text), [], id);
+    this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat, sender) });
   }
 
   /** Вернуть отправителю ответ или причину, по которой его не будет. На ответ ответа не ждём, поэтому обмен заканчивается сам. */
@@ -452,7 +454,7 @@ export class Runtime implements MailHost {
     try {
       const live = await this.openForMail(to);
       if (typeof result === 'object') {
-        this.hand(live, chat, { kind: 'user', text: result.text, peer: { ...this.peer(sender), reply: true } }, reply(who, result.text));
+        this.hand(live, chat, { kind: 'user', text: result.text, peer: { ...this.peer(sender, chat), reply: true } }, reply(who, result.text));
       } else this.hand(live, chat, notice('mailNoReply', { agent: who.agent, title: who.title }), noReply(who, result));
     } catch (err) {
       if (this.stopping || !this.mailOn || !this.store.get(to)) return;

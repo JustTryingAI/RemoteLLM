@@ -153,8 +153,8 @@ export type HookDetails = {
   counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
 };
 
-/** Переписка агентов: у записи user — кто написал этому чату, у assistant — кому написал его агент. reply — ответ на сообщение отсюда. */
-export type Peer = { chatId: string; title: string; agent: string; reply?: boolean };
+/** Переписка агентов: у записи user — кто написал этому чату, у assistant — кому написал его агент. reply — ответ на сообщение отсюда, project — имя проекта, если он другой. */
+export type Peer = { chatId: string; title: string; agent: string; project?: string; reply?: boolean };
 
 export type Entry =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }

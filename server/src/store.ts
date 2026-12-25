@@ -80,9 +80,10 @@ export type HookDetails = {
 
 /**
  * Переписка агентов. У записи user — кто написал этому чату, у assistant — кому написал его агент.
- * reply — это ответ на сообщение отсюда. Название сохраняем: чат могут переименовать или удалить.
+ * reply — это ответ на сообщение отсюда, project — имя проекта, если он другой.
+ * Названия сохраняем: чат могут переименовать, а проект убрать.
  */
-export type Peer = { chatId: string; title: string; agent: string; reply?: boolean };
+export type Peer = { chatId: string; title: string; agent: string; project?: string; reply?: boolean };
 
 type EntryBody =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }

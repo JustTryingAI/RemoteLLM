@@ -692,11 +692,11 @@ a { color: inherit; }
 .bubble--peer { background: var(--accent-soft); color: var(--text); border-bottom-left-radius: 6px; }
 .message-line--me .bubble--peer { border-bottom-left-radius: var(--radius-bubble); border-bottom-right-radius: 6px; }
 .peer {
-  display: flex; align-items: center; gap: 6px; min-height: 28px; margin: -6px 0 2px;
+  display: flex; align-items: flex-start; gap: 6px; margin: -6px 0 2px;
   color: var(--accent); font-size: var(--text-sm); font-weight: 600; line-height: 20px; text-decoration: none;
 }
-.peer span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.peer .icon { flex: none; }
+.peer span { min-width: 0; padding: 4px 0; overflow-wrap: anywhere; }
+.peer .icon { flex: none; margin-top: 6px; }
 .bubble--wide { max-width: 100%; }
 .bubble--error { border: 1px solid var(--status-error); }
 .message-line {

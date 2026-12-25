@@ -120,7 +120,9 @@ const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string
 function PeerMessage({ peer, text, at, incoming }: { peer: Peer; text: string; at: string; incoming: boolean }) {
   // Чат могли переименовать: показываем нынешнее название.
   const title = useApp((s) => s.chats[peer.chatId]?.title) ?? peer.title;
-  const label = t(!incoming ? 'feed.peerTo' : peer.reply ? 'feed.peerReply' : 'feed.peerFrom', { name: `${peer.agent} · ${title}` });
+  const label = t(!incoming ? 'feed.peerTo' : peer.reply ? 'feed.peerReply' : 'feed.peerFrom', {
+    name: [peer.agent, title, peer.project && t('feed.peerProject', { project: peer.project })].filter(Boolean).join(' · '),
+  });
   const html = useMemo(() => renderMarkdown(text), [text]);
   return (
     <div class={incoming ? 'message-line message-line--me' : 'message-line'}>
