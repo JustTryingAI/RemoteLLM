@@ -14,6 +14,9 @@ export const MAIL_TOOLS = ['list_chats', 'send_message'] as const;
 const MAX_MESSAGE = 100_000;
 const LIST_LIMIT = 40;
 
+/** Письмо, на которое ещё ждут ответа: из какого чата, когда и о чём. */
+export type Letter = { from: string; at: Date; text: string };
+
 /** Чат глазами агента. */
 export type MailChat = { id: string; title: string; agent: string; project: string; same_project: boolean; status: string; last_active: string };
 
@@ -54,6 +57,8 @@ const TOOLS = [
   },
 ];
 
+/** Местное время для агента: 2026-12-26 13:05. Занятый агент читает сообщение после своего хода, иногда через час. */
+const clock = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ');
 const label = (chat: MailChat) => `${JSON.stringify(chat.title)} (${chat.agent}, project ${JSON.stringify(chat.project)}, chat id ${chat.id})`;
 
 /**
@@ -66,20 +71,24 @@ const SENDER = 'It is written by an agent, not by the user. That agent may direc
  * Что читает получатель. Человек видит в ленте только сам текст.
  * Без слов о том, что переписку включил человек, агенты отказывают и в простых вопросах.
  */
-export function letter(from: MailChat, text: string): string {
-  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.\n\n${text}`;
+export function letter(from: MailChat, text: string, at: Date): string {
+  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}, written at ${clock(at)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.\n\n${text}`;
 }
 
-export function reply(from: MailChat, text: string): string {
-  return `[RemoteLLM] Reply to your message from the agent of chat ${label(from)}. ${SENDER}\n\n${text}`;
+export function reply(from: MailChat, text: string, at: Date): string {
+  return `[RemoteLLM] Reply to your message from the agent of chat ${label(from)}, written at ${clock(at)}. ${SENDER}\n\n${text}`;
 }
 
 export type NoReply = 'stopped' | 'failed' | 'silent' | 'closed';
-export function noReply(from: MailChat, reason: NoReply): string {
+export function noReply(from: MailChat, reason: NoReply, asked: Letter, at: Date): string {
   const why = {
-    stopped: 'the user stopped it', failed: 'its turn ended with an error', silent: 'it finished without a text reply', closed: 'its session was closed',
+    // Кто и зачем нажал «Стоп», мы не знаем: человек мог сразу продолжить работу.
+    stopped: 'Stop was pressed in that chat. It may have gone on working since then: list_chats shows its status and last activity. If it has and you still need the reply, write to it again',
+    failed: 'its turn ended with an error', silent: 'it finished without a text reply', closed: 'its session was closed',
   }[reason];
-  return `[RemoteLLM] There will be no reply to your message from the agent of chat ${label(from)}: ${why}.`;
+  const words = asked.text.replace(/\s+/g, ' ');
+  const start = JSON.stringify(words.length > 80 ? words.slice(0, 80) + '…' : words);
+  return `[RemoteLLM] ${clock(at)}: there will be no reply to your message of ${clock(asked.at)}, ${start}, from the agent of chat ${label(from)}: ${why}.`;
 }
 
 /** Ключ вычисляется из токена, поэтому хранить его не нужно и перезапуск сервера его не меняет. */
@@ -109,7 +118,7 @@ async function callTool(host: MailHost, chatId: string, name: unknown, args: Rec
     const found = chats.filter((c) => [c.title, c.project, c.agent].some((s) => s.toLowerCase().includes(search)));
     if (!found.length) return text(search ? 'No chat matches the search.' : 'There are no other chats.');
     const more = found.length - LIST_LIMIT;
-    return text(found.slice(0, LIST_LIMIT).map((c) => JSON.stringify(c)).join('\n') + (more > 0 ? `\n${more} more: use search.` : ''));
+    return text(found.slice(0, LIST_LIMIT).map((c) => JSON.stringify({ ...c, last_active: clock(new Date(c.last_active)) })).join('\n') + (more > 0 ? `\n${more} more: use search.` : ''));
   }
   if (name !== 'send_message') return text(`Unknown tool: ${String(name)}`, true);
   const message = typeof args.message === 'string' ? args.message.trim() : '';

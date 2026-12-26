@@ -170,7 +170,7 @@ test('the sender learns that there will be no reply: Stop, a failure, silence, a
   const stopped = await ask('Stopped');
   await s.runtime.interrupt(stopped);
   await s.finish(stopped, 'half', { ok: false, subtype: 'interrupted' });
-  assert.match(last(), /no reply .*"Stopped".*the user stopped it\.$/);
+  assert.match(last(), /no reply .*"Stopped".*Stop was pressed in that chat\./);
   assert.equal(s.session(a).sent.length, 1, 'once');
   await s.finish(await ask('Failed'), 'half', { ok: false, subtype: 'error' });
   assert.match(last(), /its turn ended with an error\.$/);
@@ -181,6 +181,31 @@ test('the sender learns that there will be no reply: Stop, a failure, silence, a
   assert.match(last(), /its session was closed\.$/);
   assert.equal(s.feed(a).filter((e) => e.kind === 'system').length, 4, 'the user sees it too');
   assert.deepEqual(chats.flatMap(s.left), [], 'nothing has left these chats');
+});
+
+test('a busy agent that reads a message an hour later sees when it was written and which letter it is about', async (t) => {
+  const s = await setup(t);
+  const clock = (h: number, m: number) => new Date(2026, 11, 26, h, m).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: clock(12, 5) });
+  const [a, b] = [s.chat('Coordinator'), s.chat('Helper')];
+  await s.runtime.send(a, 'a long task');
+  await s.tool(a, 'send_message', { chat: b, message: 'Check the\nrefund "today"' });
+  t.mock.timers.setTime(clock(12, 9));
+  await s.tool(a, 'send_message', { chat: b, message: 'x'.repeat(500) });
+  assert.match(s.session(b).sent[0].text, /"Coordinator" \(.*\), written at 2026-12-26 12:05\. /);
+  t.mock.timers.setTime(clock(12, 19));
+  await s.runtime.interrupt(b);
+  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
+  t.mock.timers.setTime(clock(13, 37));
+  assert.equal(JSON.parse((await s.tool(a, 'list_chats')).text).last_active, '2026-12-26 12:19', 'the same clock as in the messages');
+  await s.finish(a, 'the long task is done');
+  const [first, second] = s.session(a).sent.map((m) => m.text);
+  assert.ok(first.startsWith('[RemoteLLM] 2026-12-26 12:19: there will be no reply to your message of 2026-12-26 12:05, "Check the refund \\"today\\"", from the agent of chat "Helper" ('), first);
+  assert.ok(second.includes(`your message of 2026-12-26 12:09, "${'x'.repeat(80)}…", from`), second);
+  await s.tool(a, 'send_message', { chat: b, message: 'again' });
+  s.session(b).sent.shift(); // второе письмо сняла остановка
+  await s.finish(b, 'Checked');
+  assert.match(s.session(a).sent.at(-1)!.text, /"Helper" \(.*\), written at 2026-12-26 13:37\. .*\n\nChecked$/);
 });
 
 test('Stop in the asking chat also cancels the replies it waits for', async (t) => {
@@ -433,7 +458,7 @@ test('a crash is reported as a failure, even when it answers Stop', async (t) =>
   await assert.rejects(s.runtime.interrupt(b), /Query closed/);
   await s.settle();
   assert.equal(s.session(a).sent.length, 2, 'told once');
-  assert.match(s.session(a).sent.at(-1)!.text, /the user stopped it\.$/);
+  assert.match(s.session(a).sent.at(-1)!.text, /Stop was pressed in that chat\./);
 });
 
 test('nothing starts while the server is stopping', async (t) => {
