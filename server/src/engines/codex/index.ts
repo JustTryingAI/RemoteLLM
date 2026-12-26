@@ -48,7 +48,7 @@ class CodexSession implements EngineSession {
   private queue: Prompt[] = [];
   private active?: Active;
   /** Метки сообщений, отправленных отсюда. Codex возвращает их в userMessage. */
-  private sent = new Set<string>();
+  private sent = new Map<string, 'message' | 'steer'>();
   /** С чем шёл последний ход: чужое сообщение Codex выполняет с этими же настройками. */
   private last?: { model: string; effort?: string };
   /** Права, которые человек выбрал во время хода последними. Их должны получить и ходы, начатые не RemoteLLM. */
@@ -112,14 +112,14 @@ class CodexSession implements EngineSession {
     const active = this.active;
     if (!this.thread || this.closing || !active?.id || active.stopping || active.key !== target) return false;
     const result = await this.rpc.call<{ turnId: string }>('turn/steer', {
-      threadId: this.thread.thread.id, expectedTurnId: active.id, input: turnInput(text, images), clientUserMessageId: this.mark(),
+      threadId: this.thread.thread.id, expectedTurnId: active.id, input: turnInput(text, images), clientUserMessageId: this.mark('steer'),
     });
     return result.turnId === active.id;
   }
 
-  private mark(): string {
+  private mark(kind: 'message' | 'steer'): string {
     const id = randomUUID();
-    this.sent.add(id);
+    this.sent.set(id, kind);
     return id;
   }
 
@@ -143,7 +143,10 @@ class CodexSession implements EngineSession {
 
   /** Свои сообщения уже в ленте. Чужое показываем: иначе ответ будет без вопроса. */
   private outsideMessage(item: Item): void {
-    if (!item.clientId || this.sent.delete(item.clientId)) return;
+    if (!item.clientId) return;
+    const own = this.sent.get(item.clientId);
+    if (own === 'message') this.opts.events.messageRead?.();
+    if (this.sent.delete(item.clientId)) return;
     const text = (item.content ?? []).flatMap((part) => (part.type === 'text' && part.text ? [part.text] : [])).join('\n');
     if (!text) return;
     this.opts.events.entry({ kind: 'system', ...localized({ text: texts('codexOutsideMessage') }) });
@@ -192,7 +195,7 @@ class CodexSession implements EngineSession {
     const { turn } = await this.rpc.call<{ turn: Turn }>('turn/start', {
       threadId: this.thread!.thread.id, input, model, effort,
       ...(this.opts.fast === undefined ? {} : { serviceTierForTurn: this.opts.fast ? 'priority' : 'default' }),
-      sandboxPolicy, approvalPolicy, approvalsReviewer, clientUserMessageId: this.mark(),
+      sandboxPolicy, approvalPolicy, approvalsReviewer, clientUserMessageId: this.mark('message'),
     });
     if (this.active !== active || this.closing) return;
     if (!turn.id) throw new LocalizedError('codexNoTurnId');
@@ -225,7 +228,12 @@ class CodexSession implements EngineSession {
     if (active.ended) this.nextTurn(active, active.ended, undefined);
     if (!active.id) return this.finish(active.stopping ? 'interrupted' : 'failed', error);
     active.ownId = active.id;
-    if (error) this.opts.events.entry({ kind: 'error', ...localized({ text: error }) });
+    // Письмо агента: отправитель должен узнать об отказе, а ответ чужого хода ему не предназначен.
+    // После «Стоп» отправителю ответит обёртка, а итог у остановленного хода один.
+    if (active.stopping) error = undefined;
+    else if (active.messageId) this.opts.events.turnEnd({ ok: false, subtype: 'failed', durationMs: 0, numTurns: 0, ...(error ? { errors: [error] } : {}), messageId: active.messageId }, true);
+    if (error && !active.messageId) this.opts.events.entry({ kind: 'error', ...localized({ text: error }) });
+    active.messageId = undefined;
   }
 
   private receive({ method, params: p, id }: Message): void {
