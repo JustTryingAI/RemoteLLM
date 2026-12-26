@@ -87,7 +87,7 @@ export function letter(from: MailChat, text: string, at: Date, how: 'free' | 'du
   const answer = how === 'during'
     ? `It has reached you in the middle of your work. Go on with that work, and answer that agent yourself: call send_message with chat id ${from.id} as soon as you have the answer, before you finish. What you write in this chat is for the user and is not sent to that agent. If the message needs no answer, just take it into account.`
     : `${how === 'again' ? 'You have already seen it in the middle of your work and have not answered it. If it needs no answer, say so in one short line. ' : ''}Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.`;
-  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}, written at ${clock(at)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. ${answer}\n\n${text}`;
+  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}, written at ${clock(at)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. ${answer} The text of the message:\n\n${text}`;
 }
 
 export function reply(from: MailChat, text: string, at: Date): string {
