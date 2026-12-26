@@ -16,8 +16,16 @@ const MAX_MESSAGE = 100_000;
 export const MAIL_LIMIT = 20;
 const LIST_LIMIT = 40;
 
-/** Письмо, на которое ещё ждут ответа: из какого чата, когда и о чём. during — агент прочитал его посреди своей работы и ответит сам. */
-export type Letter = { from: string; at: Date; text: string; during?: boolean };
+/** Письмо, на которое ещё ждут ответа: из какого чата, когда и о чём. */
+export type Letter = {
+  from: string; at: Date; text: string;
+  /** Агент прочитал его посреди своей работы и ответит сам. */
+  during?: boolean;
+  /** Спросившего остановили: ответ снова запустил бы его. */
+  cancelled?: boolean;
+  /** Ход с этим письмом оборвался. Если агент так и не ответит, отправитель узнает почему. */
+  missed?: 'stopped' | 'failed';
+};
 
 /** Чат глазами агента. */
 export type MailChat = { id: string; title: string; agent: string; project: string; same_project: boolean; status: string; last_active: string };

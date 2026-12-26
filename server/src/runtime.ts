@@ -67,6 +67,9 @@ export type ServerEvent =
   | { type: 'delta'; chatId: string; text: string; startedAfterSeq?: number }
   | { type: 'activity'; chatId: string; status: string | null };
 
+/** Ждёт ли отправитель письма ответа: пока оно шло, его могли остановить. */
+const stillAsks = (check?: () => void) => { try { check?.(); return true; } catch { return false; } };
+
 /** Открытая сессия движка для одного чата. */
 type Live = {
   session: EngineSession;
@@ -92,6 +95,8 @@ type Live = {
   said: { seq: number; text: string }[];
   /** Человек уточнил задачу в этом ходе. Ответом тогда считаем всё сказанное: последнее может быть только об уточнении. */
   steered?: boolean;
+  /** Посреди хода пришло письмо другого агента. Последние слова тогда могут быть о нём, и ответом тоже считаем всё сказанное. */
+  joined?: boolean;
   /** Переписку включили или выключили во время работы: инструменты сменятся в новой сессии. */
   restart?: boolean;
 };
@@ -453,10 +458,11 @@ export class Runtime implements MailHost {
     const sent = () => this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat, sender) });
     // Агент отвечает на письмо, которое прочитал посреди работы. На ответ ответа не ждём, и в счёт он не идёт.
     const owed = this.live.get(from)?.letters;
-    const asked = [...(owed ?? [])].filter(([, l]) => l.during && l.from === to).map(([id]) => id);
+    const asked = [...(owed ?? [])].filter(([, l]) => l.during && l.from === to);
     if (asked.length) {
+      if (asked.every(([, l]) => l.cancelled)) throw new Error('the user stopped that chat, it no longer waits for your answer');
       await this.passMail(to, { kind: 'user', text, peer: { ...this.peer(sender, chat), reply: true } }, () => reply(this.mailChat(sender), text, at), check);
-      for (const id of asked) owed!.delete(id);
+      for (const [id] of asked) owed!.delete(id);
       sent();
       return;
     }
@@ -485,20 +491,23 @@ export class Runtime implements MailHost {
   private async passMail(to: string, entry: Entry, text: (during: boolean) => string, check?: () => void, asked?: Letter): Promise<void> {
     const id = asked && randomUUID();
     let live = await this.openForMail(to, check);
-    if (id) live.letters.set(id, asked);
     const target = live.turn && !live.interrupted && this.engineOf(this.chat(to)).canSteer ? live.session.steerTarget : undefined;
     if (target !== undefined && live.session.steer) {
+      const stops = this.stops.get(to);
       const taken = await live.session.steer(target, text(true), []).catch(() => false);
       if (taken) {
-        if (id && live.letters.has(id)) live.letters.set(id, { ...asked, during: true });
+        live.joined = true;
+        // Ход мог закончиться раньше, чем движок подтвердил письмо: тогда ждать ответа уже не от кого.
+        if (id && live.turn) live.letters.set(id, { ...asked, during: true, cancelled: !stillAsks(check) });
         this.store.append(to, entry.kind === 'user' ? { ...entry, delivery: 'steer' } : entry);
         return;
       }
-      // Пока спрашивали движок, один из чатов остановили или закрыли. Новый ход запускать нельзя.
-      if (id && !live.letters.delete(id)) throw new Error('one of these chats has just been stopped or closed');
+      // Пока спрашивали движок, получателя остановили. Новый ход запускать нельзя.
+      if (this.stops.get(to) !== stops) throw new Error('the user has just stopped that chat');
+      if (this.chat(to).archived) throw new HttpError(409, 'chatArchived');
       live = await this.openForMail(to, check);
-      if (id) live.letters.set(id, asked);
     }
+    if (id) live.letters.set(id, asked);
     this.hand(live, this.chat(to), entry, text(false), [], id);
   }
 
@@ -527,7 +536,7 @@ export class Runtime implements MailHost {
       const asked = live.letters.get(id);
       if (!asked) continue;
       live.letters.delete(id);
-      void this.mailReply(asked, chatId, reason);
+      if (!asked.cancelled) void this.mailReply(asked, chatId, reason);
     }
   }
 
@@ -543,7 +552,10 @@ export class Runtime implements MailHost {
     live.interrupted = true;
     this.stops.set(chatId, (this.stops.get(chatId) ?? 0) + 1);
     // Ответы, которых ждал остановленный агент, снова запустили бы его.
-    for (const other of this.live.values()) for (const [id, { from }] of other.letters) if (from === chatId) other.letters.delete(id);
+    for (const other of this.live.values()) for (const [id, l] of other.letters) if (l.from === chatId) {
+      if (l.during) l.cancelled = true; // агент уже прочитал письмо и попробует ответить
+      else other.letters.delete(id);
+    }
     // Письма пока остаются на месте: отправителя могут остановить, а процесс — упасть раньше, чем агент подтвердит «Стоп».
     const asked = [...live.letters.keys()];
     try {
@@ -913,11 +925,11 @@ export class Runtime implements MailHost {
         if (this.live.get(chatId) !== live) return;
         const stopped = !!live.interrupted;
         live.interrupted = false;
-        const { steered, said } = live;
-        const last = steered ? said : said.slice(-1);
+        const { steered, joined, said } = live;
+        const last = steered || joined ? said : said.slice(-1);
         const answer = last.map((e) => e.text).join('\n\n').trim();
         live.said = [];
-        live.steered = false;
+        live.steered = live.joined = false;
         const ok = r.ok || stopped;
         const prior = this.store.get(chatId)?.costUsd;
         const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
@@ -949,10 +961,12 @@ export class Runtime implements MailHost {
           live.session.send(next.text, next.images, next.messageId);
         }
         // Работа закончена. На письма, прочитанные посреди неё, агент уже ответил сам или решил, что ответ не нужен.
-        if (!more) {
-          const read = [...live.letters].filter(([, l]) => l.during).map(([id]) => id);
-          if (stopped || !r.ok) this.dropLetters(chatId, live, stopped ? 'stopped' : 'failed', read);
-          else for (const id of read) live.letters.delete(id);
+        for (const [id, l] of live.letters) {
+          if (!l.during) continue;
+          if (stopped || !r.ok) l.missed ??= stopped ? 'stopped' : 'failed';
+          if (more) continue; // Claude читает позднее письмо следующим ходом
+          if (l.missed) this.dropLetters(chatId, live, l.missed, [id]);
+          else live.letters.delete(id);
         }
         const asked = r.messageId && live.letters.get(r.messageId);
         if (!asked) return;

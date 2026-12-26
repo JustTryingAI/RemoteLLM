@@ -190,6 +190,7 @@ test('a busy agent reads a letter at once and answers by itself, its words to th
   assert.deepEqual([a, c].map((id) => s.session(id).got.length), [2, 2], 'the words to the user are not sent, an answer is not answered');
   assert.deepEqual(s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer ? [[e.text, !!e.peer.reply]] : [])), [['1.8.2', true]]);
   assert.deepEqual(s.left(c), []);
+  assert.deepEqual(s.feed(c).flatMap((e) => (e.kind === 'assistant' && e.peer ? [e.text] : [])), ['1.8.2'], 'both feeds show the answer');
 
   // Ответы в счёт не идут, следующее письмо снова обычное.
   for (let i = 0; i <= MAIL_LIMIT; i++) {
@@ -229,10 +230,10 @@ test('a letter read in the middle: Stop and a failure are told to the sender, a 
 test('the turn ends, or Stop is pressed, while the engine takes a letter', async (t) => {
   const s = await setup(t);
   const [a, b, c] = [s.chat('A'), s.chat('B'), s.chat('C')];
-  let answer!: (taken: boolean) => void;
+  let answer!: (taken: boolean) => void, refuse!: (err: Error) => void;
   const slow = async (id: string) => {
     await s.runtime.send(id, 'work');
-    s.hooks.steer = () => new Promise((resolve) => { answer = resolve; });
+    s.hooks.steer = () => new Promise((resolve, reject) => { answer = resolve; refuse = reject; });
     const sending = s.tool(a, 'send_message', { chat: id, message: 'hello' });
     await s.settle();
     s.hooks.steer = undefined;
@@ -241,7 +242,7 @@ test('the turn ends, or Stop is pressed, while the engine takes a letter', async
   let sending = slow(b);
   await s.settle();
   await s.finish(b, 'to the user');
-  answer(false);
+  refuse(new Error('no active turn to steer')); // Codex отказывает ошибкой
   assert.equal((await sending).isError, false);
   await s.finish(b, 'the answer');
   assert.deepEqual(s.session(a).got.map((text) => text.split('\n\n')[1]), ['the answer'], 'a turn of its own');
@@ -250,8 +251,80 @@ test('the turn ends, or Stop is pressed, while the engine takes a letter', async
   await s.settle();
   await s.runtime.interrupt(c);
   answer(false);
-  assert.match((await sending).text, /^Not delivered: one of these chats has just been stopped or closed/);
+  assert.match((await sending).text, /^Not delivered: the user has just stopped that chat/);
+  await s.settle();
   assert.equal(s.session(c).sent.length, 1, 'no new turn after Stop');
+  assert.equal(s.session(a).got.length, 1, 'and the sender is told once');
+
+  // Движок взял письмо, но ход закончился раньше подтверждения: чат свободен и никому не должен.
+  const d = s.chat('D');
+  sending = slow(d);
+  await s.settle();
+  await s.finish(d, 'to the user');
+  answer(true);
+  await sending;
+  await s.runtime.interrupt(d);
+  await s.settle();
+  assert.equal(s.session(a).got.length, 1);
+});
+
+test('a reply in flight does not start a chat that has been stopped', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(a, 'work');
+  await s.tool(a, 'send_message', { chat: b, message: 'hello' });
+  let answer!: (taken: boolean) => void;
+  s.hooks.steer = () => new Promise((resolve) => { answer = resolve; });
+  await s.finish(b, 'the reply');
+  await s.runtime.interrupt(a);
+  answer(false);
+  await s.settle();
+  assert.equal(s.session(a).sent.length, 1, 'only the message of the user');
+});
+
+test('Stop in the asking chat holds when a busy agent answers later', async (t) => {
+  const s = await setup(t);
+  const [a, b, c] = [s.chat('A'), s.chat('B'), s.chat('C')];
+  for (const id of [a, b, c]) await s.runtime.send(id, 'work');
+  await s.tool(a, 'send_message', { chat: b, message: 'from A' });
+  await s.tool(c, 'send_message', { chat: b, message: 'from C' });
+  await s.runtime.interrupt(a);
+  await s.finish(a, undefined, { ok: false, subtype: 'interrupted' });
+  assert.match((await s.tool(b, 'send_message', { chat: a, message: 'late' })).text, /^Not delivered: the user stopped that chat, it no longer waits/);
+  assert.equal(s.runtime.chat(a).status, 'idle');
+  assert.equal((await s.tool(b, 'send_message', { chat: c, message: 'to C' })).isError, false, 'the other one still waits');
+  await s.runtime.interrupt(b);
+  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
+  assert.deepEqual([a, c].map((id) => s.session(id).got.length), [1, 2], 'one is stopped, the other has its answer: no notice about Stop');
+
+  await s.runtime.send(a, 'go on');
+  await s.runtime.send(b, 'work');
+  await s.tool(a, 'send_message', { chat: b, message: 'again' });
+  assert.equal((await s.tool(b, 'send_message', { chat: a, message: 'now' })).isError, false);
+});
+
+test('a letter that joins the turn of another letter does not replace its reply', async (t) => {
+  const s = await setup(t);
+  const [a, b, c] = [s.chat('A'), s.chat('B'), s.chat('C')];
+  await s.tool(a, 'send_message', { chat: b, message: 'Which build?' });
+  s.session(b).opts.events.entry({ kind: 'assistant', text: 'Build 1.8.2' });
+  await s.tool(c, 'send_message', { chat: b, message: 'And the date?' });
+  await s.tool(b, 'send_message', { chat: c, message: 'Today' });
+  await s.finish(b, 'Answered agent C.');
+  assert.ok(s.session(a).got[0].endsWith('\n\nBuild 1.8.2\n\nAnswered agent C.'), s.session(a).got[0]);
+  assert.ok(s.session(c).got[0].endsWith('\n\nToday'));
+});
+
+test('a failure is told even when the next message of the user has its own turn', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(b, 'work');
+  await s.tool(a, 'send_message', { chat: b, message: 'hello' });
+  await s.runtime.send(b, 'the next one');
+  await s.finish(b, undefined, { ok: false, subtype: 'error' });
+  assert.equal(s.session(a), undefined, 'it may still be answered');
+  await s.finish(b, 'done');
+  assert.deepEqual(s.session(a).got.map((text) => /ended with an error/.test(text)), [true]);
 });
 
 test('an engine that takes no letters in the middle: the agent finishes first, and every reply goes to the one who asked', async (t) => {
