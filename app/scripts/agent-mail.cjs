@@ -69,7 +69,8 @@ const entries = {
   ]),
 }
 
-async function open(browser, width, theme, settings, hash = '#/') {
+/** own — ленты этого прогона: их можно менять, другие ширины идут одновременно. */
+async function open(browser, width, theme, settings, hash = '#/', own = {}) {
   const context = await browser.newContext({ locale: 'ru-RU', viewport: { width, height: 844 }, isMobile: width < 768, hasTouch: true, serviceWorkers: 'block', deviceScaleFactor: 2 })
   const page = await context.newPage(), errors = [], patches = []
   let refuse = false
@@ -88,7 +89,7 @@ async function open(browser, width, theme, settings, hash = '#/') {
     const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
     const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Ответы', codex), c5: chat('c5', 'Длинная лента', codex) }
     if (rest === '/image') return route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') })
-    if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
+    if (id) return route.fulfill({ json: rest === '/entries' ? own[id] ?? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
     return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
   })
   await page.addInitScript(t => { localStorage.setItem('remotellm.token', 'test'); localStorage.setItem('remotellm.theme', t) }, theme)
@@ -192,12 +193,12 @@ async function reloaded(browser, width, theme) {
   const letter = i => i % 3 === 0, long = Array.from({ length: 60 }, (_, i) => `Строка ${i + 1}`).join('\n\n')
   const list = Array.from({ length: 90 }, (_, i) => ({ seq: i + 1, at, kind: 'assistant', text: 'Текст ' + (i + 1), ...(letter(i + 1) ? { peer: from } : {}) }))
   list.push({ seq: 91, at, kind: 'user', text: long, peer: from })
-  entries.c5 = list.slice(0, 60)
-  const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c5'), { page } = p
+  const own = { c5: list.slice(0, 60) }
+  const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c5', own), { page } = p
   const state = () => page.locator('.feed .bubble').evaluateAll(all => ({ empty: all.filter(el => !el.innerText.trim()).length, open: all.filter(el => el.matches('.bubble--peer:not(.bubble--folded)')).map(el => el.querySelector('.prose').innerText.trim()) }))
   await page.locator('.bubble--folded').last().click()
   assert.deepEqual(await state(), { empty: 0, open: ['Текст 60'] })
-  entries.c5 = list.slice(35)
+  own.c5 = list.slice(35)
   await page.getByRole('button', { name: 'Меню чата' }).click()
   await page.locator('.sheet .menu__item', { hasText: 'Обновить чат' }).click()
   await page.locator('.bubble--claude', { hasText: 'Текст 89' }).waitFor()
