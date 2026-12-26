@@ -11,6 +11,7 @@ const entries = [
   { kind: 'user', text: 'Какая версия стоит на стенде?' },
   { kind: 'assistant', text: 'На стенде версия **1.8.2**.\n\n- Клиент собран.\n- Тесты прошли.\n\n```js\nconst a = 1\n```\n\nМожно проверять.' },
   { kind: 'user', text: 'Спасибо!' },
+  { kind: 'user', text: 'Сборка **готова**.\n\nМожно ставить.', peer: { chatId: 'c2', title: 'Сборка', agent: 'Codex' } },
 ].map((e, i) => ({ seq: i + 1, at, ...e }))
 
 async function check(browser, width) {
@@ -32,12 +33,13 @@ async function check(browser, width) {
   const edges = () => page.evaluate(() => {
     const s = getSelection(), [r] = s.getComposedRanges(), at = n => (n instanceof Element ? n : n.parentElement)
     const inside = q => [r.startContainer, r.endContainer].map(n => !!at(n).closest(q))
-    return { mine: inside('.bubble--me'), claude: inside('.bubble--claude .prose'), text: s.toString().replace(/\s+/g, ' ').trim() }
+    return { mine: inside('.bubble--me'), claude: inside('.bubble--claude .prose'), peer: inside('.bubble--peer .prose'), text: s.toString().replace(/\s+/g, ' ').trim() }
   })
-  const input = page.locator('.composer__input'), mine = page.locator('.bubble--me').first(), claude = page.locator('.bubble--claude .prose').first()
+  const input = page.locator('.composer__input'), mine = page.locator('.bubble--me').first(), claude = page.locator('.bubble--claude .prose').first(), peer = page.locator('.bubble--peer .prose').first()
   await claude.waitFor()
   await input.fill('черновик')
-  for (const [name, message, text] of [['mine', mine, /^Какая версия стоит на стенде\?$/], ['claude', claude, /^На стенде версия 1\.8\.2\. Клиент собран\. Тесты прошли\. .*const a = 1 .*Можно проверять\.$/]]) {
+  for (const [name, message, text] of [['mine', mine, /^Какая версия стоит на стенде\?$/], ['claude', claude, /^На стенде версия 1\.8\.2\. Клиент собран\. Тесты прошли\. .*const a = 1 .*Можно проверять\.$/],
+    ['peer', peer, /^Сборка готова\. Можно ставить\.$/]]) {
     const html = await message.innerHTML()
     await message.dblclick({ position: { x: 40, y: 12 } })
     await selectAll()

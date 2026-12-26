@@ -875,6 +875,9 @@ export class Runtime implements MailHost {
         const status = this.store.get(chatId)?.status;
         if (status === 'idle' || status === 'error') this.store.update(chatId, { status: 'working' });
       },
+      messageRead: () => {
+        live.said = [];
+      },
       turnDropped: () => {
         if (this.live.get(chatId) !== live || live.closing) return;
         live.turn = false;
@@ -1050,8 +1053,7 @@ export class Runtime implements MailHost {
     clearTimeout(live.idleTimer);
     // Вместе с сессией оборвались бы и её фоновые задачи.
     const minutes = live.background ? Math.max(BACKGROUND_MAX_MINUTES, this.cfg.idleCloseMinutes) : this.cfg.idleCloseMinutes;
-    const soon = live.reopen || (live.restart && !live.background);
-    live.idleTimer = setTimeout(() => this.close(live), soon ? REOPEN_DELAY_MS : minutes * 60_000);
+    live.idleTimer = setTimeout(() => this.close(live), (live.reopen || live.restart) && !live.background ? REOPEN_DELAY_MS : minutes * 60_000);
     live.idleTimer.unref();
   }
 
