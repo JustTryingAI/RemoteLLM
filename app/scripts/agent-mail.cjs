@@ -34,6 +34,7 @@ const entries = {
     { kind: 'tool_use', toolUseId: 'cut', name: 'mcp__remotellm__send_message', summary: 'Оборванная' },
     { kind: 'system', text: 'Сервер перезапущен' },
     { kind: 'user', text: 'Письмо в очереди', peer: from, delivery: 'queue' },
+    { kind: 'user', text: 'Письмо посреди работы', peer: from, delivery: 'steer' },
     ...['p', 'q'].map(id => ({ kind: 'tool_use', toolUseId: id, name: 'mcp__remotellm__send_message', summary: 'Доставлено ' + id })),
     ...['p', 'q'].map(id => ({ kind: 'assistant', text: 'Письмо ' + id, peer: { chatId: 'gone', title: 'Архивный', agent: 'Codex' } })),
     ...['p', 'q'].map(id => ({ kind: 'tool_result', toolUseId: id, isError: false, preview: 'Delivered' })),
@@ -143,11 +144,13 @@ async function failures(browser, width, theme) {
   for (const group of await groups.all()) if (await group.getAttribute('aria-expanded') !== 'true') await group.click()
   const text = await page.locator('.feed').innerText()
   assert.deepEqual(['Оборванная', 'Отказ', 'Доставлено'].map(s => text.includes(s)), [true, true, false])
-  assert.equal(await page.locator('a.peer').count(), 1, 'архивный чат не открыть, подпись без ссылки')
+  assert.equal(await page.locator('a.peer').count(), 2, 'архивный чат не открыть, подпись без ссылки')
   assert.equal(await page.locator('.peer', { hasText: 'Архивный' }).count(), 2)
   // Письмо ждало очереди: пометка стоит прямо над ним, как у сообщения человека.
   assert.deepEqual(await page.locator('.feed__delivery').allTextContents(), ['Отправлено в очередь'])
   assert.equal(await page.locator('.feed__delivery + .message-line--me .bubble--peer', { hasText: 'Письмо в очереди' }).count(), 1)
+  assert.equal(await page.locator('.message-line--me .bubble--peer', { hasText: 'Письмо посреди работы' }).count(), 1)
+  assert.equal(await page.locator('.feed__delivery', { hasText: 'Уточнение' }).count(), 0, 'письмо агента — не уточнение человека')
   assert.equal(await page.getByRole('button', { name: 'Повторить задачу' }).count(), 0, 'письмо агента не повторяем от имени человека')
   assert.deepEqual(p.errors, [])
   await p.close()

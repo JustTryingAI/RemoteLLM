@@ -17,7 +17,8 @@ import { Media } from '../src/media.js';
 import { Runtime } from '../src/runtime.js';
 import { Store, type StoredEntry } from '../src/store.js';
 
-type Session = { opts: SessionOptions; sent: { text: string; messageId?: string }[]; interrupted: number; closed: boolean; crash(err: Error): void };
+/** sent — что ждёт своего хода, got — всё, что агент получил, по порядку: и своим ходом, и посреди работы. */
+type Session = { opts: SessionOptions; sent: { text: string; messageId?: string }[]; got: string[]; interrupted: number; closed: boolean; crash(err: Error): void };
 
 /**
  * Часы теста: Date показывает заданное время, таймеры идут как обычно.
@@ -37,6 +38,8 @@ function fakeClock(t: TestContext, start: number): (time: number) => void {
   return (time) => { now = time; };
 }
 
+const isLetter = (text: string) => text.startsWith('[RemoteLLM]');
+
 /** Runtime с подставным движком: ход начинается отправкой и заканчивается вызовом finish. */
 async function setup(t: TestContext, enabled = true) {
   const dir = mkdtempSync(join(tmpdir(), 'remote-mail-'));
@@ -47,20 +50,26 @@ async function setup(t: TestContext, enabled = true) {
   config.engine = 'mail-fixture';
   config.defaultPermissionMode = 'default';
   const sessions = new Map<string, Session>();
-  /** Как долго закрывается процесс и что происходит, пока он останавливается. */
-  const hooks: { closeMs?: number; interrupt?: () => Promise<void> } = {};
+  /** Как долго закрывается процесс, что происходит, пока он останавливается, и берёт ли движок письма посреди работы. */
+  const hooks: { closeMs?: number; interrupt?: () => Promise<void>; steer?: () => Promise<boolean>; ownTurnsOnly?: boolean } = {};
   ENGINES[config.engine] = () => ({
     id: 'mail-fixture', displayName: 'Fixture', agentName: 'Fixture', models: async () => [], permissionModes: ['default'], canSteer: true,
     start(opts) {
       let close!: () => void, crash!: (err: Error) => void;
       const done = new Promise<void>((resolve, reject) => { close = resolve; crash = reject; });
-      const session: Session = { opts, sent: [], interrupted: 0, closed: false, crash };
+      const session: Session = { opts, sent: [], got: [], interrupted: 0, closed: false, crash };
       sessions.set(opts.chatId!, session);
       return {
         done,
-        steerTarget: 'turn', async steer() { return true; },
+        steerTarget: 'turn',
+        async steer(_target, text) {
+          if (hooks.ownTurnsOnly && isLetter(text)) return false;
+          if (hooks.steer && !await hooks.steer()) return false;
+          session.got.push(text);
+          return true;
+        },
         close() { session.closed = true; if (hooks.closeMs) setTimeout(close, hooks.closeMs); else close(); },
-        send(text, _images, messageId) { session.sent.push({ text, messageId }); },
+        send(text, _images, messageId) { session.sent.push({ text, messageId }); session.got.push(text); },
         async interrupt() { session.interrupted++; await hooks.interrupt?.(); },
         async setPermissionMode() {}, async setModel() {}, async setEffort() {},
       };
@@ -161,8 +170,93 @@ test('a message reaches the agent, both feeds show it, the final reply comes bac
   assert.deepEqual([s.runtime.chat(near).status, s.runtime.chat(near).asks, s.runtime.chat(near).unread, s.runtime.chat(near).lastPreview], ['idle', false, true, 'Which one?'], 'the mark changes nothing else');
 });
 
-test('a busy agent finishes first, and every reply goes to the one who asked', async (t) => {
+test('a busy agent reads a letter at once and answers by itself, its words to the user stay with the user', async (t) => {
   const s = await setup(t);
+  const [a, c] = [s.chat('A'), s.chat('C')];
+  await s.runtime.send(c, 'from the user');
+  await s.runtime.send(a, 'a long task');
+  await s.tool(a, 'send_message', { chat: c, message: 'Which build?' });
+  const got = s.session(c).got.at(-1)!;
+  assert.equal(s.session(c).sent.length, 1, 'no turn of its own');
+  assert.ok(got.includes('in the middle of your work') && got.includes(`send_message with chat id ${a} `) && got.endsWith('\n\nWhich build?'), got);
+  assert.doesNotMatch(got, /sends your final reply back/);
+  assert.deepEqual(s.feed(c).flatMap((e) => (e.kind === 'user' ? [e.delivery] : [])), [undefined, 'steer']);
+
+  assert.equal((await s.tool(c, 'send_message', { chat: a, message: '1.8.2' })).isError, false);
+  assert.match(s.session(a).got.at(-1)!, /^\[RemoteLLM\] Reply to your message .*\n\n1\.8\.2$/, 'and the answer comes in the middle of the work too');
+  assert.equal(s.session(a).sent.length, 1);
+  await s.finish(c, 'PRIVATE');
+  await s.finish(a, 'done');
+  assert.deepEqual([a, c].map((id) => s.session(id).got.length), [2, 2], 'the words to the user are not sent, an answer is not answered');
+  assert.deepEqual(s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer ? [[e.text, !!e.peer.reply]] : [])), [['1.8.2', true]]);
+  assert.deepEqual(s.left(c), []);
+
+  // Ответы в счёт не идут, следующее письмо снова обычное.
+  for (let i = 0; i <= MAIL_LIMIT; i++) {
+    await s.runtime.send(c, 'from the user');
+    await s.tool(a, 'send_message', { chat: c, message: `${i}` });
+    await s.runtime.send(a, 'go on');
+    assert.equal((await s.tool(c, 'send_message', { chat: a, message: 'yes' })).isError, false);
+    await s.finish(c, 'done');
+  }
+  assert.equal((await s.tool(c, 'send_message', { chat: a, message: 'my own question' })).isError, false);
+  assert.match(s.session(a).got.at(-1)!, /^\[RemoteLLM\] Message from the agent/);
+});
+
+test('in a turn of its own a message to the same agent does not replace the final reply', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.tool(a, 'send_message', { chat: b, message: 'Which build?' });
+  await s.tool(b, 'send_message', { chat: a, message: 'On which stand?' });
+  await s.finish(b, '1.8.2 on both');
+  assert.deepEqual(s.session(a).got.map((text) => [/^\[RemoteLLM\] (Message|Reply)/.exec(text)![1], text.split('\n\n')[1]]), [['Message', 'On which stand?'], ['Reply', '1.8.2 on both']]);
+});
+
+test('a letter read in the middle: Stop and a failure are told to the sender, a finished work is not', async (t) => {
+  const s = await setup(t);
+  const a = s.chat('A');
+  const busy = async (title: string) => { const id = s.chat(title); await s.runtime.send(id, 'work'); await s.tool(a, 'send_message', { chat: id, message: 'hello' }); return id; };
+  await s.finish(await busy('Done'), 'to the user');
+  assert.equal(s.session(a), undefined);
+  const stopped = await busy('Stopped');
+  const ack = s.runtime.interrupt(stopped);
+  await s.finish(stopped, undefined, { ok: false, subtype: 'interrupted' }); // итог бывает раньше подтверждения
+  await ack;
+  await s.finish(await busy('Failed'), undefined, { ok: false, subtype: 'error' });
+  assert.deepEqual(s.session(a).got.map((text) => /Stop was pressed|ended with an error/.exec(text)?.[0]), ['Stop was pressed', 'ended with an error']);
+});
+
+test('the turn ends, or Stop is pressed, while the engine takes a letter', async (t) => {
+  const s = await setup(t);
+  const [a, b, c] = [s.chat('A'), s.chat('B'), s.chat('C')];
+  let answer!: (taken: boolean) => void;
+  const slow = async (id: string) => {
+    await s.runtime.send(id, 'work');
+    s.hooks.steer = () => new Promise((resolve) => { answer = resolve; });
+    const sending = s.tool(a, 'send_message', { chat: id, message: 'hello' });
+    await s.settle();
+    s.hooks.steer = undefined;
+    return sending;
+  };
+  let sending = slow(b);
+  await s.settle();
+  await s.finish(b, 'to the user');
+  answer(false);
+  assert.equal((await sending).isError, false);
+  await s.finish(b, 'the answer');
+  assert.deepEqual(s.session(a).got.map((text) => text.split('\n\n')[1]), ['the answer'], 'a turn of its own');
+
+  sending = slow(c);
+  await s.settle();
+  await s.runtime.interrupt(c);
+  answer(false);
+  assert.match((await sending).text, /^Not delivered: one of these chats has just been stopped or closed/);
+  assert.equal(s.session(c).sent.length, 1, 'no new turn after Stop');
+});
+
+test('an engine that takes no letters in the middle: the agent finishes first, and every reply goes to the one who asked', async (t) => {
+  const s = await setup(t);
+  s.hooks.ownTurnsOnly = true;
   const [a, b, c] = [s.chat('A'), s.chat('B'), s.chat('C')];
   await s.runtime.send(c, 'from the user');
   await s.tool(a, 'send_message', { chat: c, message: 'from A' });
@@ -183,13 +277,13 @@ test('the sender learns that there will be no reply: Stop, a failure, silence, a
   const a = s.chat('A');
   const chats: string[] = [];
   const ask = async (title: string) => { const id = s.chat(title); chats.push(id); await s.tool(a, 'send_message', { chat: id, message: 'hello' }); return id; };
-  const last = () => s.session(a).sent.at(-1)!.text;
+  const last = () => s.session(a).got.at(-1)!;
 
   const stopped = await ask('Stopped');
   await s.runtime.interrupt(stopped);
   await s.finish(stopped, 'half', { ok: false, subtype: 'interrupted' });
   assert.match(last(), /no reply .*"Stopped".*Stop was pressed in that chat\./);
-  assert.equal(s.session(a).sent.length, 1, 'once');
+  assert.equal(s.session(a).got.length, 1, 'once');
   await s.finish(await ask('Failed'), 'half', { ok: false, subtype: 'error' });
   assert.match(last(), /its turn ended with an error\.$/);
   await s.finish(await ask('Silent'));
@@ -212,7 +306,7 @@ test('an agent cannot write without end: after the limit it waits for a word fro
     assert.equal(refused.isError, true);
     assert.match(refused.text, new RegExp(`^Not delivered: the limit of ${MAIL_LIMIT} messages to other agents`));
   }
-  assert.equal(s.session(b).sent.length, MAIL_LIMIT, 'an undelivered letter does not count, a refused one is not delivered');
+  assert.equal(s.session(b).got.length, MAIL_LIMIT, 'an undelivered letter does not count, a refused one is not delivered');
   const notes = () => s.feed(a).filter((e) => e.kind === 'system' && e.text.includes(`sent ${MAIL_LIMIT} messages`)).length;
   assert.equal(notes(), 1, 'the user is told once');
 
@@ -227,6 +321,7 @@ test('an agent cannot write without end: after the limit it waits for a word fro
 
 test('a busy agent that reads a message an hour later sees when it was written and which letter it is about', async (t) => {
   const s = await setup(t);
+  s.hooks.ownTurnsOnly = true;
   const clock = (h: number, m: number) => new Date(2026, 11, 26, h, m).getTime();
   const setTime = fakeClock(t, clock(12, 5));
   const [a, b] = [s.chat('Coordinator'), s.chat('Helper')];
@@ -363,7 +458,7 @@ test('a clarification in the middle loses nothing: the sender gets the answers b
   assert.ok(s.session(a).sent[0].text.endsWith('\n\nBuild 1.8.2\n\nBuilt today'));
   await s.tool(a, 'send_message', { chat: b, message: 'again' });
   await s.finish(b);
-  assert.match(s.session(a).sent.at(-1)!.text, /without a text reply/, 'an old answer is never sent again');
+  assert.match(s.session(a).got.at(-1)!, /without a text reply/, 'an old answer is never sent again');
 });
 
 test('what was said before the agent took the letter is not a reply to it', async (t) => {
@@ -432,6 +527,7 @@ test('a letter sent right after Stop is not delivered', async (t) => {
 
 test('a question to the user keeps waiting for the user while the agent answers another one', async (t) => {
   const s = await setup(t);
+  s.hooks.ownTurnsOnly = true;
   const [a, b] = [s.chat('A'), s.chat('B')];
   const asks = () => !!s.runtime.chat(b).asks;
   const ask = (message: string) => s.tool(a, 'send_message', { chat: b, message });
@@ -542,13 +638,13 @@ test('a crash is reported as a failure, even when it answers Stop', async (t) =>
   await s.tool(a, 'send_message', { chat: b, message: 'one' });
   s.session(b).crash(new Error('exited'));
   await s.settle();
-  assert.match(s.session(a).sent.at(-1)!.text, /ended with an error\.$/);
+  assert.match(s.session(a).got.at(-1)!, /ended with an error\.$/);
   await s.tool(a, 'send_message', { chat: b, message: 'two' });
   s.hooks.interrupt = async () => { throw new Error('Query closed before response received'); };
   await assert.rejects(s.runtime.interrupt(b), /Query closed/);
   await s.settle();
-  assert.equal(s.session(a).sent.length, 2, 'told once');
-  assert.match(s.session(a).sent.at(-1)!.text, /Stop was pressed in that chat\./);
+  assert.equal(s.session(a).got.length, 2, 'told once');
+  assert.match(s.session(a).got.at(-1)!, /Stop was pressed in that chat\./);
 });
 
 test('nothing starts while the server is stopping', async (t) => {
@@ -639,7 +735,7 @@ function claude() {
 }
 
 /** Настоящие Runtime и ClaudeSession, вместо Claude Code — события его SDK. */
-async function letterToClaude(t: TestContext, script: (step: { init(woken?: boolean): void; fold(): void; later(): Promise<unknown>; say(text: string): void; tool(): void; result(woken?: boolean): void; empty(): void; idle(): void; steer(text: string): Promise<void>; send(text: string): Promise<void>; letter(): Promise<void>; stopSender(): Promise<unknown> }) => Promise<void>) {
+async function letterToClaude(t: TestContext, script: (step: { init(woken?: boolean): void; fold(): void; later(): Promise<unknown>; say(text: string): void; tool(): void; result(woken?: boolean): void; empty(): void; idle(): void; steer(text: string): Promise<void>; send(text: string): Promise<void>; letter(): Promise<void>; answer(text: string): Promise<void>; stopSender(): Promise<unknown> }) => Promise<void>, during = false) {
   const s = await setup(t);
   const [a, b] = [s.chat('A'), s.chat('B')];
   const sdk = sdkQueue();
@@ -650,6 +746,8 @@ async function letterToClaude(t: TestContext, script: (step: { init(woken?: bool
     opts, costBefore: 0, inTurn: false, acted: false, unanswered: false, steerTarget: 'first', queue: [], steers: [],
     done: new Promise<void>(() => {}), close() {}, input: { push: sdk.push, close() {} },
     q: { getContextUsage: () => Promise.reject(new Error('no process')) },
+    // Эти случаи — о письме со своим ходом. Письмо посреди работы проверено отдельно.
+    ...(during ? {} : { steer: async (target: string, text: string, images: []) => !isLetter(text) && ClaudeSession.prototype.steer.call(session, target, text, images) }),
   }));
   const feed = (msg: object) => (session as unknown as { handle(m: object): void }).handle(msg);
   const result = (extra: object = {}) => feed({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1, total_cost_usd: 0, ...sdk.result(), ...extra });
@@ -666,12 +764,13 @@ async function letterToClaude(t: TestContext, script: (step: { init(woken?: bool
     steer: (text) => s.runtime.send(b, text, [], session.steerTarget),
     send: (text) => s.runtime.send(b, text),
     letter: () => s.runtime.mailSend(a, b, 'which build?'),
+    answer: (text) => s.runtime.mailSend(b, a, text),
     stopSender: () => s.runtime.interrupt(a),
   });
   await s.settle();
   const { asks, unread } = s.runtime.chat(b);
   const got = s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer?.reply ? [e.text] : e.kind === 'system' ? ['no reply'] : []));
-  assert.deepEqual(s.left(b).map((e) => e.texts.join('\n\n')), got.filter((text) => text !== 'no reply'), 'marked is exactly what the sender got');
+  if (!during) assert.deepEqual(s.left(b).map((e) => e.texts.join('\n\n')), got.filter((text) => text !== 'no reply'), 'marked is exactly what the sender got');
   return { got, marked: !!asks && unread };
 }
 
@@ -729,6 +828,25 @@ test('Claude: what the sender of a letter gets when the user clarifies the task'
     }, ['Build 1.8.2']],
   ];
   await Promise.all(cases.map(async ([name, script, expected]) => assert.deepEqual((await letterToClaude(t, script)).got, expected, name)));
+});
+
+test('Claude: a letter read in the middle of the work is answered by the agent itself, the words to the user stay here', async (t) => {
+  const cases: [string, Parameters<typeof letterToClaude>[1], string[]][] = [
+    ['read and answered in the same turn', async (b) => {
+      await b.send('salaries?'); b.init(); b.tool(); await b.letter(); b.fold(); await b.answer('Build 1.8.2'); b.say('PRIVATE'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['read after the last word of the turn, answered in the next one', async (b) => {
+      await b.send('salaries?'); b.init(); b.say('PRIVATE'); await b.letter(); b.result(); b.init(); await b.answer('Build 1.8.2'); b.say('PRIVATE too'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+    ['needs no answer', async (b) => {
+      await b.send('salaries?'); b.init(); await b.letter(); b.fold(); b.say('PRIVATE'); b.result(); b.idle();
+    }, []],
+    ['the next letter to a free agent has a turn of its own again', async (b) => {
+      await b.send('salaries?'); b.init(); await b.letter(); b.fold(); b.say('PRIVATE'); b.result(); b.idle();
+      await b.letter(); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();
+    }, ['Build 1.8.2']],
+  ];
+  await Promise.all(cases.map(async ([name, script, expected]) => assert.deepEqual((await letterToClaude(t, script, true)).got, expected, name)));
 });
 
 test('Claude: a question to the user who has joined is marked, even when the sender no longer waits', async (t) => {

@@ -547,7 +547,7 @@ export function Feed(props: {
               </div>
             ) : (
               <>
-                {item.entry.delivery && (
+                {item.entry.delivery && !(item.entry.peer && item.entry.delivery === 'steer') && (
                   <span class="feed__delivery">
                     {item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue')}
                   </span>
