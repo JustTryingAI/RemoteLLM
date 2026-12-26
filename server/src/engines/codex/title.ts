@@ -21,10 +21,13 @@ export async function chatTitle(run: Launch, cwd: string, text: string): Promise
   const timer = setTimeout(end, 30_000);
   try {
     await rpc.initialize();
+    // Пустой mcp_servers Codex складывает с настройками человека, поэтому выключаем каждый сервер по имени.
+    const { config } = await rpc.call<{ config: { mcp_servers?: Record<string, unknown> } }>('config/read', { cwd });
+    const servers = Object.keys(config.mcp_servers ?? {}).map((name) => [name, { enabled: false }]);
     const { thread } = await rpc.call<{ thread: { id: string } }>('thread/start', {
       cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never',
       baseInstructions: 'You name chats. Reply with the title only.',
-      config: { 'features.hooks': false, project_doc_max_bytes: 0, mcp_servers: {} },
+      config: { 'features.hooks': false, project_doc_max_bytes: 0, mcp_servers: Object.fromEntries(servers) },
     });
     await rpc.call('turn/start', {
       threadId: thread.id, effort: 'low',

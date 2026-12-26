@@ -663,7 +663,9 @@ export class Runtime {
 
   /** Название по смыслу придумывает сам агент, пока отвечает. Не вышло — остаются первые слова. */
   private async nameChat(session: EngineSession, chatId: string, before: string, text: string): Promise<void> {
-    const title = oneLine((await session.title?.(text.slice(0, 4000)).catch(() => undefined)) ?? '');
+    const answer: unknown = await session.title?.(text.slice(0, 4000)).catch(() => undefined);
+    // Модель может ответить не строкой, особенно своя модель в Codex.
+    const title = typeof answer === 'string' ? oneLine(answer) : '';
     // Пока агент думал, человек мог назвать чат сам.
     if (title && this.store.get(chatId)?.title === before) this.store.update(chatId, { title });
   }

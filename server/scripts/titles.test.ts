@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test, { type TestContext } from 'node:test';
 import { loadConfig } from '../src/config.js';
+import type { EngineContext, SessionOptions } from '../src/engine.js';
 import { ClaudeSession } from '../src/engines/claude/index.js';
+import { CodexEngine } from '../src/engines/codex/index.js';
 import { chatTitle } from '../src/engines/codex/title.js';
 import { ENGINES } from '../src/engines/index.js';
 import { Media } from '../src/media.js';
@@ -76,7 +78,7 @@ test('a name given by the person is never replaced', async (t) => {
 });
 
 test('no name, an error or an older engine: the first words stay', async (t) => {
-  for (const title of [async () => undefined, async () => '  ', async () => { throw new Error('no'); }, undefined]) {
+  for (const title of [async () => undefined, async () => '  ', async () => 5 as unknown as string, async () => { throw new Error('no'); }, undefined]) {
     const s = setup(t, title);
     const id = s.chat();
     await s.runtime.send(id, 'да');
@@ -108,8 +110,8 @@ function codex(answer?: string) {
         const m = JSON.parse(line) as { id?: number; method: string; params: Record<string, unknown> };
         sent.push(m);
         if (m.id === undefined) continue;
-        say({ id: m.id, result: m.method === 'thread/start' ? { thread: { id: 'tmp' } } : {} });
-        if (m.method !== 'turn/start') continue;
+        say({ id: m.id, result: m.method === 'thread/start' ? { thread: { id: 'tmp' } } : m.method === 'config/read' ? { config: { mcp_servers: { figma: { url: 'x' }, 'my-server': { command: 'y' } } } } : {} });
+        if (m.method !== 'turn/start' || answer === 'silence') continue;
         if (answer === undefined) return exit();
         say({ method: 'item/completed', params: { threadId: 'tmp', item: { type: 'agentMessage', text: answer } } });
         say({ method: 'turn/completed', params: { threadId: 'tmp', turn: { id: 'x', status: 'completed' } } });
@@ -124,9 +126,25 @@ test('Codex: the name is asked in a temporary read-only chat without instruction
   const c = codex('{"title":"Баг 44: не виден ответ"}');
   assert.equal(await chatTitle(c.run, process.cwd(), 'resume\nбаг 44'), 'Баг 44: не виден ответ');
   const start = c.sent.find((m) => m.method === 'thread/start')!.params;
-  assert.deepEqual([start.ephemeral, start.sandbox, start.approvalPolicy, start.config], [true, 'read-only', 'never', { 'features.hooks': false, project_doc_max_bytes: 0, mcp_servers: {} }]);
+  assert.deepEqual([start.ephemeral, start.sandbox, start.approvalPolicy, start.config], [true, 'read-only', 'never', { 'features.hooks': false, project_doc_max_bytes: 0, mcp_servers: { figma: { enabled: false }, 'my-server': { enabled: false } } }]);
   assert.match(JSON.stringify(c.sent.find((m) => m.method === 'turn/start')!.params.input), /<message>\\nresume\\nбаг 44\\n<\/message>/);
   assert.equal(c.state.closed, true, 'the process does not stay');
+});
+
+test('Codex: a chat asks for its name itself, and does not wait for a silent model longer than 30 seconds', async (t) => {
+  const ask = (c: ReturnType<typeof codex>) => {
+    const engine = new CodexEngine({} as EngineContext, c.run);
+    return (engine.start({ cwd: process.cwd(), sessionId: 's', resume: false, permissionMode: 'default', events: { log() {} } } as unknown as SessionOptions)).title!('Проверь оплату');
+  };
+  assert.equal(await ask(codex('{"title":"Проверка оплаты"}')), 'Проверка оплаты');
+  const c = codex('silence');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const title = chatTitle(c.run, process.cwd(), 'текст');
+  while (!c.sent.some((m) => m.method === 'turn/start')) await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  assert.equal(await title, undefined);
+  assert.equal(c.state.closed, true);
 });
 
 test('Codex: a process that dies gives no name', async () => {
