@@ -708,8 +708,12 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           class="scroll"
           ref={scrollRef}
           onClickCapture={event => {
-            if ((event.target as Element).closest('.block-toggle[aria-expanded="false"], .peer__fold[aria-expanded="false"]')) {
+            const target = event.target as Element;
+            if (target.closest('.block-toggle[aria-expanded="false"]')) pauseFollow();
+            if (target.closest('.peer__fold[aria-expanded="false"]')) {
               pauseFollow();
+              // Письмо может уместиться на экране целиком: тогда паузу снимаем.
+              requestAnimationFrame(onScroll);
             }
           }}
           onScroll={onScroll}

@@ -227,6 +227,11 @@ async function messages(browser, width, theme) {
   await peers.nth(1).click({ position: { x: 40, y: 12 } })
   assert.equal(await peers.locator('.prose').count(), 1)
   assert.ok(await peers.nth(1).locator('.peer__fold').evaluate(el => el === document.activeElement && el.offsetWidth >= 44 && el.offsetHeight >= 44))
+  await page.waitForTimeout(100)
+  if (width >= 390) {
+    assert.ok(await page.locator('.chat-body .scroll').evaluate(el => el.scrollHeight <= el.clientHeight), 'вся лента на экране')
+    assert.equal(await page.locator('.jump').count(), 0, 'листать некуда: кнопки «К последнему сообщению» нет')
+  }
   await page.keyboard.press('Enter')
   assert.equal(await peers.locator('.prose').count(), 0)
   assert.equal(new URL(page.url()).hash, '#/chat/c1', 'свёрнутая подпись чат не открывает')
