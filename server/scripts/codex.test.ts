@@ -43,7 +43,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   const ids: string[] = [];
   const targetsAtStart: (string | undefined)[] = [];
   const contexts: Parameters<SessionEvents['context']>[0][] = [];
-  const counts = { turnStart: 0, messageRead: 0 };
+  const counts = { turnStart: 0, messageRead: 0, steerRead: 0 };
   const s = p.engine.start({
     cwd: process.cwd(), sessionId: 'old', resume, fullAuto, fullAccess, permissionMode: 'default', effort: 'medium',
     events: {
@@ -53,7 +53,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
       ask: ask ?? (async () => ({ decision: 'deny', always: false })),
       activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
-      turnStart() { counts.turnStart++; }, messageRead() { counts.messageRead++; }, turnDropped() {}, background() {},
+      turnStart() { counts.turnStart++; }, messageRead() { counts.messageRead++; }, steerRead() { counts.steerRead++; }, turnDropped() {}, background() {},
     },
   });
   t.after(() => s.close(0));
@@ -613,7 +613,7 @@ test('«Стоп» и отказ начать ход по письму: итог
   assert.deepEqual(kinds(p), ['system', 'user']);
 });
 
-test('Codex сообщает, когда берётся за наше сообщение, но не за уточнение', timeout, async t => {
+test('Codex сообщает, когда берётся за наше сообщение и когда читает уточнение', timeout, async t => {
   const p = await behindOutside(t);
   p.send({ id: p.m.id, result: { turn: { id: 'x' } } });
   p.say('x');
@@ -624,10 +624,12 @@ test('Codex сообщает, когда берётся за наше сообщ
   assert.equal(await accepted, true);
   assert.equal(p.counts.messageRead, 0);
   p.event('item/completed', userMessage('x', 'mine', p.m.params.clientUserMessageId));
+  await until(() => p.counts.messageRead === 1);
+  assert.equal(p.counts.steerRead, 0, 'взято, но не прочитано');
   p.event('item/completed', userMessage('x', 'clarify', steer.params.clientUserMessageId));
   p.end('x');
   await until(() => p.ends.length === 1);
-  assert.equal(p.counts.messageRead, 1);
+  assert.deepEqual([p.counts.messageRead, p.counts.steerRead], [1, 1]);
   assert.equal(p.history.length, 3, 'своих сообщений в ленте второй раз нет');
 });
 

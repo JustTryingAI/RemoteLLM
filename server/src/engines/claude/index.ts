@@ -184,6 +184,9 @@ export class ClaudeSession implements EngineSession {
   private answering?: string;
   /** Уточнения, которых Claude ещё не прочитал. */
   private steers: UUID[] = [];
+  /** Инструменты текущего шага без итога и пишет ли Claude ещё сам шаг: итог первого вызова бывает раньше второго вызова. */
+  private tools?: Set<string>;
+  private writing?: boolean;
   /** Итог хода с уточнениями: ждём, остановится Claude или начнёт по ним новый ход. */
   private ending?: TurnResult;
   private endingTimer?: NodeJS.Timeout;
@@ -366,6 +369,13 @@ export class ClaudeSession implements EngineSession {
     else this.opts.events.turnDropped();
   }
 
+  /** Шаг дописан, итоги всех его инструментов готовы: вместе с ними Claude получит и уточнения. */
+  private stepOver(): void {
+    if (this.writing || this.tools?.size !== 0) return;
+    this.tools = undefined;
+    this.opts.events.steerRead?.();
+  }
+
   private handle(msg: SDKMessage): void {
     const ev = this.opts.events;
     switch (msg.type) {
@@ -380,7 +390,10 @@ export class ClaudeSession implements EngineSession {
           });
           // init приходит в начале каждого хода, в том числе когда агента разбудила фоновая задача.
           this.inTurn = true;
+          this.tools = undefined;
+          this.writing = false;
           ev.turnStart();
+          ev.steerRead?.();
         } else if (msg.subtype === 'background_tasks_changed') {
           // ambient — служебные наблюдатели, а не работа.
           ev.background(msg.tasks.filter((task) => !task.ambient).length);
@@ -405,6 +418,11 @@ export class ClaudeSession implements EngineSession {
         this.acted = true;
         const e = msg.event;
         if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') ev.delta(e.delta.text);
+        if (e.type === 'message_start') this.writing = true;
+        if (e.type === 'message_stop') {
+          this.writing = false;
+          this.stepOver();
+        }
         return;
       }
 
@@ -415,14 +433,21 @@ export class ClaudeSession implements EngineSession {
         if (model && model !== '<synthetic>') ev.model(model);
         // Поля narration_block_indexes в типах SDK 0.3.355 нет.
         const { narration_block_indexes: narration } = msg as { narration_block_indexes?: number[] };
-        for (const e of assistantEntries(msg.message.content, narration)) ev.entry(e);
+        for (const e of assistantEntries(msg.message.content, narration)) {
+          if (e.kind === 'tool_use') (this.tools ??= new Set()).add(e.toolUseId);
+          ev.entry(e);
+        }
         this.refreshContextMidTurn();
         return;
       }
 
       case 'user':
         if (msg.parent_tool_use_id) return;
-        for (const e of toolResultEntries(msg.message.content, this.saveImage)) ev.entry(e);
+        for (const e of toolResultEntries(msg.message.content, this.saveImage)) {
+          ev.entry(e);
+          if (e.kind === 'tool_result') this.tools?.delete(e.toolUseId);
+          this.stepOver();
+        }
         return;
 
       case 'result': {

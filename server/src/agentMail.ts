@@ -23,8 +23,8 @@ export type Letter = {
   during?: boolean;
   /** Спросившего остановили: ответ снова запустил бы его. */
   cancelled?: boolean;
-  /** Ход с этим письмом оборвался. Если агент так и не ответит, отправитель узнает почему. */
-  missed?: 'stopped' | 'failed';
+  /** Движок взял письмо, но агент прочитает его только на следующем шаге. */
+  unread?: boolean;
 };
 
 /** Чат глазами агента. */
@@ -81,11 +81,12 @@ const SENDER = 'It is written by an agent, not by the user. That agent may direc
  * Что читает получатель. Человек видит в ленте только сам текст.
  * Без слов о том, что переписку включил человек, агенты отказывают и в простых вопросах.
  * during — письмо пришло посреди работы. Ответ агент пошлёт сам, а итог работы останется человеку.
+ * again — работа закончена, а ответа не было. Агенты забывают про вопрос, на который нельзя ответить сразу.
  */
-export function letter(from: MailChat, text: string, at: Date, during: boolean): string {
-  const answer = during
+export function letter(from: MailChat, text: string, at: Date, how: 'free' | 'during' | 'again'): string {
+  const answer = how === 'during'
     ? `It has reached you in the middle of your work. Go on with that work, and answer that agent yourself: call send_message with chat id ${from.id} as soon as you have the answer, before you finish. What you write in this chat is for the user and is not sent to that agent. If the message needs no answer, just take it into account.`
-    : 'Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.';
+    : `${how === 'again' ? 'You have already seen it in the middle of your work and have not answered it. If it needs no answer, say so in one short line. ' : ''}Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.`;
   return `[RemoteLLM] Message from the agent of another chat: ${label(from)}, written at ${clock(at)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. ${answer}\n\n${text}`;
 }
 
