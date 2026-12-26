@@ -7,7 +7,8 @@ import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
-import { useAgent, useApp } from '../store';
+import type { Outgoing } from '../outbox';
+import { actions, useAgent, useApp } from '../store';
 import type { StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
@@ -102,6 +103,36 @@ function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boo
       </button>
       <span role="status" class={failed ? 'copy-error' : 'sr-only'}>{feedback}</span>
     </div>
+  );
+}
+
+/** Сообщение ждало связи: рядом с ним время, когда его написали, а здесь — когда дошло. */
+function lateLabel(sentAt: string, at: string): string {
+  const time = clock.format(Date.parse(at));
+  return dayLabel(sentAt) === dayLabel(at) ? t('feed.deliveredAt', { time }) : t('feed.writtenDelivered', { day: dayLabel(sentAt).toLowerCase(), time });
+}
+
+/** Своё сообщение, которое компьютер ещё не подтвердил. */
+function OutgoingMessage({ message: m, onTakeBack }: { message: Outgoing; onTakeBack?: (message: Outgoing) => void }) {
+  const online = useApp((s) => s.conn === 'online');
+  return (
+    <>
+      {m.state === 'waiting' && <span class="feed__delivery">{m.error ? t('feed.waitingFor', { error: m.error }) : t(online ? 'feed.waitingTurn' : 'feed.waiting')}</span>}
+      {m.state === 'failed' && <span class="feed__delivery feed__delivery--failed" role="alert">{t('feed.notSent', { error: m.error ?? '' })}</span>}
+      <ImageStrip items={m.images.map((i) => ({ url: `data:${i.mediaType};base64,${i.data}`, alt: t('attachments.defaultName') }))} align="end" />
+      {m.text && (
+        <div class="message-line message-line--me">
+          <div class={`bubble bubble--me${m.state === 'sending' ? '' : ' bubble--waiting'}`}>{userText(m.text)}</div>
+          <MessageTools mine text={m.text} at={new Date(m.at).toISOString()} />
+        </div>
+      )}
+      {m.state === 'failed' && (
+        <div class="feed__failed">
+          <button type="button" class="btn btn--small" onClick={() => actions.resend(m.id)}>{t('common.retry')}</button>
+          {onTakeBack && <button type="button" class="btn btn--small" onClick={() => onTakeBack(m)}>{t('feed.takeBack')}</button>}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -409,6 +440,9 @@ export function Feed(props: {
   streaming?: { text: string; startedAfterSeq?: number };
   working: boolean;
   waiting: boolean;
+  /** Ещё не дошли до компьютера: стоят под лентой. */
+  outgoing?: Outgoing[];
+  onTakeBack?: (message: Outgoing) => void;
   onRetry?: (text: string) => void;
   /** Дослать «продолжай» после оборванного хода. Нет — кнопку не показываем (чат в архиве). */
   onContinue?: () => Promise<unknown>;
@@ -517,16 +551,16 @@ export function Feed(props: {
               </div>
             ) : (
               <>
-                {item.entry.delivery && (
+                {(item.entry.delivery || item.entry.sentAt) && (
                   <span class="feed__delivery">
-                    {item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue')}
+                    {[item.entry.sentAt && lateLabel(item.entry.sentAt, item.entry.at), item.entry.delivery && (item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue'))].filter(Boolean).join(' · ')}
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
                 {item.entry.text && (
                   <div class="message-line message-line--me">
                     <div class="bubble bubble--me">{userText(item.entry.text)}</div>
-                    <MessageTools mine text={item.entry.text} at={item.entry.at} />
+                    <MessageTools mine text={item.entry.text} at={item.entry.sentAt ?? item.entry.at} />
                   </div>
                 )}
               </>
@@ -582,6 +616,7 @@ export function Feed(props: {
         );
       })}
 
+      {props.outgoing?.map((m) => <OutgoingMessage key={m.id} message={m} onTakeBack={props.onTakeBack} />)}
       {showTyping && (
         <div class="bubble bubble--claude" aria-live="off">
           <span class="typing">

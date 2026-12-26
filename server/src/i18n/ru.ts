@@ -20,6 +20,7 @@ export const ru: Dict<typeof en> = {
   jsonObjectExpected: 'Ожидался JSON-объект',
   fieldTooLong: 'Поле {field} должно быть строкой до {max} символов',
   fieldRequired: 'Поле {field} обязательно',
+  sendIdValues: 'sendId: до 64 латинских букв, цифр, _ и -, waitedMs: миллисекунды',
   hooksUnsupported: 'Движок не поддерживает управление хуками',
   hooksOnlyTogether: 'Claude Code не умеет выключать хуки по одному',
   hooksOffInSettings: 'Хуки выключены в настройках Claude Code (disableAllHooks). RemoteLLM эти настройки не меняет.',

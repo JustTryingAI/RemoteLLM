@@ -12,7 +12,8 @@ import { inBackground } from '../chatFilters';
 import { cost } from '../format';
 import { back } from '../router';
 import { resolveFile } from '../files';
-import { actions, reconnect, useAgent, useApp } from '../store';
+import type { Outgoing } from '../outbox';
+import { actions, arrived, reconnect, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
 import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge, dismissSheet } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
@@ -288,20 +289,20 @@ function ChatMenu({
   );
 }
 
-function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onSent?: () => void }) {
+function Composer({ chat, offline, returned, onReturned, onSent }: { chat: Chat; offline: boolean; returned?: Outgoing; onReturned: () => void; onSent?: () => void }) {
   const agent = useAgent(chat);
   const draft = useMessageDraft(chat.id);
   const { text, setText, sending, ref } = draft;
   const [skillsOpen, setSkillsOpen] = useState(false);
   const skillPrefix = useRef('');
   const [stopping, setStopping] = useState(false);
-  const [error, setError] = useState('');
   const working = chat.status === 'working' || chat.status === 'waiting';
   const files = useAttachments(chat.id);
   const hasDraft = !!text.trim() || files.items.length > 0;
   const preferSteer = chat.canSteer && chat.messageMode === 'steer';
   const steering = working && preferSteer;
-  const canSend = hasDraft && !sending && !offline && !files.busy && (!steering || !!chat.steerTarget);
+  // Без связи сообщение подождёт её в ленте.
+  const canSend = hasDraft && !sending && !files.busy && (offline || !steering || !!chat.steerTarget);
 
   // Одна кнопка справа: пока агент работает и поле пустое — это «Стоп»,
   // как только что-то набрано — «Отправить».
@@ -311,6 +312,16 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
   useEffect(() => {
     if (!working) setStopping(false);
   }, [working]);
+
+  // Недоставленное вернули в поле: набранное за это время остаётся перед ним.
+  useEffect(() => {
+    if (!returned) return;
+    onReturned();
+    // Не поместились картинки — сообщение остаётся в ленте.
+    if (!files.restore(returned.images)) return;
+    setText([text.trimEnd(), returned.text].filter(Boolean).join('\n'));
+    actions.takeBack(returned.id);
+  }, [returned]);
 
   // Поле растёт до 5 строк, дальше — свой скролл.
   useLayoutEffect(() => {
@@ -336,16 +347,10 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
     const value = text.trim();
     if (!canSend) return;
     draft.begin();
-    setError('');
-    try {
-      await actions.send(chat.id, value, files.uploads, steering ? chat.steerTarget : undefined);
-      onSent?.();
-      draft.finish(true);
-      files.clear();
-    } catch (err) {
-      draft.finish(false);
-      setError(t('chatScreen.sendFailed', { error: err instanceof Error ? err.message : String(err) }));
-    }
+    await actions.send(chat.id, value, files.uploads);
+    draft.finish(true);
+    files.clear();
+    onSent?.();
   }
 
   // Команда встаёт в начало поля: навыку обычно нужна задача, её дописывают
@@ -375,11 +380,6 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
 
   return (
     <div class="composer">
-      {error && (
-        <p class="composer__error" role="alert">
-          {error}
-        </p>
-      )}
       {files.error && (
         <p class="composer__error" role="alert">
           {files.error}
@@ -392,7 +392,7 @@ function Composer({ chat, offline, onSent }: { chat: Chat; offline: boolean; onS
       )}
       <div class="composer__row">
         <div class="composer__field">
-          <AttachButton onFiles={(f) => void files.add(f)} disabled={offline || sending} count={files.items.length} />
+          <AttachButton onFiles={(f) => void files.add(f)} disabled={sending} count={files.items.length} />
           <button type="button" class="composer__skills" aria-haspopup="dialog" disabled={offline || sending}
             aria-label={t('skills.title')} title={t('skills.title')} onClick={() => setSkillsOpen(true)}>
             <Icon name="brain" />
@@ -472,6 +472,11 @@ export function ChatScreen({ id, listHidden, toggleList }: {
   const conn = useApp((s) => s.conn);
   const projectName = useApp((s) => s.projects.find((p) => p.id === chat?.projectId)?.name ?? chat?.projectId ?? '');
   const [loadError, setLoadError] = useState('');
+  const outbox = useApp((s) => s.outbox);
+  const outgoing = outbox.filter((m) => m.chatId === id && !arrived(id, m.id));
+  // Историю ещё не загрузили, а сообщение уже ждёт: показываем хотя бы его.
+  const history = entries ?? (outgoing.length ? [] : undefined);
+  const [returned, setReturned] = useState<Outgoing>();
   // dial — карточка у кольца контекста; context — пункт меню «Контекст»
   // (у Codex открывает ту же карточку, у Claude — экран с категориями и сжатием).
   const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'dial' | 'title'>('none');
@@ -597,7 +602,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
   }
 
   function onScroll() {
-    const el = scrollRef.current!;
+    const el = scrollRef.current;
+    if (!el) return; // событие дошло, когда чат уже закрыли
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
     const movedUp = el.scrollTop < lastTop.current - 1;
     lastTop.current = el.scrollTop;
@@ -740,25 +746,27 @@ export function ChatScreen({ id, listHidden, toggleList }: {
               )}
             </div>
           )}
-          {loadError ? (
+          {loadError && !history ? (
             <Empty title={t('chatScreen.loadFailed')} text={loadError}>
               <button class="btn" onClick={() => actions.openChat(id).then(() => setLoadError(''), (e) => setLoadError(e.message))}>
                 {t('common.retry')}
               </button>
             </Empty>
-          ) : !entries ? (
+          ) : !history ? (
             <Empty title={t('chatScreen.loadingHistory')} />
-          ) : entries.length === 0 && !streaming && !working ? (
+          ) : history.length === 0 && !outgoing.length && !streaming && !working ? (
             <div class="feed__empty">
               <Empty title={t('chatScreen.firstTask')} text={t('chatScreen.firstTaskHint', { agent: agent.name })} />
             </div>
           ) : (
             <Feed
               chatId={chat.id}
-              entries={entries}
+              entries={history}
               streaming={streaming}
               working={working}
               waiting={perms.length > 0}
+              outgoing={outgoing}
+              onTakeBack={chat.archived ? undefined : setReturned}
               onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(() => toBottom(false))}
               onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(() => toBottom(false))}
             />
@@ -796,7 +804,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           </div>
         ) : (
           <div class="composer-box">
-            <Composer key={chat.id} chat={chat} offline={offline} onSent={() => toBottom(false)} />
+            <Composer key={chat.id} chat={chat} offline={offline} returned={returned} onReturned={() => setReturned(undefined)} onSent={() => toBottom(false)} />
             <div class="chat-tools">
               <button type="button" aria-haspopup="dialog" title={t('chatScreen.pickModel')} onClick={() => setSheet('model')}>
                 <span>{modelLabel(chat)}</span><Icon name="down" size={15} />

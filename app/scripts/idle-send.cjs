@@ -114,8 +114,9 @@ async function run(browser, hold, lock, round) {
     release = setTimeout(() => fs.writeFileSync(file('release'), ''), hold ? 2100 : 0);
     const [http, status] = await response;
     if (hold === 2) {
-      assert.equal(status, 409);
-      assert.equal(await page.locator('.composer textarea').inputValue(), question);
+      // Отказ временный: сообщение ждёт в ленте, приложение повторит само.
+      assert.equal(status, 503);
+      assert.equal(await page.locator('.composer textarea').inputValue(), '');
       await page.getByText(/Предыдущая сессия ещё закрывается/).waitFor();
       assert.equal((await users()).length, 1);
       await until(() => at('close'));
@@ -127,7 +128,6 @@ async function run(browser, hold, lock, round) {
         const { data } = await cdp.send('Page.captureScreenshot', { format: 'webp', quality: 90 });
         fs.writeFileSync(path.join(process.env.IDLE_SHOTS, 'draft.webp'), Buffer.from(data, 'base64'));
       }
-      await page.locator('.composer__send').click();
       await until(async () => (await entries()).filter((e) => e.kind === 'result').length === 2);
       assert.deepEqual((await users()).map(e => e.text), ['Проверь тестовую задачу', question]);
       assert.equal(trace().filter((e) => e[1] === 'turn/start').length, 2);

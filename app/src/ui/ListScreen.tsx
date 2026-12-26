@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { relTime } from '../format';
 import { byRecentUse } from '../projects';
 import { go, href } from '../router';
+import type { Outgoing } from '../outbox';
 import { actions, logout, reconnect, useApp } from '../store';
 import { setTheme, themeChoice, type ThemeChoice } from '../theme';
 import type { Chat, ImageScope, Project, ToolSettings } from '../types';
@@ -31,7 +32,9 @@ export function useMinuteTick(): number {
   return now;
 }
 
-function preview(chat: Chat, agentName: string): string {
+function preview(chat: Chat, agentName: string, unsent?: Outgoing['state']): string {
+  if (unsent === 'failed') return t('list.notSent');
+  if (unsent === 'waiting') return t('feed.waiting');
   if (chat.status === 'waiting') return t('list.needsPermission');
   if (chat.status === 'working') return t('list.agentWorking', { agent: chatAgent(chat, agentName) });
   if (chat.status === 'error') return chat.lastPreview ? t('list.errorPreview', { text: chat.lastPreview }) : t('common.error');
@@ -43,6 +46,7 @@ const chatAgent = (chat: Chat, fallback: string) => chat.agent?.name ?? fallback
 
 export function ChatRow({ chat, project, now, active }: { active?: boolean; chat: Chat; project?: Project; now: number }) {
   const agentName = useApp((s) => s.agent.name);
+  const unsent = useApp((s) => s.outbox.find((m) => m.chatId === chat.id && m.state !== 'sending')?.state);
   const waiting = chat.status === 'waiting';
   const asks = asksYou(chat);
   return (
@@ -50,12 +54,12 @@ export function ChatRow({ chat, project, now, active }: { active?: boolean; chat
       class={`chat-row chat-row--${chat.status}${chat.unread ? ' chat-row--unread' : ''}`}
       href={href({ name: 'chat', id: chat.id })}
       aria-current={active ? 'page' : undefined}
-      aria-label={`${chat.title}. ${inBackground(chat) ? t('ui.statusBackground') + '. ' : ''}${preview(chat, agentName)}${chat.unread ? '. ' + t(asks ? 'list.asks' : 'list.unread') : ''}`}
+      aria-label={`${chat.title}. ${inBackground(chat) ? t('ui.statusBackground') + '. ' : ''}${preview(chat, agentName, unsent)}${chat.unread ? '. ' + t(asks ? 'list.asks' : 'list.unread') : ''}`}
     >
       <Avatar name={project?.name ?? chat.projectId} status={inBackground(chat) ? 'working' : chat.status} />
       <div class="chat-row__body">
         <span class="chat-row__title">{chat.title}</span>
-        <p class="chat-row__preview">{preview(chat, agentName)}</p>
+        <p class="chat-row__preview">{preview(chat, agentName, unsent)}</p>
       </div>
       <div class="chat-row__side">
         <span class="chat-row__time">{relTime(chat.updatedAt, now)}</span>

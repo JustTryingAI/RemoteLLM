@@ -117,8 +117,8 @@ export const api = {
     if (q.before) params.set('before', String(q.before));
     return request<StoredEntry[]>('GET', `/api/chats/${id}/entries?${params}`);
   },
-  send: (id: string, text: string, images: ImageUpload[] = [], steerTarget?: string) =>
-    request<{ ok: true }>('POST', `/api/chats/${id}/messages`, { text, images: images.length ? images : undefined, steerTarget }),
+  send: (id: string, text: string, images: ImageUpload[], steerTarget: string | undefined, sendId: string, waitedMs: number, signal: AbortSignal) =>
+    request<{ ok: true }>('POST', `/api/chats/${id}/messages`, { text, images: images.length ? images : undefined, steerTarget, sendId, waitedMs }, token.get(), signal),
   context: (id: string) => request<ContextUsage>('GET', `/api/chats/${id}/context`),
   limits: (id: string, signal: AbortSignal) =>
     request<{ limits: UsageLimits | null }>('GET', `/api/chats/${id}/limits`, undefined, token.get(), signal),
@@ -163,6 +163,7 @@ const blobs = new Map<string, Promise<string>>();
  * поэтому качаем fetch'ем и показываем как blob: URL. Кешируем на время работы приложения.
  */
 export function imageBlobUrl(url: string): Promise<string> {
+  if (url.startsWith('data:')) return Promise.resolve(url);
   let p = blobs.get(url);
   if (!p) {
     p = fetch(url, { headers: { Authorization: `Bearer ${token.get()}`, 'X-Lang': lang } }).then(async (res) => {

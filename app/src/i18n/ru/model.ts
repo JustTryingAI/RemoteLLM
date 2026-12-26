@@ -11,7 +11,7 @@ export default {
   'ui.connUnauthorized': 'Нужно подключиться заново',
   'ui.bannerOffline': 'Нет связи с компьютером',
   'ui.bannerReconnecting': 'Восстанавливаем связь. История сохранена',
-  'ui.bannerReadOnly': 'История доступна для чтения',
+  'ui.bannerReadOnly': 'Сообщения уйдут, когда связь вернётся',
   'ui.modeDefaultTitle': 'Спрашивать перед изменениями',
   'ui.modeDefaultHint': 'Спрашивать перед правками файлов и командами.',
   'ui.modeDefaultChip': 'Спрашивать всё',

@@ -22,7 +22,7 @@ async function run(browser) {
       const body = req.postDataJSON()
       requests.push({ name, body })
       if (name === '/api/chats') chat = { ...body, id: '1', agent, title: 'Test', status: 'idle', pendingPermissions: [], updatedAt: new Date().toISOString() }
-      if (fail && name.endsWith('/messages')) return route.fulfill({ status: 500, json: { error: 'failed' } })
+      if (fail && name === '/api/chats') return route.fulfill({ status: 500, json: { error: 'failed' } })
       return route.fulfill({ json: chat })
     }
     const data = { '/api/projects': projects, '/api/chats': [], '/api/models': models, '/api/chats/1': chat, '/api/chats/1/entries': [] }

@@ -19,6 +19,7 @@ export const en = {
   jsonObjectExpected: 'A JSON object was expected',
   fieldTooLong: 'Field {field} must be a string of up to {max} characters',
   fieldRequired: 'Field {field} is required',
+  sendIdValues: 'sendId: up to 64 Latin letters, digits, _ and -, waitedMs: milliseconds',
   hooksUnsupported: 'This engine does not support managing hooks',
   hooksOnlyTogether: 'Claude Code cannot turn hooks off one by one',
   hooksOffInSettings: 'Hooks are turned off in the Claude Code settings (disableAllHooks). RemoteLLM does not change those settings.',

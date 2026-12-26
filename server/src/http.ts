@@ -314,7 +314,10 @@ export function createApi(
         const images = parseImages(b.images);
         const text = images.length ? (optString(b.text, 'text', MAX_TEXT) ?? '') : reqString(b.text, 'text', MAX_TEXT);
         const target = b.steerTarget === undefined ? undefined : reqString(b.steerTarget, 'steerTarget');
-        await runtime.send(params[0], text, images, target, requestLang(req));
+        const sendId = optString(b.sendId, 'sendId');
+        const waitedMs = b.waitedMs ?? 0;
+        if ((sendId !== undefined && !/^[\w-]{1,64}$/.test(sendId)) || typeof waitedMs !== 'number' || !(waitedMs >= 0 && waitedMs < 1e12)) throw new HttpError(400, 'sendIdValues');
+        await runtime.send(params[0], text, images, target, requestLang(req), sendId === undefined ? undefined : { id: sendId, waitedMs });
         return { ok: true };
       },
     },

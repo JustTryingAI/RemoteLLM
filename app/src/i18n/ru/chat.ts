@@ -54,7 +54,6 @@ export default {
   'chatScreen.archive': 'В архив',
   'chatScreen.archiveBusy': 'Сначала остановите текущий ход',
   'chatScreen.send': 'Отправить',
-  'chatScreen.sendFailed': 'Не удалось отправить: {error}. Текст и картинки сохранены.',
   'chatScreen.draftSaved': 'Черновик сохранён на телефоне',
   'chatScreen.steerUnavailable': 'Ход недоступен. Дождитесь начала работы или выберите очередь в меню ⋮.',
   'chatScreen.placeholderSteer': 'Скорректировать…',

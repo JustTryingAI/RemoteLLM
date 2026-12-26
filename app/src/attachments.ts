@@ -137,6 +137,18 @@ export function useAttachments(chatId?: string) {
     });
   }
 
+  /** Картинки недоставленного сообщения возвращаются в поле. false — не помещаются. */
+  function restore(uploads: ImageUpload[]): boolean {
+    if (items.length + uploads.length > MAX_ATTACHMENTS) {
+      setError(t('attachments.tooMany', { max: MAX_ATTACHMENTS }));
+      return false;
+    }
+    setItems((prev) => [...prev, ...uploads.map((upload) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, name: t('attachments.defaultName'), preview: `data:${upload.mediaType};base64,${upload.data}`, upload,
+    }))]);
+    return true;
+  }
+
   function clear() {
     if (chatId) drafts.delete(chatId);
     for (const a of items) URL.revokeObjectURL(a.preview);
@@ -144,5 +156,5 @@ export function useAttachments(chatId?: string) {
     setError('');
   }
 
-  return { items, busy, error, add, remove, clear, uploads: items.map((a) => a.upload) };
+  return { items, busy, error, add, remove, restore, clear, uploads: items.map((a) => a.upload) };
 }

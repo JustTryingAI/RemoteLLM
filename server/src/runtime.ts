@@ -37,8 +37,14 @@ const CLOSE_GRACE_MS = 10_000;
 /** Потолок для сессии с фоновыми задачами: забытая команда (например, dev-сервер) не держит процесс вечно. */
 const BACKGROUND_MAX_MINUTES = 12 * 60;
 const SEND_WAIT_MS = 2_000;
+/** Сообщение ждало связи дольше — в ленте и у агента видно, когда оно написано. */
+const LATE_MS = 60_000;
+/** Отправка клиента: её номер и сколько она ждала связи. Часы клиента и сервера расходятся, поэтому время не присылают. */
+export type Sending = { id: string; waitedMs: number };
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
+/** Местное время для агента: 2026-12-26 13:05. */
+const clock = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ');
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
@@ -287,7 +293,30 @@ export class Runtime {
   }
 
   /** lang — язык отправителя: на нём заголовок чата из одной картинки. */
-  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en'): Promise<void> {
+  private sending = new Map<string, Promise<void>>();
+
+  /** Ответ на отправку мог потеряться, и клиент её повторит. Вторым сообщением повтор не станет. */
+  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en', sending?: Sending): Promise<void> {
+    if (!sending) return this.deliver(chatId, text, images, target, lang);
+    const key = `${chatId} ${sending.id}`;
+    const running = this.sending.get(key);
+    if (running) return running;
+    if (this.store.wasSent(chatId, sending.id)) return;
+    const work = this.deliver(chatId, text, images, target, lang, sending).catch((err) => {
+      if (!this.store.wasSent(chatId, sending.id)) throw err;
+      // Сообщение уже в ленте, и повтор его не примет: ошибка должна быть видна там же.
+      this.store.append(chatId, errorEntry(err));
+      this.store.update(chatId, { status: 'error', unread: true });
+    }).finally(() => this.sending.delete(key));
+    this.sending.set(key, work);
+    return work;
+  }
+
+  private async deliver(chatId: string, text: string, images: OutgoingImage[], target: string | undefined, lang: Lang, sending?: Sending): Promise<void> {
+    const written = sending && sending.waitedMs >= LATE_MS ? new Date(Date.now() - sending.waitedMs) : undefined;
+    const mark = { ...(sending ? { sendId: sending.id } : {}), ...(written ? { sentAt: written.toISOString() } : {}) };
+    // Команду вроде /compact строка о времени испортила бы.
+    const words = written && !text.startsWith('/') ? `${text}\n\n[RemoteLLM] The user wrote this message at ${clock(written)}. There was no connection, it was delivered at ${clock(new Date())}.`.trim() : text;
     const chat = this.chat(chatId);
     if (chat.archived) throw new HttpError(409, 'chatArchived');
 
@@ -302,9 +331,9 @@ export class Runtime {
         throw new HttpError(409, 'turnChanged');
       }
       const saved = images.map((img) => this.media.save(img.data, img.type));
-      const accepted = await live.session.steer(target, text, images);
+      const accepted = await live.session.steer(target, words, images);
       if (!accepted) throw new HttpError(409, 'turnUnavailable');
-      this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...(saved.length ? { images: saved } : {}) });
+      this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...mark, ...(saved.length ? { images: saved } : {}) });
       return;
     }
     if (live?.closing) {
@@ -320,7 +349,7 @@ export class Runtime {
         clearTimeout(timer);
       }
       live = this.live.get(chatId);
-      if (live?.closing) throw new HttpError(409, 'sessionClosing');
+      if (live?.closing) throw new HttpError(503, 'sessionClosing'); // временно: приложение повторит само
       if (this.chat(chatId).archived) throw new HttpError(409, 'chatArchived');
     }
     live ??= this.start(chat);
@@ -331,16 +360,16 @@ export class Runtime {
 
     const ids = images.map((img) => this.media.save(img.data, img.type));
     this.store.append(chatId, {
-      kind: 'user', text, ...(busy ? { delivery: 'queue' as const } : {}), ...(ids.length ? { images: ids } : {}),
+      kind: 'user', text, ...mark, ...(busy ? { delivery: 'queue' as const } : {}), ...(ids.length ? { images: ids } : {}),
     });
     if (isDefaultTitle(chat.title)) {
       const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
       if (title) this.store.update(chatId, { title });
     }
     if ((chat.status === 'working' || chat.status === 'waiting') && this.restartsForSettings(chat, live)) {
-      (live.backlog ??= []).push({ text, images });
+      (live.backlog ??= []).push({ text: words, images });
     } else {
-      live.session.send(text, images);
+      live.session.send(words, images);
     }
     // Новое сообщение не отвечает на открытый запрос разрешения: агент всё ещё ждёт тебя.
     const status = this.pendingFor(chatId).length ? 'waiting' : 'working';

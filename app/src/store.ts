@@ -1,4 +1,5 @@
 import { clearAttachmentDrafts } from './attachments';
+import { sendId, stored, type Outgoing } from './outbox';
 import { notifySound, unlockOnInteraction } from './sounds';
 import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -17,6 +18,8 @@ export type State = {
   /** Есть ли на сервере записи раньше загруженных: more — есть, loading — грузятся, error — не загрузились. */
   older: Record<string, 'more' | 'loading' | 'error' | undefined>;
   /** Текст ответа, который агент набирает прямо сейчас. */
+  /** Сообщения, которые компьютер ещё не подтвердил, по порядку отправки. */
+  outbox: Outgoing[];
   streaming: Record<string, { text: string; startedAfterSeq?: number } | undefined>;
   /** Служебная активность, например «compacting». */
   activity: Record<string, string | null>;
@@ -57,6 +60,7 @@ let state: State = {
   chats: {},
   entries: {},
   older: {},
+  outbox: [],
   streaming: {},
   activity: {},
   loaded: false,
@@ -104,7 +108,87 @@ export function useApp<T>(select: (s: State) => T): T {
 
 // --- Загрузка и события -------------------------------------------------------
 
-const socket = new Socket(handleEvent, (conn) => set({ conn }));
+const socket = new Socket(handleEvent, (conn) => {
+  set({ conn });
+  // Запрос по пропавшей сети может висеть минутами: обрываем, после связи повторим.
+  if (conn !== 'online') {
+    for (const c of deliveries.values()) c.abort();
+    park();
+  }
+});
+
+// --- Исходящие -----------------------------------------------------------------
+
+/** Идущие отправки: в каждом чате одна, чтобы сообщения дошли по порядку. */
+const deliveries = new Map<string, AbortController>();
+const RETRY_MS = 5_000;
+/** Сколько ждать ответа. Картинке даём время на медленную сеть, 5 КБ/с: оборванная, она начала бы передаваться с нуля. */
+const sendTimeout = (images: ImageUpload[]) => 60_000 + images.reduce((n, i) => n + i.data.length, 0) / 5;
+
+function mark(id: string, patch: Partial<Outgoing>): void {
+  set((s) => ({ outbox: s.outbox.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
+  const m = state.outbox.find((o) => o.id === id);
+  if (m && m.state !== 'sending') void stored.put(m);
+}
+
+/** Связи нет: ждут все неподтверждённые, а не только то, что было в пути. */
+function park(): void {
+  for (const m of state.outbox) if (m.state === 'sending') mark(m.id, { state: 'waiting' });
+}
+
+/** Убрать из исходящих: доставлено или возвращено в поле. */
+function forget(id: string): void {
+  set((s) => ({ outbox: s.outbox.filter((m) => m.id !== id) }));
+  void stored.delete(id);
+}
+
+/** Доставить всё, что ждёт в чате. Повтор безопасен: сервер узнаёт отправку по номеру. */
+async function deliver(chatId: string): Promise<void> {
+  if (state.conn !== 'online') return park();
+  if (deliveries.has(chatId)) return;
+  const control = new AbortController();
+  deliveries.set(chatId, control);
+  let timer = 0;
+  try {
+    for (let m; (m = state.outbox.find((o) => o.chatId === chatId && o.state !== 'failed')); ) {
+      const { id, text, images, at } = m;
+      const chat = state.chats[chatId];
+      const steer = (chat?.status === 'working' || chat?.status === 'waiting') && chat.canSteer && chat.messageMode === 'steer' ? chat.steerTarget : undefined;
+      const post = (target?: string) => api.send(chatId, text, images, target, id, Math.max(0, Date.now() - at), control.signal);
+      mark(id, { state: 'sending', error: undefined });
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => control.abort(), sendTimeout(images));
+      try {
+        // Ход, который уточняли, мог закончиться: тогда это обычное сообщение.
+        await post(steer).catch((err) => { if (steer && err instanceof ApiError && err.status === 409) return post(); throw err; });
+        // Запись обычно приходит раньше ответа. Если нет, берём её сами, чтобы сообщение не мигнуло.
+        if (state.entries[chatId] && !arrived(chatId, id)) await Promise.race([syncEntries(chatId).catch(() => {}), new Promise((r) => window.setTimeout(r, 2_000))]);
+        forget(id);
+      } catch (err) {
+        const refused = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 401;
+        if (refused) {
+          mark(id, { state: 'failed', error: err.message });
+          continue;
+        }
+        park();
+        // Компьютер ответил, но пока не может принять: причина видна, повторяем сами.
+        if (err instanceof ApiError && err.status >= 500) mark(id, { error: err.message });
+        if (state.conn === 'online') window.setTimeout(() => void deliver(chatId), RETRY_MS);
+        return;
+      }
+    }
+  } finally {
+    window.clearTimeout(timer);
+    deliveries.delete(chatId);
+  }
+}
+
+/** Сообщение с этим номером уже в ленте. */
+export const arrived = (chatId: string, id: string) => !!state.entries[chatId]?.some((e) => e.kind === 'user' && e.sendId === id);
+
+function deliverAll(): void {
+  for (const chatId of new Set(state.outbox.map((m) => m.chatId))) void deliver(chatId);
+}
 
 let booted = false;
 
@@ -113,6 +197,13 @@ export function boot(): void {
   booted = true;
   window.addEventListener('pointerup', unlockOnInteraction, true);
   window.addEventListener('keydown', unlockOnInteraction, true);
+  // Прошлый раз страницу закрыли раньше, чем сообщения дошли.
+  void stored.all().then((list) => {
+    const known = new Set(state.outbox.map((m) => m.id));
+    const old = list.filter((m) => !known.has(m.id)).map((m) => (m.state === 'failed' ? m : { ...m, state: 'waiting' as const }));
+    if (old.length) set((s) => ({ outbox: [...old, ...s.outbox].sort((a, b) => a.at - b.at) }));
+    deliverAll();
+  });
   socket.start();
 }
 
@@ -164,9 +255,11 @@ export function logout(): void {
   booted = false;
   socket.stop();
   clearAttachmentDrafts();
+  for (const c of deliveries.values()) c.abort();
+  void stored.clear();
   limitsByAgent.clear();
   token.clear();
-  set({ conn: 'offline', chats: {}, entries: {}, older: {}, streaming: {}, activity: {}, agents: undefined, loaded: false });
+  set({ conn: 'offline', chats: {}, entries: {}, older: {}, outbox: [], streaming: {}, activity: {}, agents: undefined, loaded: false });
 }
 
 async function loadAll(): Promise<void> {
@@ -243,7 +336,7 @@ function handleEvent(ev: ServerEvent): void {
       set({ codexImagePreviews: ev.codexImagePreviews, codexImageScope: ev.codexImageScope });
       return;
     case 'hello':
-      void loadAll();
+      void loadAll().finally(deliverAll);
       return;
     case 'chat':
       set((s) => ({ chats: { ...s.chats, [ev.chat.id]: localChat(ev.chat) } }));
@@ -400,8 +493,18 @@ export const actions = {
     if (state.chats[chatId]?.unread) await patchChat(chatId, { unread: false });
   },
   setMessageMode: (id: string, messageMode: 'queue' | 'steer') => patchChat(id, { messageMode }),
-  send: (chatId: string, text: string, images: ImageUpload[] = [], target?: string) =>
-    api.send(chatId, text, images, target),
+  /** Сообщение сразу в исходящих, доставка идёт сама. Ждать её не нужно: без связи она начнётся, когда связь вернётся. */
+  send: async (chatId: string, text: string, images: ImageUpload[] = []) => {
+    const m: Outgoing = { id: sendId(), chatId, text, images, at: Date.now(), state: state.conn === 'online' ? 'sending' : 'waiting' };
+    set((s) => ({ outbox: [...s.outbox, m] }));
+    await stored.put(m);
+    void deliver(chatId);
+  },
+  resend: (id: string) => {
+    mark(id, { state: 'waiting', error: undefined });
+    deliverAll();
+  },
+  takeBack: forget,
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),
@@ -426,7 +529,7 @@ export const actions = {
       chat = putChat(await api.patchChat(chat.id, { model: opts.model ?? '', effort: opts.effort ?? '', fast: opts.fast }));
     }
     if (opts.autoEngine) chat = await actions.enableFullAuto(chat.id, projectId, opts.autoEngine, opts.fullAccess === true);
-    if (firstMessage.trim() || opts.images?.length) await api.send(chat.id, firstMessage, opts.images);
+    if (firstMessage.trim() || opts.images?.length) await actions.send(chat.id, firstMessage, opts.images);
     return chat;
   },
   /** model и effort: '' — по умолчанию. */
