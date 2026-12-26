@@ -60,7 +60,7 @@ const TOOLS = [
 ];
 
 /** Местное время для агента: 2026-12-26 13:05. Занятый агент читает сообщение после своего хода, иногда через час. */
-const clock = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ');
+export const clock = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ');
 const label = (chat: MailChat) => `${JSON.stringify(chat.title)} (${chat.agent}, project ${JSON.stringify(chat.project)}, chat id ${chat.id})`;
 
 /**

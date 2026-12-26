@@ -52,7 +52,6 @@ export default {
   'chatScreen.archive': 'Archive',
   'chatScreen.archiveBusy': 'Stop the current turn first',
   'chatScreen.send': 'Send',
-  'chatScreen.sendFailed': "Couldn't send: {error}. Your text and images are saved.",
   'chatScreen.draftSaved': 'Draft saved on this device',
   'chatScreen.steerUnavailable': "The turn isn't available. Wait for the agent to start, or choose the queue in the ⋮ menu.",
   'chatScreen.placeholderSteer': 'Steer…',

@@ -9,7 +9,7 @@ export default {
   'ui.connUnauthorized': 'Needs to reconnect',
   'ui.bannerOffline': 'No connection to the computer',
   'ui.bannerReconnecting': 'Restoring the connection. History is saved',
-  'ui.bannerReadOnly': 'History is available to read',
+  'ui.bannerReadOnly': 'Messages will go out when the connection is back',
   'ui.modeDefaultTitle': 'Ask before changes',
   'ui.modeDefaultHint': 'Ask before editing files and running commands.',
   'ui.modeDefaultChip': 'Ask for everything',
