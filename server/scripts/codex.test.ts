@@ -43,6 +43,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   const ids: string[] = [];
   const targetsAtStart: (string | undefined)[] = [];
   const contexts: Parameters<SessionEvents['context']>[0][] = [];
+  const counts = { turnStart: 0 };
   const s = p.engine.start({
     cwd: process.cwd(), sessionId: 'old', resume, fullAuto, fullAccess, permissionMode: 'default', effort: 'medium',
     events: {
@@ -52,7 +53,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
       ask: ask ?? (async () => ({ decision: 'deny', always: false })),
       activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
-      turnStart() {}, turnDropped() {}, background() {},
+      turnStart() { counts.turnStart++; }, turnDropped() {}, background() {},
     },
   });
   t.after(() => s.close(0));
@@ -78,7 +79,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   function event(method: string, params: object, id?: number) {
     p.send({ method, id, params: { threadId, ...params } });
   }
-  return { ...p, s, history, deltas, ends, ids, targetsAtStart, contexts, open, start, event };
+  return { ...p, s, history, deltas, ends, ids, targetsAtStart, contexts, counts, open, start, event };
 }
 
 const timeout = { timeout: 5000 };
@@ -379,7 +380,9 @@ test('steer targets one active turn and never enters the queue', timeout, async 
   p.s.send('second', []);
   const ack = p.s.steer(key, 'change', []);
   const m = await p.next('turn/steer');
-  assert.deepEqual(m.params, {
+  const { clientUserMessageId, ...params } = m.params;
+  assert.ok(clientUserMessageId);
+  assert.deepEqual(params, {
     threadId: 'new', expectedTurnId: 'a', input: [{ type: 'text', text: 'change' }],
   });
   p.send({ id: m.id, result: { turnId: 'a' } });
@@ -390,6 +393,243 @@ test('steer targets one active turn and never enters the queue', timeout, async 
   assert.notEqual(p.s.steerTarget, key);
   assert.equal(await p.s.steer(key, 'late', []), false);
   assert.equal(p.messages.length, 0);
+});
+
+/** Сообщение в ходе, как его присылает Codex: clientId — метка отправителя. */
+const userMessage = (turnId: string, text: string, clientId: unknown) =>
+  ({ turnId, item: { id: 'u-' + text, type: 'userMessage', clientId, content: [{ type: 'text', text, text_elements: [] }] } });
+
+test('ход, начатый другой программой, виден целиком, спрашивает разрешение и держит очередь', timeout, async t => {
+  const asked: string[] = [];
+  const p = session(t, false, async (ask) => {
+    asked.push(typeof ask.detail === 'string' ? ask.detail : ask.detail.en);
+    return { decision: 'allow', always: false };
+  });
+  p.s.send('first', []);
+  await p.open();
+  const first = await p.start('a');
+  for (const m of ['item/started', 'item/completed']) p.event(m, userMessage('a', 'first', first.clientUserMessageId));
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  assert.equal(p.s.steerTarget, undefined);
+  assert.equal(p.history.length, 0, 'своё сообщение уже в ленте, Codex повторяет его');
+
+  p.event('turn/started', { turn: { id: 'x', status: 'inProgress' } });
+  for (const m of ['item/started', 'item/completed']) p.event(m, userMessage('x', 'outside', 'another-program'));
+  const item = { type: 'commandExecution', id: 'tool', command: 'echo test' };
+  p.event('item/started', { turnId: 'x', item });
+  p.event('item/commandExecution/requestApproval', { turnId: 'x', itemId: item.id }, 7);
+  assert.deepEqual(await p.next(), { id: 7, result: { decision: 'accept' } });
+  assert.deepEqual(asked, ['echo test']);
+  assert.equal(p.counts.turnStart, 1, 'обёртка узнала о ходе: статус, простой, кнопка «Стоп»');
+  assert.ok(p.s.steerTarget);
+
+  // Пока идёт чужой ход, сообщение человека ждёт.
+  p.s.send('second', []);
+  p.event('item/completed', { turnId: 'x', item: { id: 'm', type: 'agentMessage', text: 'answer' } });
+  await until(() => p.history.some(e => e.kind === 'assistant'));
+  assert.deepEqual(p.messages, []);
+  p.event('turn/completed', { turn: { id: 'x', status: 'completed' } });
+  const second = await p.start('b');
+  assert.deepEqual(second.input, [{ type: 'text', text: 'second' }]);
+  assert.equal(p.ends[1].queued, true);
+  assert.deepEqual(p.history.map(e => e.kind), ['system', 'user', 'tool_use', 'assistant']);
+  assert.equal((p.history[1] as { text: string }).text, 'outside');
+});
+
+test('«Стоп» останавливает ход, начатый другой программой', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  await p.open();
+  await p.start('a');
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  p.event('turn/started', { turn: { id: 'x', status: 'inProgress' } });
+  await until(() => p.counts.turnStart === 1);
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  assert.deepEqual(stop.params, { threadId: 'new', turnId: 'x' });
+  p.send({ id: stop.id, result: {} });
+  p.event('turn/completed', { turn: { id: 'x', status: 'interrupted' } });
+  await until(() => p.ends.length === 2);
+  assert.equal(p.ends[1].subtype, 'interrupted');
+});
+
+test('Codex добавил сообщение человека в чужой ход: оба видны по разу, итог один', timeout, async t => {
+  const p = session(t);
+  p.s.send('mine', []);
+  await p.open();
+  const m = await p.next('turn/start');
+  p.event('turn/started', { turn: { id: 'x', status: 'inProgress' } });
+  p.send({ id: m.id, result: { turn: { id: 'x' } } });
+  p.event('item/completed', userMessage('x', 'outside', 'another-program'));
+  p.event('item/completed', { turnId: 'x', item: { id: 'm1', type: 'agentMessage', text: 'to outside' } });
+  p.event('item/completed', userMessage('x', 'mine', m.params.clientUserMessageId));
+  p.event('item/completed', { turnId: 'x', item: { id: 'm2', type: 'agentMessage', text: 'to mine' } });
+  p.event('turn/completed', { turn: { id: 'x', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  assert.deepEqual(p.history.map(e => e.kind), ['system', 'user', 'assistant', 'assistant']);
+  assert.equal(p.ends[0].queued, false);
+  assert.deepEqual(p.messages, [], 'сообщение не отправлено второй раз');
+});
+
+test('чужой ход закончился до ответа на turn/start: наш ход не потерян', timeout, async t => {
+  const p = session(t);
+  p.s.send('mine', []);
+  await p.open();
+  const m = await p.next('turn/start');
+  p.event('turn/started', { turn: { id: 'x', status: 'inProgress' } });
+  p.event('item/completed', userMessage('x', 'outside', 'another-program'));
+  p.event('turn/completed', { turn: { id: 'x', status: 'completed' } });
+  p.send({ id: m.id, result: { turn: { id: 'b' } } });
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].queued, true, 'чат остаётся в работе');
+  p.event('turn/started', { turn: { id: 'b', status: 'inProgress' } });
+  p.event('item/completed', userMessage('b', 'mine', m.params.clientUserMessageId));
+  p.event('item/completed', { turnId: 'b', item: { id: 'm', type: 'agentMessage', text: 'to mine' } });
+  p.event('turn/completed', { turn: { id: 'b', status: 'completed' } });
+  await until(() => p.ends.length === 2);
+  assert.deepEqual(p.history.map(e => e.kind), ['system', 'user', 'assistant']);
+  assert.equal(p.counts.turnStart, 0);
+});
+
+test('права, выбранные во время хода, Codex получает до чужого хода, который ждёт', timeout, async t => {
+  const p = session(t, false, undefined, true, true);
+  const plan = { permissionMode: 'plan' as const, fullAuto: false, fullAccess: false };
+  assert.equal(p.s.opening, true);
+  p.s.send('mine', []);
+  p.s.configureNextTurn(plan);
+  await p.init();
+  p.send({ id: (await p.next('config/read')).id, result: { config: {} } });
+  const opened = await p.next('thread/start');
+  assert.deepEqual([opened.params.sandbox, opened.params.approvalPolicy], ['read-only', 'never'], 'чужое сообщение начнётся вместе с открытием');
+  p.send({ id: opened.id, result: { thread: { id: 'new' }, model: 'test-model', reasoningEffort: 'low' } });
+  const m = await p.start('a');
+  assert.equal(p.s.opening, false);
+  assert.equal((m.sandboxPolicy as { type: string }).type, 'readOnly', 'ход ещё не начат, поэтому новый режим получает и он');
+  const passed = async (type: string, approvalPolicy: string) => {
+    const { id, params } = await p.next('thread/settings/update');
+    assert.equal(params.threadId, 'new');
+    assert.equal((params.sandboxPolicy as { type: string }).type, type);
+    assert.equal(params.approvalPolicy, approvalPolicy);
+    p.send({ id, error: { code: -32601, message: 'unknown method' } }); // старый Codex: чат работает дальше
+  };
+  // turn/start ушёл, но первым может начаться чужой ход: права передаём сразу.
+  p.s.nextRights(plan);
+  await passed('readOnly', 'never');
+  // turn/start мог записать прежние права поверх: повторяем.
+  p.event('turn/started', { turn: { id: 'a', status: 'inProgress' } });
+  await passed('readOnly', 'never');
+  p.s.nextRights({ permissionMode: 'default', fullAuto: true, fullAccess: true });
+  await passed('dangerFullAccess', 'never');
+  p.s.nextRights(plan);
+  await passed('readOnly', 'never');
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].ok, true);
+});
+
+/** Наш turn/start уже отправлен, а Codex в это время ведёт чужой ход x. */
+async function behindOutside(t: TestContext, ask?: SessionEvents['ask']) {
+  const p = session(t, false, ask);
+  p.s.send('mine', []);
+  await p.open();
+  const m = await p.next('turn/start');
+  p.event('turn/started', { turn: { id: 'x', status: 'inProgress' } });
+  p.event('item/completed', userMessage('x', 'outside', 'another-program'));
+  await until(() => p.history.length === 2);
+  const reply = () => p.send({ id: m.id, result: { turn: { id: 'b' } } });
+  const started = () => p.event('turn/started', { turn: { id: 'b', status: 'inProgress' } });
+  const say = (turnId: string) => p.event('item/completed', { turnId, item: { id: 'm-' + turnId, type: 'agentMessage', text: 'answer ' + turnId } });
+  const end = (id: string, status = 'completed') => p.event('turn/completed', { turn: { id, status } });
+  return { ...p, m, reply, started, say, end };
+}
+const kinds = (p: { history: Entry[] }) => p.history.map((e) => (e.kind === 'assistant' ? e.text : e.kind));
+
+test('ответ на turn/start обогнал конец чужого хода: у обоих ходов свой ответ и итог', timeout, async t => {
+  const p = await behindOutside(t);
+  p.reply();
+  p.say('x');
+  p.end('x');
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].queued, true);
+  p.started();
+  p.say('b');
+  p.end('b');
+  await until(() => p.ends.length === 2);
+  assert.deepEqual(kinds(p), ['system', 'user', 'answer x', 'answer b']);
+});
+
+test('оба хода закончились раньше ответа на turn/start: чат не остаётся в работе', timeout, async t => {
+  const p = await behindOutside(t);
+  p.end('x');
+  p.started();
+  p.say('b');
+  p.end('b');
+  p.reply();
+  await until(() => p.ends.length === 2);
+  assert.deepEqual(p.ends.map((e) => e.queued), [true, false]);
+  assert.equal(p.s.steerTarget, undefined);
+});
+
+test('Codex отказался начать наш ход: чужой ведём до конца вместе с запросом разрешения', timeout, async t => {
+  const p = await behindOutside(t, async () => ({ decision: 'allow', always: false }));
+  p.send({ id: p.m.id, error: { code: -1, message: 'refused' } });
+  await until(() => p.history.some((e) => e.kind === 'error'));
+  assert.equal(p.ends.length, 0);
+  p.event('item/commandExecution/requestApproval', { turnId: 'x', command: 'echo test' }, 9);
+  assert.deepEqual(await p.next(), { id: 9, result: { decision: 'accept' } });
+  p.say('x');
+  p.end('x');
+  await until(() => p.ends.length === 1);
+  assert.deepEqual(kinds(p), ['system', 'user', 'error', 'answer x']);
+});
+
+test('«Стоп» между чужим ходом и своим останавливает оба, итог один', timeout, async t => {
+  const p = await behindOutside(t);
+  await p.s.interrupt();
+  const first = await p.next('turn/interrupt');
+  assert.equal(first.params.turnId, 'x');
+  p.end('x', 'interrupted');
+  // Ход уже закончен: отказ в остановке не должен ронять сессию.
+  p.send({ id: first.id, error: { code: -1, message: 'no active turn to interrupt' } });
+  p.reply();
+  p.started();
+  const second = await p.next('turn/interrupt');
+  assert.equal(second.params.turnId, 'b');
+  p.send({ id: second.id, result: {} });
+  p.end('b', 'interrupted');
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].subtype, 'interrupted');
+  assert.deepEqual(p.messages, []);
+});
+
+test('«Стоп» в последний момент хода не обрывает сессию', timeout, async t => {
+  const p = session(t);
+  p.s.send('first', []);
+  await p.open();
+  await p.start('a');
+  p.event('item/agentMessage/delta', { turnId: 'a', delta: 'done' });
+  await until(() => p.deltas.length === 1);
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  p.send({ id: stop.id, error: { code: -1, message: 'no active turn to interrupt' } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  p.s.send('second', []);
+  assert.deepEqual((await p.start('b')).input, [{ type: 'text', text: 'second' }]);
+});
+
+test('сообщение без метки отправителя не показываем: старый CLI её не присылает', timeout, async t => {
+  const p = session(t);
+  p.s.send('mine', []);
+  await p.open();
+  await p.start('a');
+  p.event('item/completed', userMessage('a', 'mine', null));
+  p.event('item/completed', userMessage('a', 'mine', undefined));
+  p.event('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  await until(() => p.ends.length === 1);
+  assert.deepEqual(p.history, []);
 });
 
 test('режим «Авто» ограничен проектом, не выдаёт дополнительные права и допускает остановку', timeout, async t => {
