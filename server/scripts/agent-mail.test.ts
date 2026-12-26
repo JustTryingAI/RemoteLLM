@@ -170,7 +170,7 @@ test('the sender learns that there will be no reply: Stop, a failure, silence, a
   const stopped = await ask('Stopped');
   await s.runtime.interrupt(stopped);
   await s.finish(stopped, 'half', { ok: false, subtype: 'interrupted' });
-  assert.match(last(), /no reply .*"Stopped".*the user stopped it\.$/);
+  assert.match(last(), /no reply .*"Stopped".*Stop was pressed in that chat\./);
   assert.equal(s.session(a).sent.length, 1, 'once');
   await s.finish(await ask('Failed'), 'half', { ok: false, subtype: 'error' });
   assert.match(last(), /its turn ended with an error\.$/);
@@ -205,6 +205,48 @@ test('an agent cannot write without end: after the limit it waits for a word fro
   await s.runtime.send(a, 'carry on');
   assert.equal((await s.tool(a, 'send_message', { chat: b, message: 'after the user' })).isError, false);
   assert.equal(notes(), 1);
+});
+
+test('a busy agent that reads a message an hour later sees when it was written and which letter it is about', async (t) => {
+  const s = await setup(t);
+  const clock = (h: number, m: number) => new Date(2026, 11, 26, h, m).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: clock(12, 5) });
+  const [a, b] = [s.chat('Coordinator'), s.chat('Helper')];
+  await s.runtime.send(a, 'a long task');
+  await s.tool(a, 'send_message', { chat: b, message: 'Check the\nrefund "today"' });
+  t.mock.timers.setTime(clock(12, 9));
+  await s.tool(a, 'send_message', { chat: b, message: 'x'.repeat(79) + '😀'.repeat(20) });
+  assert.match(s.session(b).sent[0].text, /"Coordinator" \(.*\), written at 2026-12-26 12:05\. /);
+  t.mock.timers.setTime(clock(12, 19));
+  await s.runtime.interrupt(b);
+  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
+  t.mock.timers.setTime(clock(13, 37));
+  assert.equal(JSON.parse((await s.tool(a, 'list_chats')).text).last_active, '2026-12-26 12:19', 'the same clock as in the messages');
+  await s.finish(a, 'the long task is done');
+  const [first, second] = s.session(a).sent.map((m) => m.text);
+  assert.ok(first.startsWith('[RemoteLLM] 2026-12-26 12:19: there will be no reply to your message of 2026-12-26 12:05, "Check the refund \\"today\\"", from the agent of chat "Helper" ('), first);
+  assert.ok(second.includes(`your message of 2026-12-26 12:09, "${'x'.repeat(79)}😀…", from`), second);
+  assert.ok(first.endsWith('): Stop was pressed in that chat. It may have gone on since then: list_chats shows its status. If it is working and you still need the reply, write to it again.'), first);
+  await s.tool(a, 'send_message', { chat: b, message: 'again' });
+  s.session(b).sent.shift(); // второе письмо сняла остановка
+  await s.finish(b, 'Checked');
+  assert.match(s.session(a).sent.at(-1)!.text, /"Helper" \(.*\), written at 2026-12-26 13:37\. .*\n\nChecked$/);
+
+  // Пока закрывается прежняя сессия, доставка ждёт. В тексте остаётся время, когда он написан.
+  s.hooks.closeMs = 150;
+  const reopen = async (id: string) => { await s.runtime.archive(id, true); await s.runtime.archive(id, false); };
+  await reopen(b);
+  t.mock.timers.setTime(clock(14, 0));
+  const late = s.tool(a, 'send_message', { chat: b, message: 'late' });
+  await s.settle();
+  t.mock.timers.setTime(clock(14, 5));
+  await late;
+  assert.match(s.session(b).sent[0].text, /written at 2026-12-26 14:00\. .*\n\nlate$/);
+  await reopen(a);
+  await s.finish(b, 'late reply');
+  t.mock.timers.setTime(clock(14, 9));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.match(s.session(a).sent[0].text, /written at 2026-12-26 14:05\. .*\n\nlate reply$/);
 });
 
 test('Stop in the asking chat also cancels the replies it waits for', async (t) => {
@@ -457,7 +499,7 @@ test('a crash is reported as a failure, even when it answers Stop', async (t) =>
   await assert.rejects(s.runtime.interrupt(b), /Query closed/);
   await s.settle();
   assert.equal(s.session(a).sent.length, 2, 'told once');
-  assert.match(s.session(a).sent.at(-1)!.text, /the user stopped it\.$/);
+  assert.match(s.session(a).sent.at(-1)!.text, /Stop was pressed in that chat\./);
 });
 
 test('nothing starts while the server is stopping', async (t) => {
