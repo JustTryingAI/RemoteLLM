@@ -139,6 +139,7 @@ export const ru: Dict<typeof en> = {
   codexSettingsChanged: 'Настройки Codex изменились во время обновления. Повторите отправку.',
   codexNoTurnId: 'Codex не вернул идентификатор хода',
   codexAutoDenied: 'В режиме «Авто» действие отклонено, поскольку требует дополнительных прав.',
+  codexOutsideMessage: 'Сообщение отправлено в Codex с компьютера:',
   codexWantsCommand: 'Codex просит выполнить команду',
   codexWantsEdit: 'Codex просит изменить файлы',
   codexStopTimeout: 'Codex не подтвердил остановку',

@@ -37,6 +37,8 @@ const CLOSE_GRACE_MS = 10_000;
 /** Потолок для сессии с фоновыми задачами: забытая команда (например, dev-сервер) не держит процесс вечно. */
 const BACKGROUND_MAX_MINUTES = 12 * 60;
 const SEND_WAIT_MS = 2_000;
+/** Сообщение другой программы, которое ждало конца хода, Codex берёт за доли секунды. Закрывать сессию можно после этого. */
+const REOPEN_DELAY_MS = 1_000;
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -85,6 +87,8 @@ type Live = {
   background: number;
   /** Ты нажал «Стоп» — итог этого хода не ошибка, а остановка. */
   interrupted?: boolean;
+  /** Режим сменили во время хода. Codex узнаёт его с нашим следующим ходом, а чужой мог бы начаться раньше. */
+  reopen?: boolean;
 };
 
 type Pending = {
@@ -440,7 +444,16 @@ export class Runtime {
     const text = this.describeSettings(chat, next);
     if (JSON.stringify(next) === JSON.stringify(chat.nextSettings ?? {})) return true;
     this.store.update(chat.id, { nextSettings: text.en ? next : undefined });
+    const live = this.live.get(chat.id);
+    if (live?.session.opening) {
+      this.applyDeferred(chat, live);
+      return true;
+    }
     this.store.append(chat.id, text.en ? notice('queuedSettings', { settings: text }) : notice('queuedCancelled'));
+    if (change.mode) {
+      const { permissionMode, fullAuto, fullAccess } = { ...chat, ...next.mode };
+      live?.session.nextRights?.({ permissionMode, fullAuto, fullAccess });
+    }
     return true;
   }
 
@@ -459,6 +472,7 @@ export class Runtime {
         permissionMode: selected.permissionMode, fullAuto: selected.fullAuto, fullAccess: selected.fullAccess,
         model: selected.modelChoice, effort: selected.effort, fast: selected.fast,
       });
+      if (next.mode) live.reopen = true;
     } else {
       live.resumeBacklog = !!live.backlog?.length;
       this.close(live);
@@ -494,9 +508,14 @@ export class Runtime {
       this.checkAutoChange(chat);
       this.store.append(chat.id, notice('autoOff'));
     }
+    const previous = chat.permissionMode;
     this.store.update(chatId, { permissionMode: mode, fullAuto: false, fullAccess: false });
     const live = this.live.get(chatId);
-    if (live && !live.closing) await live.session.setPermissionMode(mode);
+    if (!live || live.closing) return;
+    // Codex узнаёт новый режим с нашим следующим ходом. Чужой (codex queue) может начаться раньше
+    // и пошёл бы со старыми правами, поэтому свободную сессию закрываем: она откроется уже с новыми.
+    if (this.engineOf(chat).settingsBetweenTurns && mode !== previous) this.close(live);
+    else await live.session.setPermissionMode(mode);
   }
 
   /** Выбрать модель (значение из models()); undefined — модель по умолчанию. */
@@ -858,7 +877,7 @@ export class Runtime {
     clearTimeout(live.idleTimer);
     // Вместе с сессией оборвались бы и её фоновые задачи.
     const minutes = live.background ? Math.max(BACKGROUND_MAX_MINUTES, this.cfg.idleCloseMinutes) : this.cfg.idleCloseMinutes;
-    live.idleTimer = setTimeout(() => this.close(live), minutes * 60_000);
+    live.idleTimer = setTimeout(() => this.close(live), live.reopen ? REOPEN_DELAY_MS : minutes * 60_000);
     live.idleTimer.unref();
   }
 
