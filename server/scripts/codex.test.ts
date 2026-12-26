@@ -43,7 +43,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
   const ids: string[] = [];
   const targetsAtStart: (string | undefined)[] = [];
   const contexts: Parameters<SessionEvents['context']>[0][] = [];
-  const counts = { turnStart: 0 };
+  const counts = { turnStart: 0, messageRead: 0 };
   const s = p.engine.start({
     cwd: process.cwd(), sessionId: 'old', resume, fullAuto, fullAccess, permissionMode: 'default', effort: 'medium',
     events: {
@@ -53,7 +53,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
       ask: ask ?? (async () => ({ decision: 'deny', always: false })),
       activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
-      turnStart() { counts.turnStart++; }, turnDropped() {}, background() {},
+      turnStart() { counts.turnStart++; }, messageRead() { counts.messageRead++; }, turnDropped() {}, background() {},
     },
   });
   t.after(() => s.close(0));
@@ -529,9 +529,9 @@ test('права, выбранные во время хода, Codex получ�
 });
 
 /** Наш turn/start уже отправлен, а Codex в это время ведёт чужой ход x. */
-async function behindOutside(t: TestContext, ask?: SessionEvents['ask']) {
+async function behindOutside(t: TestContext, ask?: SessionEvents['ask'], messageId?: string) {
   const p = session(t, false, ask);
-  p.s.send('mine', []);
+  p.s.send('mine', [], messageId);
   await p.open();
   const m = await p.next('turn/start');
   p.event('turn/started', { turn: { id: 'x', status: 'inProgress' } });
@@ -582,6 +582,53 @@ test('Codex отказался начать наш ход: чужой ведём
   p.end('x');
   await until(() => p.ends.length === 1);
   assert.deepEqual(kinds(p), ['system', 'user', 'error', 'answer x']);
+});
+
+test('письмо агента и чужой ход: ответ чужого хода отправителю не уходит', timeout, async t => {
+  const ok = await behindOutside(t, undefined, 'm1');
+  ok.reply();
+  ok.end('x');
+  ok.started();
+  ok.end('b');
+  await until(() => ok.ends.length === 2);
+  assert.deepEqual(ok.ends.map((e) => e.messageId), [undefined, 'm1']);
+  const refused = await behindOutside(t, undefined, 'm2');
+  refused.send({ id: refused.m.id, error: { code: -1, message: 'refused' } });
+  await until(() => refused.ends.length === 1);
+  assert.deepEqual([refused.ends[0].messageId, refused.ends[0].ok, refused.ends[0].queued], ['m2', false, true]);
+  refused.end('x');
+  await until(() => refused.ends.length === 2);
+  assert.equal(refused.ends[1].messageId, undefined);
+});
+
+test('«Стоп» и отказ начать ход по письму: итог один, остановка', timeout, async t => {
+  const p = await behindOutside(t, undefined, 'm1');
+  await p.s.interrupt();
+  const stop = await p.next('turn/interrupt');
+  p.send({ id: p.m.id, error: { code: -1, message: 'refused' } });
+  p.send({ id: stop.id, result: {} });
+  p.end('x', 'interrupted');
+  await until(() => p.ends.length === 1);
+  assert.equal(p.ends[0].subtype, 'interrupted');
+  assert.deepEqual(kinds(p), ['system', 'user']);
+});
+
+test('Codex сообщает, когда берётся за наше сообщение, но не за уточнение', timeout, async t => {
+  const p = await behindOutside(t);
+  p.send({ id: p.m.id, result: { turn: { id: 'x' } } });
+  p.say('x');
+  await until(() => p.history.length === 3);
+  const accepted = p.s.steer(p.s.steerTarget!, 'clarify', []);
+  const steer = await p.next('turn/steer');
+  p.send({ id: steer.id, result: { turnId: 'x' } });
+  assert.equal(await accepted, true);
+  assert.equal(p.counts.messageRead, 0);
+  p.event('item/completed', userMessage('x', 'mine', p.m.params.clientUserMessageId));
+  p.event('item/completed', userMessage('x', 'clarify', steer.params.clientUserMessageId));
+  p.end('x');
+  await until(() => p.ends.length === 1);
+  assert.equal(p.counts.messageRead, 1);
+  assert.equal(p.history.length, 3, 'своих сообщений в ленте второй раз нет');
 });
 
 test('«Стоп» между чужим ходом и своим останавливает оба, итог один', timeout, async t => {
