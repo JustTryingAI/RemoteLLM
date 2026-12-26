@@ -456,6 +456,10 @@ export class Runtime implements MailHost {
       const live = await this.openForMail(to);
       if (typeof result === 'object') {
         this.hand(live, chat, { kind: 'user', text: result.text, peer: { ...this.peer(sender, chat), reply: true } }, reply(who, result.text));
+        // Человек в чате ответившего видит, кому ушёл ответ.
+        const { agent, title, project } = this.peer(chat, sender);
+        const name = textsOf((lang) => [agent, title, project && t(lang, 'mailProject', { project })].filter(Boolean).join(' · '));
+        this.store.append(from, notice('mailReplied', { name }));
       } else this.hand(live, chat, notice('mailNoReply', { agent: who.agent, title: who.title }), noReply(who, result));
     } catch (err) {
       if (this.stopping || !this.mailOn || !this.store.get(to)) return;

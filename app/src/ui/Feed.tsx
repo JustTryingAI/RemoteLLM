@@ -160,7 +160,7 @@ function AssistantItem({ chatId, text, cursor }: { chatId: string; text: string;
   );
 }
 
-/** Заметки сервера о ходе, оборванном не тобой: перезапуск сервера, падение процесса Claude. */
+/** Заметки сервера о ходе, оборванном не тобой: перезапуск сервера, падение процесса Claude. Только в старых записях без перевода, у новых есть code. */
 const INTERRUPTED_RE = /ход прерван|посреди хода/i;
 
 /**
@@ -515,7 +515,7 @@ export function Feed(props: {
     !!props.onContinue &&
     !props.working &&
     !!lastEntry &&
-    ((lastEntry.kind === 'system' && (lastEntry.code === 'interrupted' || INTERRUPTED_RE.test(lastEntry.text))) ||
+    ((lastEntry.kind === 'system' && (lastEntry.code === 'interrupted' || (!lastEntry.l10n && INTERRUPTED_RE.test(lastEntry.text)))) ||
       (lastEntry.kind === 'result' && !!lastEntry.stopped));
 
   const pending: FeedItem | undefined = props.streaming ? {
@@ -546,9 +546,7 @@ export function Feed(props: {
             ));
             break;
           case 'user':
-            body = item.entry.peer ? (
-              <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} incoming />
-            ) : /^\/compact\b/.test(item.entry.text.trim()) ? (
+            body = !item.entry.peer && /^\/compact\b/.test(item.entry.text.trim()) ? (
               <div class="pill-note">
                 <Icon name="layers" size={14} />
                 {t('feed.compactRequested')}
@@ -561,7 +559,9 @@ export function Feed(props: {
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
-                {item.entry.text && (
+                {item.entry.peer ? (
+                  <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} incoming />
+                ) : item.entry.text && (
                   <div class="message-line message-line--me">
                     <div class="bubble bubble--me">{userText(item.entry.text)}</div>
                     <MessageTools mine text={item.entry.text} at={item.entry.at} />

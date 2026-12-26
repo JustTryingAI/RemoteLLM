@@ -52,6 +52,13 @@ const entries = {
     { kind: 'tool_result', toolUseId: 'x', isError: false, preview: 'completed' },
     { kind: 'error', text: 'Сбой после моего сообщения' },
   ]),
+  // Название чата в строке об ответе может быть любым: ссылкой без пробелов или словами об обрыве.
+  c4: feed(['https://github.com/JustTryingAI/RemoteLLM/issues/113#issueco', 'Почему ход прерван посреди хода'].flatMap(title => [
+    { kind: 'user', text: 'Вопрос', peer: from },
+    { kind: 'assistant', text: 'Ответ' },
+    done,
+    { kind: 'system', text: 'Reply sent: Claude · ' + title, l10n: { ru: { text: 'Ответ отправлен: Claude · ' + title } } },
+  ])),
 }
 
 async function open(browser, width, theme, settings, hash = '#/') {
@@ -70,7 +77,7 @@ async function open(browser, width, theme, settings, hash = '#/') {
       Object.assign(settings, request.postDataJSON())
     }
     const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
-    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude) }
+    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Ответы', codex) }
     if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
     return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
   })
@@ -128,7 +135,21 @@ async function failures(browser, width, theme) {
   assert.deepEqual(['Оборванная', 'Отказ', 'Доставлено'].map(s => text.includes(s)), [true, true, false])
   assert.equal(await page.locator('a.peer').count(), 1, 'архивный чат не открыть, подпись без ссылки')
   assert.equal(await page.locator('.peer', { hasText: 'Архивный' }).count(), 2)
+  // Письмо ждало очереди: пометка стоит прямо над ним, как у сообщения человека.
+  assert.deepEqual(await page.locator('.feed__delivery').allTextContents(), ['Отправлено в очередь'])
+  assert.equal(await page.locator('.feed__delivery + .message-line--me .bubble--peer', { hasText: 'Письмо в очереди' }).count(), 1)
   assert.equal(await page.getByRole('button', { name: 'Повторить задачу' }).count(), 0, 'письмо агента не повторяем от имени человека')
+  assert.deepEqual(p.errors, [])
+  await p.close()
+}
+
+async function replied(browser, width, theme) {
+  const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c4'), { page } = p
+  const lines = page.locator('.feed .pill-note', { hasText: 'Ответ отправлен: Claude · ' })
+  await lines.nth(1).waitFor()
+  assert.deepEqual(await lines.evaluateAll(all => all.map(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth)), [false, false], 'название видно целиком')
+  assert.equal(await page.getByRole('button', { name: 'Продолжить', exact: true }).count(), 0, 'ход закончен, продолжать нечего')
+  await p.shot('replied')
   assert.deepEqual(p.errors, [])
   await p.close()
 }
@@ -177,7 +198,7 @@ async function messages(browser, width, theme) {
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
-    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme), ...(w === 390 ? [failures(browser, w, theme)] : [])]))
+    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme), replied(browser, w, theme), ...(w === 390 ? [failures(browser, w, theme)] : [])]))
     const old = await open(browser, 390, 'light', { codexImagePreviews: true })
     await openSettings(old.page)
     assert.equal(await old.page.locator('.sheet .menu__item', { hasText: 'Переписка агентов' }).count(), 0, 'старый сервер: строки нет')
