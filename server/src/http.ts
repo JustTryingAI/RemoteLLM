@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { mailAllows, mailRpc } from './agentMail.js';
 import { CONFIG_FILE, type Config } from './config.js';
 import { Devices, type Identity } from './devices.js';
 import { errorText, HttpError } from './errors.js';
@@ -183,11 +184,14 @@ export function createApi(
     {
       method: 'PATCH', pattern: /^\/api\/settings\/tools$/,
       handler: ({ body }) => {
-        const { codexImagePreviews: value, codexImageScope: scope } = obj(body);
+        const { codexImagePreviews: value, codexImageScope: scope, agentMail } = obj(body);
+        if (agentMail !== undefined && typeof agentMail !== 'boolean') throw new HttpError(400, 'agentMailBoolean');
         if (scope !== undefined && !isImageScope(scope)) throw new HttpError(400, 'unknownImageScope');
-        if ((value !== undefined || scope === undefined) && typeof value !== 'boolean')
+        if ((value !== undefined || (scope === undefined && agentMail === undefined)) && typeof value !== 'boolean')
           throw new HttpError(400, 'previewsBoolean');
-        return runtime.setToolPreviews(value, scope);
+        if (value !== undefined || scope !== undefined) runtime.setToolPreviews(value, scope);
+        if (agentMail !== undefined) runtime.setAgentMail(agentMail);
+        return store.toolSettings();
       },
     },
     { method: 'GET', pattern: /^\/api\/agents\/status$/, handler: () => runtime.agentStatus() },
@@ -433,6 +437,14 @@ export function createApi(
       if (method === 'POST' && url.pathname === '/api/devices/pair') {
         const body = obj(await readBody(req, 4096));
         return send(res, 200, devices.redeem(body.code, req.headers['user-agent'], lang));
+      }
+      // Почта агентов: у каждого чата свой ключ, токена приложения агент не видит.
+      const mail = /^\/api\/agents\/([\w-]+)\/mcp$/.exec(url.pathname);
+      if (mail) {
+        if (!mailAllows(cfg.token, mail[1], req.headers.authorization)) return send(res, 401, { error: t(lang, 'tokenRequired') });
+        if (method !== 'POST') return send(res, 405, { error: t(lang, 'notFound') });
+        const answer = await mailRpc(runtime, mail[1], await readBody(req, 1024 * 1024));
+        return answer ? send(res, 200, answer) : void res.writeHead(202).end();
       }
       const auth = req.headers.authorization;
       const who = devices.authenticate(auth?.startsWith('Bearer ') ? auth.slice(7) : undefined);

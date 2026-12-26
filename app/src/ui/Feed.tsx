@@ -8,10 +8,11 @@ import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
 import { useAgent, useApp } from '../store';
-import type { StoredEntry } from '../types';
+import type { Peer, StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
 import { openFile, resolveFile } from '../files';
+import { go, href } from '../router';
 
 function userText(text: string) {
   const links = webLinks(text);
@@ -44,6 +45,8 @@ const KIND: Record<string, string> = {
   WebFetch: t('feed.kindWeb'),
   WebSearch: t('feed.kindWeb'),
   AskUserQuestion: t('feed.kindQuestion'),
+  mcp__remotellm__list_chats: t('feed.kindChats'),
+  mcp__remotellm__send_message: t('feed.kindLetter'),
 };
 
 const dayDate = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
@@ -105,27 +108,65 @@ function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boo
   );
 }
 
-const ClaudeBubble = memo(function ClaudeBubble({ text, cursor }: { text: string; cursor?: boolean }) {
+const ClaudeBubble = memo(function ClaudeBubble({ text, cursor, peer }: { text: string; cursor?: boolean; peer?: Peer }) {
   return (
-    <div class={`bubble bubble--claude${isWide(text) ? ' bubble--wide' : ''}`}>
+    <div class={`bubble bubble--${peer ? 'peer' : 'claude'}${isWide(text) ? ' bubble--wide' : ''}`}>
+      {peer && <PeerLabel peer={peer} incoming={false} />}
       <MessageBody html={renderMarkdown(text)} />
       {cursor && <span class="stream__cursor" aria-hidden="true" />}
     </div>
   );
 });
 
-/** Ответ Claude и картинки, пути к которым он упомянул. */
-function AssistantItem({ chatId, text, cursor }: { chatId: string; text: string; cursor?: boolean }) {
+/** Подпись сообщения между агентами: кому написал агент этого чата или кто написал ему. */
+function PeerLabel({ peer, incoming }: { peer: Peer; incoming: boolean }) {
+  // Чат могли переименовать: показываем нынешнее название.
+  const known = useApp((s) => s.chats[peer.chatId]?.title);
+  const title = known ?? peer.title;
+  const route = { name: 'chat' as const, id: peer.chatId };
+  const label = t(incoming ? 'feed.peerFrom' : 'feed.peerTo', {
+    name: [peer.agent, title, peer.project && t('feed.peerProject', { project: peer.project })].filter(Boolean).join(' · '),
+  });
+  // Чат в архиве: открывать нечего.
+  return known === undefined ? (
+    <div class="peer">
+      <Icon name="talk" size={16} />
+      <span>{label}</span>
+    </div>
+  ) : (
+    <a class="peer" href={href(route)} onClick={(e) => { e.preventDefault(); go(route); }}>
+      <Icon name="talk" size={16} />
+      <span>{label}</span>
+    </a>
+  );
+}
+
+/** Сообщение, которое пришло от агента другого чата. */
+function PeerMessage({ peer, text, at }: { peer: Peer; text: string; at: string }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return (
+    <div class="message-line message-line--me">
+      <div class={`bubble bubble--peer${isWide(text) ? ' bubble--wide' : ''}`}>
+        <PeerLabel peer={peer} incoming />
+        <MessageBody html={html} />
+      </div>
+      <MessageTools mine text={text} at={at} />
+    </div>
+  );
+}
+
+/** Ответ Claude и картинки, пути к которым он упомянул. С peer — сообщение агенту другого чата: ответ получает его уже на экране. */
+function AssistantItem({ chatId, text, cursor, peer }: { chatId: string; text: string; cursor?: boolean; peer?: Peer }) {
   const images = useMemo(() => cursor ? [] : imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text, cursor]);
   return (
     <>
-      <ClaudeBubble text={text} cursor={cursor} />
+      <ClaudeBubble text={text} cursor={cursor} peer={peer} />
       <ImageStrip items={images} hideMissing />
     </>
   );
 }
 
-/** Заметки сервера о ходе, оборванном не тобой: перезапуск сервера, падение процесса Claude. */
+/** Заметки сервера о ходе, оборванном не тобой: перезапуск сервера, падение процесса Claude. Только в старых записях без перевода, у новых есть code. */
 const INTERRUPTED_RE = /ход прерван|посреди хода/i;
 
 /**
@@ -297,7 +338,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
       {open ? (
         <div class="actions__list">
           {actions.map((a) => (
-            <ActionItem action={a} />
+            <ActionItem key={a.use.seq} action={a} />
           ))}
         </div>
       ) : (
@@ -380,7 +421,7 @@ function limitSelectAllToMessage() {
     if (!sel || sel.isCollapsed) return;
     const node = sel.getRangeAt(0).commonAncestorContainer;
     const parent = node instanceof Element ? node : node.parentElement;
-    const message = parent?.closest<HTMLElement>('.chat-body .bubble--me, .chat-body .bubble--claude .prose');
+    const message = parent?.closest<HTMLElement>('.chat-body .bubble--me, .chat-body .bubble--claude .prose, .chat-body .bubble--peer .prose');
     if (!message) return;
     event.preventDefault();
     message.contentEditable = 'true';
@@ -436,7 +477,8 @@ export function Feed(props: {
   const lastUser = useMemo(() => {
     for (let i = props.entries.length - 1; i >= 0; i--) {
       const e = props.entries[i];
-      if (e.kind === 'user') return e;
+      // Письмо другого агента повторить нельзя: оно ушло бы от имени человека.
+      if (e.kind === 'user') return e.peer ? undefined : e;
     }
   }, [props.entries]);
   // Ключ ответа — его номер от первой записи, с которой чат открыли: ранние записи,
@@ -467,7 +509,7 @@ export function Feed(props: {
     !!props.onContinue &&
     !props.working &&
     !!lastEntry &&
-    ((lastEntry.kind === 'system' && (lastEntry.code === 'interrupted' || INTERRUPTED_RE.test(lastEntry.text))) ||
+    ((lastEntry.kind === 'system' && (lastEntry.code === 'interrupted' || (!lastEntry.l10n && INTERRUPTED_RE.test(lastEntry.text)))) ||
       (lastEntry.kind === 'result' && !!lastEntry.stopped));
 
   const pending: FeedItem | undefined = props.streaming ? {
@@ -498,7 +540,7 @@ export function Feed(props: {
             ));
             break;
           case 'user':
-            body = /^\/compact\b/.test(item.entry.text.trim()) ? (
+            body = !item.entry.peer && /^\/compact\b/.test(item.entry.text.trim()) ? (
               <div class="pill-note">
                 <Icon name="layers" size={14} />
                 {t('feed.compactRequested')}
@@ -511,7 +553,9 @@ export function Feed(props: {
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
-                {item.entry.text && (
+                {item.entry.peer ? (
+                  <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} />
+                ) : item.entry.text && (
                   <div class="message-line message-line--me">
                     <div class="bubble bubble--me">{userText(item.entry.text)}</div>
                     <MessageTools mine text={item.entry.text} at={item.entry.at} />
@@ -521,7 +565,7 @@ export function Feed(props: {
             );
             break;
           case 'assistant':
-            body = <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} />;
+            body = <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} peer={item.entry.peer} />;
             break;
           case 'actions':
             body = (
