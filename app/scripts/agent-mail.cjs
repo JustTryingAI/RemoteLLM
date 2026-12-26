@@ -157,7 +157,7 @@ async function replied(browser, width, theme) {
   const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c4'), { page } = p
   const lines = page.locator('.feed .pill-note', { hasText: 'не доставлен' })
   await lines.nth(1).waitFor()
-  assert.deepEqual(await page.locator('.peer').allTextContents(), ['От кого', 'Кому'].map(s => s + ': Claude · Проверка оплаты · проект\u00a0Банк'))
+  assert.deepEqual(await page.locator('.peer').allTextContents(), ['От кого письмо', 'Кому пишу'].map(s => s + ': Claude · Проверка оплаты · проект\u00a0Банк'))
   assert.deepEqual((await page.locator('.feed .prose').allTextContents()).map(s => s.trim()), ['Вопрос', 'Смотрю', 'Готово: art/hit_01.webp', 'Ответ человеку'], 'порядок прежний, текст не повторяется')
   assert.deepEqual(await page.locator('.bubble--claude .prose').allInnerTexts(), ['Смотрю', 'Ответ человеку'], 'пузырём письма стал только ушедший ответ')
   const sent = page.locator('.message-line:not(.message-line--me)', { has: page.locator('.bubble--peer') })
@@ -168,7 +168,7 @@ async function replied(browser, width, theme) {
   const node = page.locator('.message-line', { hasText: 'Ответ человеку' })
   await node.evaluate(el => { el.kept = el.querySelector('.prose').kept = true })
   p.push({ type: 'entry', chatId: 'c4', entry: { kind: 'replied', seqs: [6], peer: from, seq: entries.c4.length + 1, at } })
-  await node.locator('.peer', { hasText: 'Кому' }).waitFor()
+  await node.locator('.peer', { hasText: 'Кому пишу' }).waitFor()
   assert.deepEqual(await node.evaluate(el => [el.kept, el.querySelector('.prose').kept]), [true, true], 'ответ не создан заново')
   assert.deepEqual(await lines.evaluateAll(all => all.map(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth)), [false, false], 'название видно целиком')
   assert.equal(await page.getByRole('button', { name: 'Продолжить', exact: true }).count(), 0, 'ход закончен, продолжать нечего')
@@ -181,7 +181,7 @@ async function messages(browser, width, theme) {
   const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c1'), { page } = p
   const peers = page.locator('.bubble--peer')
   await peers.nth(1).waitFor()
-  assert.deepEqual(await page.locator('.peer').allTextContents(), ['Кому: ', 'Ответ: '].map(s => s + 'Codex · Сборка магазина с очень длинным названием для проверки ширины'), 'название нынешнее')
+  assert.deepEqual(await page.locator('.peer').allTextContents(), ['Кому пишу: ', 'Ответ: '].map(s => s + 'Codex · Сборка магазина с очень длинным названием для проверки ширины'), 'название нынешнее')
   const box = await peers.evaluateAll(all => all.map(el => {
     const a = el.getBoundingClientRect(), f = el.closest('.feed').getBoundingClientRect()
     return { left: a.left - f.left, right: f.right - a.right, wide: el.scrollWidth > el.clientWidth + 1, background: getComputedStyle(el).backgroundColor }
@@ -204,7 +204,7 @@ async function messages(browser, width, theme) {
   await p.shot('sender')
   await page.locator('.peer').first().click()
   await page.waitForURL('**/#/chat/c2')
-  await page.locator('.peer', { hasText: 'От кого: Claude · Проверка оплаты · проект\u00a0Банк' }).waitFor()
+  await page.locator('.peer', { hasText: 'От кого письмо: Claude · Проверка оплаты · проект\u00a0Банк' }).waitFor()
   assert.deepEqual(await page.locator('.peer span').evaluateAll(all => all.map(e => e.scrollWidth > e.clientWidth + 1)), [false, false], 'подпись видна целиком')
   assert.equal((await peers.first().locator('.prose').textContent()).trim(), '/compact из письма', 'команда из письма остаётся текстом')
   assert.equal(await page.getByText('send_message').count(), 0)
