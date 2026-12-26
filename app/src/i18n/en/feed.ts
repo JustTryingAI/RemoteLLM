@@ -24,6 +24,7 @@ export default {
   'feed.running': 'Running',
   'feed.blocked': 'Blocked',
   'feed.stopped': 'Stopped',
+  'feed.actionStopped': 'Stopped',
   'feed.ms': '{n} ms',
   'feed.noAnswer': 'No answer',
   'feed.denied': 'Denied',
