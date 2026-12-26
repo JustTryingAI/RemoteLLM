@@ -57,6 +57,8 @@ export type Chat = {
   unread: boolean;
   /** Последнее слово за агентом, и это вопрос тебе (обычным текстом, не карточкой). */
   asks?: boolean;
+  /** Вопрос человеку, на который он ещё не ответил. asks меняет и ход по письму другого агента, отсюда его возвращаем. */
+  asked?: boolean;
   createdAt: string;
   updatedAt: string;
   /** Оценка стоимости сессии в USD по ценам API (при подписке это не счёт). */
@@ -78,11 +80,18 @@ export type HookDetails = {
   counts?: Partial<Record<'warning' | 'stop' | 'feedback' | 'context' | 'error' | 'other', number>>;
 };
 
+/**
+ * Переписка агентов. У записи user — кто написал этому чату, у assistant — кому написал его агент.
+ * reply — это ответ на сообщение отсюда, project — имя проекта, если он другой.
+ * Названия сохраняем: чат могут переименовать, а проект убрать.
+ */
+export type Peer = { chatId: string; title: string; agent: string; project?: string; reply?: boolean };
+
 type EntryBody =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   /** sendId — номер отправки у клиента: повтор с ним не станет вторым сообщением. sentAt — когда написано, если связь пропадала и сообщение пришло позже. */
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; sendId?: string; sentAt?: string }
-  | { kind: 'assistant'; text: string; startedAfterSeq?: number }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string }
+  | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
   | {
@@ -117,6 +126,8 @@ type EntryBody =
       numTurns: number;
       errors?: string[];
     }
+  /** Ответы с номерами seqs доставлены агенту другого чата: приложение покажет их его собеседнику, а не человеку. */
+  | { kind: 'replied'; seqs: number[]; peer: Peer }
   | { kind: 'error'; text: string }
   /** code 'interrupted' — ход оборвался (перезапуск сервера, процесс агента упал): приложение предложит «Продолжить». */
   | { kind: 'system'; text: string; code?: 'interrupted' };
@@ -133,6 +144,9 @@ export type StoredEntry = Entry & { seq: number; at: string };
 export function notice(key: Key, params?: Params, code?: 'interrupted'): Entry {
   return { kind: 'system', ...localized({ text: texts(key, params) }), ...(code ? { code } : {}) };
 }
+
+/** Отметка в списке чатов, когда ход оборвался: вопрос человеку, заданный раньше, всё ещё ждёт. */
+export const openQuestion = (chat: Chat) => (chat.asked ? { asks: true, unread: true } : { asks: false });
 
 /** Ошибка в чате на всех языках. */
 export function errorEntry(err: unknown): Entry {
@@ -172,6 +186,7 @@ export class Store {
   private readonly toolsFile: string;
   private previews = true;
   private imageScope: ImageScope = 'current';
+  private agentMail = false;
   private chats = new Map<string, Chat>();
   // Все чаты проекта, включая архивные, сохраняются вместе в chats.json.
   private readonly steerProjects = new Set<string>();
@@ -185,6 +200,7 @@ export class Store {
         const settings = JSON.parse(readFileSync(this.toolsFile, 'utf8'));
         this.previews = settings?.codexImagePreviews !== false;
         if (isImageScope(settings?.codexImageScope)) this.imageScope = settings.codexImageScope;
+        this.agentMail = settings?.agentMail === true;
       } catch (err) {
         // Испорченный файл настроек не должен мешать запуску — берём значения по умолчанию.
         console.warn(`tool-settings.json is unreadable, using defaults: ${(err as Error).message}`);
@@ -211,17 +227,23 @@ export class Store {
       if (chat.status === 'working' || chat.status === 'waiting') {
         this.append(chat.id, notice('serverRestarted', undefined, 'interrupted'));
         if (chat.nextSettings) this.append(chat.id, notice('queuedCancelledRestart'));
-        this.update(chat.id, { status: 'idle', nextSettings: undefined });
+        this.update(chat.id, { status: 'idle', nextSettings: undefined, ...openQuestion(chat) });
       }
     }
   }
 
-  toolSettings() { return { codexImagePreviews: this.previews, codexImageScope: this.imageScope }; }
+  toolSettings() { return { codexImagePreviews: this.previews, codexImageScope: this.imageScope, agentMail: this.agentMail }; }
 
   setToolPreviews(enabled = this.previews, scope = this.imageScope) {
-    writeAtomic(this.toolsFile, JSON.stringify({ codexImagePreviews: enabled, codexImageScope: scope }));
+    writeAtomic(this.toolsFile, JSON.stringify({ ...this.toolSettings(), codexImagePreviews: enabled, codexImageScope: scope }));
     this.previews = enabled;
     this.imageScope = scope;
+    return this.toolSettings();
+  }
+
+  setAgentMail(enabled: boolean) {
+    writeAtomic(this.toolsFile, JSON.stringify({ ...this.toolSettings(), agentMail: enabled }));
+    this.agentMail = enabled;
     return this.toolSettings();
   }
 
@@ -331,14 +353,15 @@ export class Store {
       const preview = textsOf((lang) => {
         const source = entry.l10n?.[lang]?.text ?? entry.text;
         const text = (plainText(source) || (entry.kind === 'user' && entry.images?.length ? t(lang, 'previewImage') : '')).slice(0, PREVIEW_LEN);
+        if (entry.kind === 'user' && entry.peer) return `${entry.peer.agent}: ${text}`;
         return entry.kind === 'user' ? t(lang, 'previewYou', { text }) : text;
       });
       chat.lastPreview = preview.en;
       chat.l10n = mergeL10n(dropL10n(chat.l10n, ['lastPreview']), l10nOf({ lastPreview: preview }));
     }
     // Вызов инструмента после вопроса — агент не ждал ответа и пошёл дальше.
-    if (entry.kind === 'assistant') chat.asks = endsWithQuestion(entry.text);
-    else if (entry.kind === 'user' || entry.kind === 'tool_use') chat.asks = false;
+    if (entry.kind === 'assistant' && !entry.peer) chat.asks = endsWithQuestion(entry.text);
+    else if ((entry.kind === 'user' && !entry.peer) || entry.kind === 'tool_use') chat.asks = false;
     this.persist();
     this.listeners.onEntry(chatId, stored);
     return stored;

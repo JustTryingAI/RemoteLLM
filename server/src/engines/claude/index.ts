@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, type UUID } from 'node:crypto';
+import { MAIL_SERVER, MAIL_TOOLS } from '../../agentMail.js';
 import {
   getSessionInfo,
   getSessionMessages,
@@ -177,8 +178,11 @@ export class ClaudeSession implements EngineSession {
   /** Ключ хода: уточнение к уже законченному ходу не примем. */
   steerTarget: string = randomUUID();
   /** Сообщения, которые ждут конца хода. Отдаём по одному: каждому — свой ход. */
-  private queue: SDKUserMessage[] = [];
-  /** Уточнения этого хода. Успел ли Claude их прочитать, SDK не сообщает. */
+  private queue: { message: SDKUserMessage; messageId?: string }[] = [];
+  /** Последнее отданное сообщение: его метка для SDK и messageId, если оно от другого агента. */
+  private current?: UUID;
+  private answering?: string;
+  /** Уточнения, которых Claude ещё не прочитал. */
   private steers: UUID[] = [];
   /** Итог хода с уточнениями: ждём, остановится Claude или начнёт по ним новый ход. */
   private ending?: TurnResult;
@@ -207,7 +211,15 @@ export class ClaudeSession implements EngineSession {
         includeHookEvents: true,
         ...(opts.hooksOff ? { settings: { disableAllHooks: true } } : {}),
         canUseTool,
-        env: { ...childEnv(), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : {}) },
+        ...(opts.mail ? {
+          // Ключ передаём через окружение: настройки MCP видны в командной строке процесса.
+          mcpServers: { [MAIL_SERVER]: { type: 'http' as const, url: opts.mail.url, headers: { Authorization: 'Bearer ${REMOTELLM_MAIL_KEY}' } } },
+          allowedTools: MAIL_TOOLS.map((tool) => `mcp__${MAIL_SERVER}__${tool}`),
+        } : {}),
+        env: {
+          ...childEnv(), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : {}),
+          ...(opts.mail ? { REMOTELLM_MAIL_KEY: opts.mail.key } : {}),
+        },
         stderr: (data) => {
           const line = data.trim();
           if (line) opts.events.log(line);
@@ -225,15 +237,17 @@ export class ClaudeSession implements EngineSession {
   }
 
   /** Сообщение, отданное Claude посреди хода, он прочитает в этом же ходе. Поэтому очередь держим сами. */
-  send(text: string, images: OutgoingImage[]): void {
-    const message = userMessage(text, images);
-    if (this.busy) this.queue.push(message);
-    else this.push(message);
+  send(text: string, images: OutgoingImage[], messageId?: string): void {
+    const next = { message: userMessage(text, images), messageId };
+    if (this.busy) this.queue.push(next);
+    else this.push(next);
   }
 
-  private push(message: SDKUserMessage): void {
+  private push({ message, messageId }: { message: SDKUserMessage; messageId?: string }): void {
     this.unanswered = true;
-    this.input.push(message);
+    this.answering = messageId;
+    this.current = randomUUID();
+    this.input.push({ ...message, uuid: this.current });
   }
 
   /** Claude прочитает уточнение после текущего шага (priority: 'next'). */
@@ -246,7 +260,7 @@ export class ClaudeSession implements EngineSession {
       this.input.push({ ...message, uuid, priority: 'next' });
     } else {
       // Ответа ждёт фоновая задача, а сам агент свободен: это обычное сообщение.
-      this.push(message);
+      this.push({ message });
     }
     return true;
   }
@@ -327,9 +341,11 @@ export class ClaudeSession implements EngineSession {
     if (!result) return;
     this.ending = undefined;
     clearTimeout(this.endingTimer);
-    const next = more ? undefined : this.queue.shift();
+    // Отданное сообщение ещё ждёт своего хода: следующее отдадим после него.
+    const waits = more || this.unanswered;
+    const next = waits ? undefined : this.queue.shift();
     this.steerTarget = randomUUID();
-    this.opts.events.turnEnd(result, more || !!next);
+    this.opts.events.turnEnd(result, waits || !!next);
     if (next) this.push(next);
   }
 
@@ -417,7 +433,13 @@ export class ClaudeSession implements EngineSession {
         if (empty) return;
         this.inTurn = false;
         this.acted = false;
-        this.unanswered = false;
+        // Какие сообщения прочитал этот ход, SDK перечисляет сам. Если Claude начал ход без человека (origin)
+        // и нашего сообщения не читал, это ещё не ответ на него.
+        const read = msg.user_message_uuids;
+        const earlier = this.unanswered && (read ? !read.includes(this.current!) : !!msg.origin);
+        const messageId = this.unanswered && !earlier ? this.answering : undefined;
+        this.unanswered = earlier;
+        this.steers = this.steers.filter((uuid) => !read?.includes(uuid));
         this.costOffset ??= msg.total_cost_usd >= this.costBefore ? 0 : this.costBefore;
         const total = this.costOffset + msg.total_cost_usd;
         const errors = msg.subtype !== 'success' ? visibleErrors(msg.errors) : [];
@@ -429,6 +451,7 @@ export class ClaudeSession implements EngineSession {
           durationMs: msg.duration_ms,
           numTurns: msg.num_turns,
           ...(errors.length ? { errors } : {}),
+          ...(messageId ? { messageId } : {}),
         };
         this.costBefore = total;
         if (!this.steers.length) this.finish();

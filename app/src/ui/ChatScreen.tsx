@@ -603,7 +603,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
 
   function onScroll() {
     const el = scrollRef.current;
-    if (!el) return; // событие дошло, когда чат уже закрыли
+    if (!el) return; // событие догнало уже закрытый чат
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
     const movedUp = el.scrollTop < lastTop.current - 1;
     lastTop.current = el.scrollTop;

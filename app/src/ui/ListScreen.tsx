@@ -1,6 +1,7 @@
 import { ChatTitle } from './ChatTitle';
 import { asksYou, chatFilters, inBackground, type Filter } from '../chatFilters';
 import { IndicatorLegend, ProjectIndicator, projectLabel } from './ProjectIndicators';
+import { AgentMailSheet } from './AgentMailSheet';
 import { SoundSheet } from './SoundSheet';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { relTime } from '../format';
@@ -131,6 +132,8 @@ function SettingsSheet(props: SettingsProps) {
   const { onClose, onBack, indicatorsEnabled } = props;
   const [indicators, setIndicators] = useState(false);
   const [sounds, setSounds] = useState(false);
+  const [mailOpen, setMailOpen] = useState(false);
+  const mail = useApp(s => s.agentMail);
   const [scopePicker, setScopePicker] = useState(false);
   const [scopeReturned, setScopeReturned] = useState(false);
   const [langPicker, setLangPicker] = useState(false);
@@ -153,6 +156,7 @@ function SettingsSheet(props: SettingsProps) {
   }
   if (indicators) return <IndicatorSheet {...props} onBack={() => setIndicators(false)} />;
   if (sounds) return <SoundSheet onClose={onClose} onBack={() => setSounds(false)} />;
+  if (mailOpen) return <AgentMailSheet onClose={onClose} onBack={() => setMailOpen(false)} />;
   if (langPicker) {
     return (
       <PickerSheet title={t('settings.language')} value={langChoice()} options={langOptions()}
@@ -177,6 +181,13 @@ function SettingsSheet(props: SettingsProps) {
           </span>
           <Icon name="chevron" />
         </button>
+        {mail !== undefined && <button type="button" class="menu__item" onClick={() => setMailOpen(true)}>
+          <Icon name="talk" />
+          <span class="menu__text">{t('mail.title')}
+            <span class="menu__value">{stateLabel(mail)}</span>
+          </span>
+          <Icon name="chevron" />
+        </button>}
         <button type="button" class="menu__item" onClick={() => setIndicators(true)}>
           <Icon name="indicators" />
           <span class="menu__text indicator-summary">{t('list.indicatorMenu')}

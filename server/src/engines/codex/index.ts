@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { MAIL_SERVER } from '../../agentMail.js';
 import { LimitsReader } from './limits.js';
 import type { AgentAbout, EffortLevel, Engine, EngineContext, EngineSession, ModelView, OutgoingImage, PermissionMode, SessionOptions } from '../../engine.js';
 import { errorTexts, LocalizedError } from '../../errors.js';
@@ -11,10 +12,10 @@ import { compactAt, windowModels, type WindowConfig } from './window.js';
 
 type CodexOptions = SessionOptions & { fullAuto?: boolean; fullAccess?: boolean };
 
-type Prompt = { key: string; text: string; images: OutgoingImage[] };
+type Prompt = { key: string; text: string; images: OutgoingImage[]; messageId?: string };
 type Turn = { id: string; status: string; error?: { message?: string } };
 type Active = {
-  key: string; id?: string; model: string; effort?: string; started: number; items: Items; stopping: boolean;
+  key: string; id?: string; messageId?: string; model: string; effort?: string; started: number; items: Items; stopping: boolean;
   /** Codex уже прислал событие этого хода: только теперь он примет turn/interrupt. */
   running?: boolean;
   interruptSent?: boolean;
@@ -60,7 +61,13 @@ class CodexSession implements EngineSession {
 
   constructor(private opts: CodexOptions, run: Launch, private context: EngineContext) {
     this.hooksVersion = hookConfigVersion(opts.cwd);
-    this.rpc = new Rpc(run(opts.cwd, opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : undefined), (msg) => this.receive(msg));
+    const { chatId, mail } = opts;
+    const env = { ...(chatId ? { REMOTELLM_CHAT_ID: chatId } : {}), ...(mail ? { REMOTELLM_MAIL_KEY: mail.key } : {}) };
+    // Ключ передаём через окружение: командную строку процесса видно всем. Без approve вызов в режиме «Авто» отклоняется.
+    const config = mail && [
+      `url=${JSON.stringify(mail.url)}`, 'bearer_token_env_var="REMOTELLM_MAIL_KEY"', 'default_tools_approval_mode="approve"',
+    ].map((line) => `mcp_servers.${MAIL_SERVER}.${line}`);
+    this.rpc = new Rpc(run(opts.cwd, Object.keys(env).length ? env : undefined, config), (msg) => this.receive(msg));
     this.done = this.rpc.done.finally(() => this.cleanup());
     void this.open().catch((err) => this.rpc.fail(err));
   }
@@ -91,8 +98,8 @@ class CodexSession implements EngineSession {
     this.pump();
   }
 
-  send(text: string, images: OutgoingImage[]): void {
-    this.queue.push({ key: randomUUID(), text, images });
+  send(text: string, images: OutgoingImage[], messageId?: string): void {
+    this.queue.push({ key: randomUUID(), text, images, messageId });
     this.pump();
   }
 
@@ -150,7 +157,7 @@ class CodexSession implements EngineSession {
     const model = this.opts.model ?? this.thread.model;
     const effort = this.opts.effort ?? this.thread.reasoningEffort;
     const active: Active = {
-      key: next.key, model, effort, started: Date.now(), stopping: false,
+      key: next.key, messageId: next.messageId, model, effort, started: Date.now(), stopping: false,
       items: new Items(this.opts.events, this.context, this.opts.cwd),
     };
     this.active = active;
@@ -381,19 +388,20 @@ class CodexSession implements EngineSession {
     this.requests.clear();
   }
 
-  private report(active: Active, status: string, error: Text | undefined, more: boolean): void {
+  private report(active: Active, status: string, error: Text | undefined, more: boolean, messageId?: string): void {
     this.settle();
     const ok = status === 'completed';
     this.opts.events.turnEnd({
       ok, subtype: status, durationMs: Date.now() - active.started, numTurns: 1,
       ...(!ok && error ? { errors: [error] } : {}),
+      ...(messageId ? { messageId } : {}),
     }, more);
   }
 
   private finish(status: string, error?: Text): void {
     const active = this.active!;
     this.cleanup();
-    this.report(active, status, error, this.queue.length > 0);
+    this.report(active, status, error, this.queue.length > 0, active.messageId);
     this.pump();
   }
 
