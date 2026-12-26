@@ -87,7 +87,7 @@ type Live = {
   /** Письма от агентов других чатов, на которые этот ещё не ответил: messageId → чат отправителя. */
   letters: Map<string, string>;
   /** Что агент сказал в этом ходе. */
-  said: string[];
+  said: { seq: number; text: string }[];
   /** Человек уточнил задачу в этом ходе. Ответом тогда считаем всё сказанное: последнее может быть только об уточнении. */
   steered?: boolean;
   /** Переписку включили или выключили во время работы: инструменты сменятся в новой сессии. */
@@ -447,7 +447,7 @@ export class Runtime implements MailHost {
   }
 
   /** Вернуть отправителю ответ или причину, по которой его не будет. На ответ ответа не ждём, поэтому обмен заканчивается сам. */
-  private async mailReply(to: string, from: string, result: { text: string } | NoReply): Promise<void> {
+  private async mailReply(to: string, from: string, result: { text: string; seqs: number[] } | NoReply): Promise<void> {
     if (this.stopping || !this.mailOn) return;
     const [chat, sender] = [this.store.get(to), this.store.get(from)];
     if (!chat || chat.archived || !sender) return;
@@ -456,10 +456,8 @@ export class Runtime implements MailHost {
       const live = await this.openForMail(to);
       if (typeof result === 'object') {
         this.hand(live, chat, { kind: 'user', text: result.text, peer: { ...this.peer(sender, chat), reply: true } }, reply(who, result.text));
-        // Человек в чате ответившего видит, кому ушёл ответ.
-        const { agent, title, project } = this.peer(chat, sender);
-        const name = textsOf((lang) => [agent, title, project && t(lang, 'mailProject', { project })].filter(Boolean).join(' · '));
-        this.store.append(from, notice('mailReplied', { name }));
+        // Человек в чате ответившего видит, что ушло и кому.
+        this.store.append(from, { kind: 'replied', seqs: result.seqs, peer: this.peer(chat, sender) });
       } else this.hand(live, chat, notice('mailNoReply', { agent: who.agent, title: who.title }), noReply(who, result));
     } catch (err) {
       if (this.stopping || !this.mailOn || !this.store.get(to)) return;
@@ -798,10 +796,8 @@ export class Runtime implements MailHost {
           } : {}),
         }),
       entry: (entry) => {
-        if (entry.kind === 'assistant') live.said.push(entry.text);
-        if (entry.kind === 'assistant' && startedAfterSeq !== undefined) {
-          this.store.append(chatId, { ...entry, startedAfterSeq });
-        } else this.store.append(chatId, entry);
+        const { seq } = this.store.append(chatId, entry.kind === 'assistant' && startedAfterSeq !== undefined ? { ...entry, startedAfterSeq } : entry);
+        if (entry.kind === 'assistant') live.said.push({ seq, text: entry.text });
         if (entry.kind === 'assistant' || entry.kind === 'error' || entry.kind === 'result') startedAfterSeq = undefined;
       },
       delta: (text) => {
@@ -844,7 +840,8 @@ export class Runtime implements MailHost {
         const stopped = !!live.interrupted;
         live.interrupted = false;
         const { steered, said } = live;
-        const answer = (steered ? said : said.slice(-1)).join('\n\n').trim();
+        const last = steered ? said : said.slice(-1);
+        const answer = last.map((e) => e.text).join('\n\n').trim();
         live.said = [];
         live.steered = false;
         const ok = r.ok || stopped;
@@ -880,7 +877,7 @@ export class Runtime implements MailHost {
         const from = r.messageId && live.letters.get(r.messageId);
         if (!from) return;
         live.letters.delete(r.messageId!);
-        void this.mailReply(from, chatId, stopped ? 'stopped' : !r.ok ? 'failed' : answer ? { text: answer } : 'silent');
+        void this.mailReply(from, chatId, stopped ? 'stopped' : !r.ok ? 'failed' : answer ? { text: answer, seqs: last.map((e) => e.seq) } : 'silent');
       },
       context: (summary) => {
         if (this.store.get(chatId)) this.store.update(chatId, { context: summary });

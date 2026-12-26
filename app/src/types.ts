@@ -193,6 +193,8 @@ export type Entry =
       numTurns: number;
       errors?: string[];
     }
+  /** Ответы с номерами seqs доставлены агенту другого чата. */
+  | { kind: 'replied'; seqs: number[]; peer: Peer }
   | { kind: 'error'; text: string }
   /** code 'interrupted' — the turn was cut off (server restart, agent process died): offer «Continue». */
   | { kind: 'system'; text: string; code?: 'interrupted' };

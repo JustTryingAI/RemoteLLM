@@ -125,6 +125,8 @@ type EntryBody =
       numTurns: number;
       errors?: string[];
     }
+  /** Ответы с номерами seqs доставлены агенту другого чата: приложение покажет их его собеседнику, а не человеку. */
+  | { kind: 'replied'; seqs: number[]; peer: Peer }
   | { kind: 'error'; text: string }
   /** code 'interrupted' — ход оборвался (перезапуск сервера, процесс агента упал): приложение предложит «Продолжить». */
   | { kind: 'system'; text: string; code?: 'interrupted' };

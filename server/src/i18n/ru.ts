@@ -42,8 +42,6 @@ export const ru: Dict<typeof en> = {
   importedChat: 'Импортированный чат',
   previewImage: 'картинка',
   mailNoReply: 'У агента {agent} из чата «{title}» ответа не будет',
-  mailReplied: 'Ответ отправлен: {name}',
-  mailProject: 'проект\u00a0{project}',
   mailLost: 'Ответ агента {agent} из чата «{title}» не доставлен: {reason}',
   agentMailBoolean: 'agentMail должен быть true или false',
   previewYou: 'Ты: {text}',

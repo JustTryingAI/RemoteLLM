@@ -52,13 +52,21 @@ const entries = {
     { kind: 'tool_result', toolUseId: 'x', isError: false, preview: 'completed' },
     { kind: 'error', text: 'Сбой после моего сообщения' },
   ]),
-  // Название чата в строке об ответе может быть любым: ссылкой без пробелов или словами об обрыве.
-  c4: feed(['https://github.com/JustTryingAI/RemoteLLM/issues/113#issueco', 'Почему ход прерван посреди хода'].flatMap(title => [
+  // Ушёл один ответ из трёх, отметка о нём опоздала. Название чата в строках сервера может быть любым: ссылкой без пробелов или словами об обрыве.
+  c4: feed([
     { kind: 'user', text: 'Вопрос', peer: from },
-    { kind: 'assistant', text: 'Ответ' },
+    { kind: 'assistant', text: 'Смотрю' },
+    { kind: 'assistant', text: 'Готово: art/hit_01.webp' },
     done,
-    { kind: 'system', text: 'Reply sent: Claude · ' + title, l10n: { ru: { text: 'Ответ отправлен: Claude · ' + title } } },
-  ])),
+    { kind: 'user', text: 'Моё сообщение' },
+    { kind: 'assistant', text: 'Ответ человеку' },
+    { kind: 'tool_use', toolUseId: 'g1', name: 'Read', summary: 'Первое действие' },
+    { kind: 'replied', seqs: [3], peer: from },
+    { kind: 'tool_use', toolUseId: 'g2', name: 'Read', summary: 'Второе действие' },
+    done,
+    ...['https://github.com/JustTryingAI/RemoteLLM/issues/113#issueco', 'Почему ход прерван посреди хода'].map(title => (
+      { kind: 'system', text: `The reply of Codex from the chat "${title}" was not delivered`, l10n: { ru: { text: `Ответ агента Codex из чата «${title}» не доставлен` } } })),
+  ]),
 }
 
 async function open(browser, width, theme, settings, hash = '#/') {
@@ -67,7 +75,8 @@ async function open(browser, width, theme, settings, hash = '#/') {
   let refuse = false
   page.setDefaultTimeout(5000)
   page.on('pageerror', e => errors.push(e.message))
-  await page.routeWebSocket('**/*', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'hello', serverTime: at }))))
+  let socket
+  await page.routeWebSocket('**/*', ws => { socket = ws; ws.onMessage(() => ws.send(JSON.stringify({ type: 'hello', serverTime: at }))) })
   await page.route('**/*', route => {
     const request = route.request(), name = new URL(request.url()).pathname
     if (!name.startsWith('/api/')) return route.fulfill({ path: path.join(process.env.READER_DIST || path.join(__dirname, '../dist'), name === '/' ? 'index.html' : name.slice(1)) })
@@ -78,6 +87,7 @@ async function open(browser, width, theme, settings, hash = '#/') {
     }
     const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
     const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Ответы', codex) }
+    if (rest === '/image') return route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') })
     if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
     return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
   })
@@ -90,7 +100,7 @@ async function open(browser, width, theme, settings, hash = '#/') {
     const cdp = await context.newCDPSession(page)
     fs.writeFileSync(path.join(process.env.SHOTS, `${name}-${width}-${theme}.webp`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'webp', quality: 90 })).data, 'base64'))
   }
-  return { page, errors, patches, shot, refuse: v => { refuse = v }, close: () => context.close() }
+  return { page, errors, patches, shot, push: event => socket.send(JSON.stringify(event)), refuse: v => { refuse = v }, close: () => context.close() }
 }
 
 async function openSettings(page) {
@@ -145,8 +155,21 @@ async function failures(browser, width, theme) {
 
 async function replied(browser, width, theme) {
   const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c4'), { page } = p
-  const lines = page.locator('.feed .pill-note', { hasText: 'Ответ отправлен: Claude · ' })
+  const lines = page.locator('.feed .pill-note', { hasText: 'не доставлен' })
   await lines.nth(1).waitFor()
+  assert.deepEqual(await page.locator('.peer').allTextContents(), ['От кого', 'Кому'].map(s => s + ': Claude · Проверка оплаты · проект\u00a0Банк'))
+  assert.deepEqual((await page.locator('.feed .prose').allTextContents()).map(s => s.trim()), ['Вопрос', 'Смотрю', 'Готово: art/hit_01.webp', 'Ответ человеку'], 'порядок прежний, текст не повторяется')
+  assert.deepEqual(await page.locator('.bubble--claude .prose').allInnerTexts(), ['Смотрю', 'Ответ человеку'], 'пузырём письма стал только ушедший ответ')
+  const sent = page.locator('.message-line:not(.message-line--me)', { has: page.locator('.bubble--peer') })
+  await sent.locator('img').waitFor()
+  assert.equal(await page.locator('.feed .message-line img').count(), 1, 'картинка из ответа осталась при нём')
+  assert.deepEqual([await page.locator('.feed .pill-note:not(.feed__day)').count(), await page.locator('.feed .actions').count()], [4, 1], 'сама запись не видна и не делит действия')
+  // Второй ответ уходит у человека на глазах: меняется только вид, иначе сбились бы выделение и раскрытый код.
+  const node = page.locator('.message-line', { hasText: 'Ответ человеку' })
+  await node.evaluate(el => { el.kept = el.querySelector('.prose').kept = true })
+  p.push({ type: 'entry', chatId: 'c4', entry: { kind: 'replied', seqs: [6], peer: from, seq: entries.c4.length + 1, at } })
+  await node.locator('.peer', { hasText: 'Кому' }).waitFor()
+  assert.deepEqual(await node.evaluate(el => [el.kept, el.querySelector('.prose').kept]), [true, true], 'ответ не создан заново')
   assert.deepEqual(await lines.evaluateAll(all => all.map(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth)), [false, false], 'название видно целиком')
   assert.equal(await page.getByRole('button', { name: 'Продолжить', exact: true }).count(), 0, 'ход закончен, продолжать нечего')
   await p.shot('replied')

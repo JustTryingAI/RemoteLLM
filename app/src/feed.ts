@@ -149,6 +149,10 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         group = null;
         placeReply(out, { type: 'assistant', entry: e });
         break;
+      case 'replied':
+        // Самой записи в ленте нет: ушедшие ответы становятся письмами собеседнику.
+        for (const item of out) if (item.type === 'assistant' && e.seqs.includes(item.entry.seq)) item.entry = { ...item.entry, peer: e.peer };
+        break;
       case 'result':
         group = null;
         out.push({ type: 'result', entry: e });

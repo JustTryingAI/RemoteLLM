@@ -85,7 +85,9 @@ async function setup(t: TestContext, enabled = true) {
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
   const feed = (chatId: string) => store.entries(chatId) as StoredEntry[];
-  return { dir, hooks, runtime, store, config, port, chat, post, tool, session, finish, settle, feed };
+  /** Какие ответы чата отмечены как ушедшие и кому. */
+  const left = (chatId: string) => feed(chatId).flatMap((e) => (e.kind === 'replied' ? [{ texts: feed(chatId).flatMap((a) => (a.kind === 'assistant' && e.seqs.includes(a.seq) ? [a.text] : [])), peer: e.peer }] : []));
+  return { dir, hooks, runtime, store, config, port, chat, post, tool, session, finish, settle, feed, left };
 }
 
 test('an agent sees every open chat, its own project first, and never itself', async (t) => {
@@ -130,18 +132,15 @@ test('a message reaches the agent, both feeds show it, the final reply comes bac
   assert.deepEqual(peers(b), [['user', 'Which build is on the stand?', 'Tests', 'Shop', false]]);
   assert.equal(s.runtime.chat(b).title, 'Build');
 
-  const notes = (id: string) => s.feed(id).flatMap((e) => (e.kind === 'system' ? [[e.text, e.l10n?.ru?.text]] : []));
-  assert.deepEqual(notes(b), [['Reply sent: Fixture · Tests · project\u00a0Shop', 'Ответ отправлен: Fixture · Tests · проект\u00a0Shop']], 'the user sees in the chat of the answer that it has left');
-  const line = s.feed(b).at(-1)!;
-  assert.deepEqual(line.kind === 'system' && [line.code], [undefined], 'under the answer, and the turn was not cut');
-  assert.deepEqual(notes(a), []);
+  assert.deepEqual(s.left(b), [{ texts: ['Build 1.8.2'], peer: { chatId: a, title: 'Tests', agent: 'Fixture', project: 'Shop' } }], 'the chat of the answer remembers what has left and to whom');
+  assert.deepEqual(s.left(a), []);
 
   const near = s.chat('Near');
   await s.tool(a, 'send_message', { chat: near, message: 'hi' });
   assert.deepEqual(peers(near), [['user', 'hi', 'Tests', undefined, false]], 'the project is named only when it is another one');
   await s.finish(near, 'Which one?');
-  assert.deepEqual(notes(near).map(([en]) => en), ['Reply sent: Fixture · Tests']);
-  assert.deepEqual([s.runtime.chat(near).status, s.runtime.chat(near).asks, s.runtime.chat(near).unread, s.runtime.chat(near).lastPreview], ['idle', false, true, 'Which one?'], 'the line changes nothing else');
+  assert.deepEqual(s.left(near), [{ texts: ['Which one?'], peer: { chatId: a, title: 'Tests', agent: 'Fixture' } }]);
+  assert.deepEqual([s.runtime.chat(near).status, s.runtime.chat(near).asks, s.runtime.chat(near).unread, s.runtime.chat(near).lastPreview], ['idle', false, true, 'Which one?'], 'the mark changes nothing else');
 });
 
 test('a busy agent finishes first, and every reply goes to the one who asked', async (t) => {
@@ -181,7 +180,7 @@ test('the sender learns that there will be no reply: Stop, a failure, silence, a
   await s.settle();
   assert.match(last(), /its session was closed\.$/);
   assert.equal(s.feed(a).filter((e) => e.kind === 'system').length, 4, 'the user sees it too');
-  assert.equal(chats.some((id) => s.feed(id).some((e) => e.kind === 'system' && e.text.startsWith('Reply sent'))), false, 'nothing has left these chats');
+  assert.deepEqual(chats.flatMap(s.left), [], 'nothing has left these chats');
 });
 
 test('Stop in the asking chat also cancels the replies it waits for', async (t) => {
@@ -391,7 +390,7 @@ test('a reply that cannot be delivered leaves a notice, and its question does no
   assert.equal(s.runtime.chat(b).asks, false);
   const last = s.feed(a).at(-1)!;
   assert.equal(last.kind === 'system' && /reply of Fixture from the chat "B" was not delivered/.test(last.text), true);
-  assert.equal(s.feed(b).some((e) => e.kind === 'system'), false, 'a lost reply is not marked as sent');
+  assert.deepEqual(s.left(b), [], 'a lost reply is not marked as sent');
 });
 
 test('Stop holds in both chats while the other one is still stopping or closing', async (t) => {
@@ -474,7 +473,7 @@ test('the switch: no tools while it is off, open sessions change after their wor
   await s.finish(b, 'late reply');
   await s.settle();
   assert.equal(s.feed(a).some((e) => e.kind === 'user' && e.text === 'late reply'), false);
-  assert.equal(s.feed(b).some((e) => e.kind === 'system'), false, 'a reply that stayed here is not marked as sent');
+  assert.deepEqual(s.left(b), [], 'a reply that stayed here is not marked as sent');
   assert.equal(new Store(s.dir, { onChat() {}, onEntry() {} }).toolSettings().agentMail, false);
 });
 
@@ -556,7 +555,9 @@ async function letterToClaude(t: TestContext, script: (step: { init(woken?: bool
   });
   await s.settle();
   const { asks, unread } = s.runtime.chat(b);
-  return { got: s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer?.reply ? [e.text] : e.kind === 'system' ? ['no reply'] : [])), marked: !!asks && unread };
+  const got = s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer?.reply ? [e.text] : e.kind === 'system' ? ['no reply'] : []));
+  assert.deepEqual(s.left(b).map((e) => e.texts.join('\n\n')), got.filter((text) => text !== 'no reply'), 'marked is exactly what the sender got');
+  return { got, marked: !!asks && unread };
 }
 
 test('Claude: what the sender of a letter gets when the user clarifies the task', async (t) => {

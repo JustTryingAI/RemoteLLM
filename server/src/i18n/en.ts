@@ -41,8 +41,6 @@ export const en = {
   importedChat: 'Imported chat',
   previewImage: 'image',
   mailNoReply: '{agent} from the chat "{title}" will not reply',
-  mailReplied: 'Reply sent: {name}',
-  mailProject: 'project\u00a0{project}',
   mailLost: 'The reply of {agent} from the chat "{title}" was not delivered: {reason}',
   agentMailBoolean: 'agentMail must be true or false',
   previewYou: 'You: {text}',
