@@ -236,17 +236,19 @@ test('a busy agent that reads a message an hour later sees when it was written a
   await s.tool(a, 'send_message', { chat: b, message: 'x'.repeat(79) + '😀'.repeat(20) });
   assert.match(s.session(b).sent[0].text, /"Coordinator" \(.*\), written at 2026-12-26 12:05\. /);
   setTime(clock(12, 19));
+  const helper = async () => { const { status, last_active } = JSON.parse((await s.tool(a, 'list_chats')).text); return [status, last_active]; };
   await s.runtime.interrupt(b);
+  assert.equal((await helper())[0], 'stopping', 'the notice has left, the agent has not stopped yet');
+  s.session(b).sent.splice(1); // «Стоп» снимает и очередь
   await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
   setTime(clock(13, 37));
-  assert.equal(JSON.parse((await s.tool(a, 'list_chats')).text).last_active, '2026-12-26 12:19', 'the same clock as in the messages');
+  assert.deepEqual(await helper(), ['idle', '2026-12-26 12:19'], 'the same clock as in the messages');
   await s.finish(a, 'the long task is done');
   const [first, second] = s.session(a).sent.map((m) => m.text);
   assert.ok(first.startsWith('[RemoteLLM] 2026-12-26 12:19: there will be no reply to your message of 2026-12-26 12:05, "Check the refund \\"today\\"", from the agent of chat "Helper" ('), first);
   assert.ok(second.includes(`your message of 2026-12-26 12:09, "${'x'.repeat(79)}😀…", from`), second);
   assert.ok(first.endsWith('): Stop was pressed in that chat. It may have gone on since then: list_chats shows its status. If it is working and you still need the reply, write to it again.'), first);
   await s.tool(a, 'send_message', { chat: b, message: 'again' });
-  s.session(b).sent.shift(); // второе письмо сняла остановка
   await s.finish(b, 'Checked');
   assert.match(s.session(a).sent.at(-1)!.text, /"Helper" \(.*\), written at 2026-12-26 13:37\. .*\n\nChecked$/);
 

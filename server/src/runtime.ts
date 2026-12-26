@@ -395,8 +395,11 @@ export class Runtime implements MailHost {
   }
 
   private mailChat(chat: Chat, ownProject = chat.projectId): MailChat {
+    const live = this.live.get(chat.id);
     return {
-      id: chat.id, title: chat.title, agent: this.engineOf(chat).agentName, status: chat.status, last_active: chat.updatedAt,
+      id: chat.id, title: chat.title, agent: this.engineOf(chat).agentName, last_active: chat.updatedAt,
+      // О «Стоп» отправитель узнаёт раньше, чем агент успевает остановиться. Увидев working, он запустил бы его снова.
+      status: live?.turn && live.interrupted ? 'stopping' : chat.status,
       project: this.cfg.projects.find((p) => p.id === chat.projectId)?.name ?? chat.projectId, same_project: chat.projectId === ownProject,
     };
   }
