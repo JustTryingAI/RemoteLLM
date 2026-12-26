@@ -69,7 +69,7 @@ export default {
   'feed.peerTo': 'Кому пишу: {name}',
   'feed.peerFrom': 'От кого письмо: {name}',
   'feed.peerProject': 'проект\u00a0{project}',
-  'feed.peerReply': 'Ответ: {name}',
+  'feed.peerReply': 'От кого ответ: {name}',
   'feed.deliverySteer': 'Уточнение к текущей задаче',
   'feed.deliveryQueue': 'Отправлено в очередь',
   'feed.taskFailed': 'Не удалось завершить задачу',

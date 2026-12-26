@@ -181,7 +181,7 @@ async function messages(browser, width, theme) {
   const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c1'), { page } = p
   const peers = page.locator('.bubble--peer')
   await peers.nth(1).waitFor()
-  assert.deepEqual(await page.locator('.peer').allTextContents(), ['Кому пишу: ', 'Ответ: '].map(s => s + 'Codex · Сборка магазина с очень длинным названием для проверки ширины'), 'название нынешнее')
+  assert.deepEqual(await page.locator('.peer').allTextContents(), ['Кому пишу: ', 'От кого ответ: '].map(s => s + 'Codex · Сборка магазина с очень длинным названием для проверки ширины'), 'название нынешнее')
   const box = await peers.evaluateAll(all => all.map(el => {
     const a = el.getBoundingClientRect(), f = el.closest('.feed').getBoundingClientRect()
     return { left: a.left - f.left, right: f.right - a.right, wide: el.scrollWidth > el.clientWidth + 1, background: getComputedStyle(el).backgroundColor }
