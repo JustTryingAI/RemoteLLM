@@ -36,6 +36,8 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
   const out: FeedItem[] = [];
   const byToolUse = new Map<string, Action>();
   const byHook = new Map<string, Action>();
+  /** Хуки этого хода, о конце которых агент ещё не сообщил. */
+  const openHooks = new Set<Action>();
   const byRequest = new Map<string, Action>();
   // Запрос или ответ, пришедшие раньше записи о вызове, ждут её здесь.
   const earlyPermission = new Map<string, E<'permission'>>();
@@ -86,6 +88,9 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         action.hook = action.hook?.details
           ? { ...e, details: { ...action.hook.details, ...e.details } }
           : e;
+        // Фоновый хук может пережить ход.
+        if (e.status === 'running' && e.details?.mode !== 'async') openHooks.add(action);
+        else openHooks.delete(action);
         break;
       }
       case 'tool_use': {
@@ -155,6 +160,9 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         break;
       case 'result':
         group = null;
+        // После «Стоп» Codex не сообщает, чем закончился хук. Ход окончен, значит, он уже не идёт. Если итог придёт позже, он заменит эту отметку.
+        for (const action of openHooks) if (action.hook) action.hook = { ...action.hook, status: 'stopped' };
+        openHooks.clear();
         out.push({ type: 'result', entry: e });
         break;
       case 'system':

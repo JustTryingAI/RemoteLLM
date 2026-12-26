@@ -109,6 +109,26 @@ async function run() {
       }
       console.log(width, 'live update, details, statuses, old entry, reload and width OK')
     }
+    // После «Стоп» Codex не сообщает конец хука. Поздний итог важнее нашей отметки, фоновый хук может пережить ход.
+    const last = page.locator('.actions').last(), spinner = last.locator('.actions__head .spinner')
+    add({ kind: 'user', text: 'Ещё раз' })
+    add(entry('7','Проверка команды','running',{ event: 'preToolUse', details }))
+    await spinner.waitFor()
+    add({ kind: 'result', ok: true, stopped: true, subtype: 'interrupted', durationMs: 1, numTurns: 1 })
+    await spinner.waitFor({ state: 'detached' })
+    await page.reload()
+    await last.locator('.actions__head').click()
+    await last.locator('.action__row').click()
+    await last.getByText('Хук остановлен').waitFor()
+    assert.equal(await last.locator('.spinner').count(), 0)
+    add(entry('7','Проверка команды','completed',{ event: 'preToolUse', durationMs: 12 }))
+    await last.getByText('12 мс').first().waitFor()
+    add({ kind: 'user', text: 'И ещё' })
+    add(entry('8','Долгая сборка','running',{ details: { ...details, mode: 'async' } }))
+    add({ kind: 'result', ok: true, subtype: 'completed', durationMs: 1, numTurns: 1 })
+    await page.getByText('Долгая сборка').first().waitFor()
+    assert.equal(await spinner.count(), 1)
+    console.log('unfinished hooks: closed with the turn, a late result wins, a background one goes on')
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
