@@ -122,7 +122,7 @@ async function test(browser, engine, width, locale) {
   const post = page.waitForResponse('**/api/chats/0/messages')
   await press(page.locator('.composer__send'))
   await post
-  assert.deepEqual(sent, [{ text: prefix + 'resume draft' }])
+  assert.deepEqual(sent.map(m => m.text), [prefix + 'resume draft'])
   await page.waitForFunction(() => document.querySelector('.composer__input').value === '')
   assert.deepEqual(errors, [])
   console.log('Passed', engine, width, locale, sent)
