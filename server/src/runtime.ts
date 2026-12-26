@@ -410,7 +410,7 @@ export class Runtime implements MailHost {
     const live = this.live.get(chat.id);
     return {
       id: chat.id, title: chat.title, agent: this.engineOf(chat).agentName, last_active: chat.updatedAt,
-      // О «Стоп» отправитель узнаёт раньше, чем агент успевает остановиться. Увидев working, он запустил бы его снова.
+      // Остановка занимает время. Увидев working, отправитель решил бы, что агент ещё работает над письмом.
       status: live?.turn && live.interrupted ? 'stopping' : chat.status,
       project: this.cfg.projects.find((p) => p.id === chat.projectId)?.name ?? chat.projectId, same_project: chat.projectId === ownProject,
     };
@@ -475,7 +475,11 @@ export class Runtime implements MailHost {
       try {
         await this.passMail(to, { kind: 'user', text, peer: { ...this.peer(sender, chat), reply: true } }, () => reply(this.mailChat(sender), text, at), check);
       } finally {
-        for (const [, l] of asked) this.moving.delete(l);
+        for (const [id, l] of asked) {
+          this.moving.delete(l);
+          // Ответ не дошёл, а работа тем временем закончилась: ещё раз агент уже не ответит.
+          if (!live.turn) live.letters.delete(id);
+        }
       }
       for (const [id] of asked) live.letters.delete(id);
       sent();
