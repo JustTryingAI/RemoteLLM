@@ -371,7 +371,7 @@ export class Runtime implements MailHost {
   private hand(live: Live, chat: Chat, entry: Entry, text: string, images: OutgoingImage[] = [], messageId?: string): void {
     clearTimeout(live.idleTimer);
     const busy = chat.status === 'working' || chat.status === 'waiting';
-    if (!busy) live.interrupted = false;
+    if (!live.turn) live.interrupted = false; // и при запросе фоновой задачи: прежний «Стоп» не об этом ходе
     live.turn = true;
     const asked = entry.kind === 'user' && !entry.peer ? false : busy ? chat.asked : chat.asks;
     this.store.append(chat.id, entry.kind === 'user' && busy ? { ...entry, delivery: 'queue' } : entry);

@@ -269,6 +269,23 @@ test('a busy agent that reads a message an hour later sees when it was written a
   assert.match(s.session(a).sent[0].text, /written at 2026-12-26 14:05\. .*\n\nlate reply$/);
 });
 
+test('Stop between turns does not touch the letter that comes later', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(b, 'start the build');
+  const { events } = s.session(b).opts;
+  events.background(1);
+  await s.finish(b, 'started');
+  const permission = () => void events.ask({ toolName: 'Bash', title: 'x', detail: 'x', input: {} } as unknown as Parameters<typeof events.ask>[0]);
+  permission();
+  await s.runtime.interrupt(b);
+  permission();
+  await s.tool(a, 'send_message', { chat: b, message: 'Which build?' });
+  assert.notEqual(JSON.parse((await s.tool(a, 'list_chats')).text).status, 'stopping');
+  await s.finish(b, '1.8.2');
+  assert.match(s.session(a).sent[0].text, /\n\n1\.8\.2$/, 'the answer, not a notice about Stop');
+});
+
 test('Stop in the asking chat also cancels the replies it waits for', async (t) => {
   const s = await setup(t);
   const [a, b] = [s.chat('A'), s.chat('B')];
