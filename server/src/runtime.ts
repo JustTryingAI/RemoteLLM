@@ -44,6 +44,12 @@ const MAIL_WAIT_MS = CLOSE_GRACE_MS + 5_000;
 const REOPEN_DELAY_MS = 1_000;
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** Название до ответа агента: начало сообщения, целыми словами. */
+const firstWords = (text: string) => {
+  const line = oneLine(text);
+  return line.length <= 60 ? line : line.slice(0, 60).replace(/\s+\S*$/, '') + '…';
+};
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
@@ -337,8 +343,9 @@ export class Runtime implements MailHost {
     const ids = images.map((img) => this.media.save(img.data, img.type));
     this.hand(live, chat, { kind: 'user', text, ...(ids.length ? { images: ids } : {}) }, text, images);
     if (isDefaultTitle(chat.title)) {
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
+      const title = firstWords(text) || (images.length ? t(lang, 'imageTitle') : '');
       if (title) this.store.update(chatId, { title });
+      if (oneLine(text)) void this.nameChat(live.session, chatId, title, text);
     }
     this.store.update(chatId, { unread: false }, true);
   }
@@ -808,6 +815,15 @@ export class Runtime implements MailHost {
 
   private assertMode(engine: Engine, mode: PermissionMode): void {
     if (!engine.permissionModes.includes(mode)) throw new HttpError(400, 'modeUnavailable', { mode, engine: engine.displayName });
+  }
+
+  /** Название по смыслу придумывает сам агент, пока отвечает. Не вышло — остаются первые слова. */
+  private async nameChat(session: EngineSession, chatId: string, before: string, text: string): Promise<void> {
+    const answer: unknown = await session.title?.(text.slice(0, 4000)).catch(() => undefined);
+    // Модель может ответить не строкой, особенно своя модель в Codex.
+    const title = typeof answer === 'string' ? oneLine(answer) : '';
+    // Пока агент думал, человек мог назвать чат сам.
+    if (title && this.store.get(chatId)?.title === before) this.store.update(chatId, { title });
   }
 
   private start(chat: Chat): Live {

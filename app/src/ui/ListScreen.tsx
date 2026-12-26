@@ -55,7 +55,7 @@ export function ChatRow({ chat, project, now, active }: { active?: boolean; chat
     >
       <Avatar name={project?.name ?? chat.projectId} status={inBackground(chat) ? 'working' : chat.status} />
       <div class="chat-row__body">
-        <span class="chat-row__title">{chat.title}</span>
+        <span class="chat-row__title"><ChatTitle title={chat.title} flush /></span>
         <p class="chat-row__preview">{preview(chat, agentName)}</p>
       </div>
       <div class="chat-row__side">
