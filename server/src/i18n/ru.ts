@@ -43,6 +43,7 @@ export const ru: Dict<typeof en> = {
   previewImage: 'картинка',
   mailNoReply: 'У агента {agent} из чата «{title}» ответа не будет',
   mailLost: 'Ответ агента {agent} из чата «{title}» не доставлен: {reason}',
+  mailLimit: 'Агент отправил другим агентам {count} сообщений без тебя и больше писать не может. Напиши в этот чат, чтобы он продолжил.',
   agentMailBoolean: 'agentMail должен быть true или false',
   previewYou: 'Ты: {text}',
   engineMissing: 'Движок "{id}" не подключён (есть: {list})',

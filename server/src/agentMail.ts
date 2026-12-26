@@ -12,6 +12,8 @@ import type { AgentMailAccess } from './engine.js';
 export const MAIL_SERVER = 'remotellm';
 export const MAIL_TOOLS = ['list_chats', 'send_message'] as const;
 const MAX_MESSAGE = 100_000;
+/** Сколько писем агент чата отправит, пока человек в этом чате молчит. Без предела два агента могли бы переписываться бесконечно. */
+export const MAIL_LIMIT = 20;
 const LIST_LIMIT = 40;
 
 /** Чат глазами агента. */
@@ -41,7 +43,7 @@ const TOOLS = [
   },
   {
     name: 'send_message',
-    description: 'Send a message to the agent of another RemoteLLM chat on this computer. It starts working on it right away, or after its current task, with its own permissions. Its final reply comes back to this chat by itself as a new message, so do not wait or poll: go on with your work or end your turn. The other agent does not see your conversation: include everything it needs. Usually you write to a chat of your own project; write to another project when the matter is about that project.',
+    description: `Send a message to the agent of another RemoteLLM chat on this computer. It starts working on it right away, or after its current task, with its own permissions. Its final reply comes back to this chat by itself as a new message, so do not wait or poll: go on with your work or end your turn. The other agent does not see your conversation: include everything it needs. Usually you write to a chat of your own project; write to another project when the matter is about that project. You can send at most ${MAIL_LIMIT} messages until the user writes in this chat again.`,
     inputSchema: {
       type: 'object',
       properties: {

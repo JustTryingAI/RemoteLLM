@@ -18,7 +18,7 @@ import {
   type PermissionReply,
   type SessionEvents,
 } from './engine.js';
-import { letter, mailAccess, noReply, reply, type MailChat, type MailHost, type NoReply } from './agentMail.js';
+import { letter, mailAccess, MAIL_LIMIT, noReply, reply, type MailChat, type MailHost, type NoReply } from './agentMail.js';
 import { agentStatus, type AgentStatus } from './agentStatus.js';
 import { ENGINES } from './engines/index.js';
 import { errorTexts, HttpError, LocalizedError } from './errors.js';
@@ -110,6 +110,8 @@ export class Runtime implements MailHost {
   private stopping = false;
   /** Сколько раз человек нажимал «Стоп» в чате: письмо, начатое до него, не отправляем. */
   private stops = new Map<string, number>();
+  /** Сколько писем агент чата отправил после последнего сообщения человека; told — человеку уже сказано, что предел достигнут. */
+  private mailed = new Map<string, { sent: number; told?: boolean }>();
   /** Письма и ответы, которые ждут, пока закроется прежняя сессия чата. */
   private mailing = new Map<string, number>();
   private live = new Map<string, Live>();
@@ -310,6 +312,8 @@ export class Runtime implements MailHost {
   async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en'): Promise<void> {
     const chat = this.chat(chatId);
     if (chat.archived) throw new HttpError(409, 'chatArchived');
+    // Человек снова в разговоре: счёт писем его агента начинается заново.
+    this.mailed.delete(chatId);
 
     let live = this.live.get(chatId);
     if (target !== undefined) {
@@ -438,14 +442,28 @@ export class Runtime implements MailHost {
   async mailSend(from: string, to: string, text: string): Promise<void> {
     const [sender, chat] = [this.chat(from), this.chat(to)];
     if (chat.archived) throw new HttpError(409, 'chatArchived');
-    const stops = this.stops.get(from);
-    const live = await this.openForMail(to, () => {
-      if (this.stops.get(from) !== stops || this.live.get(from)?.interrupted || sender.archived) throw new Error('the user stopped this chat');
-    });
-    const id = randomUUID();
-    live.letters.set(id, from);
-    this.hand(live, chat, { kind: 'user', text, peer: this.peer(sender, chat) }, letter(this.mailChat(sender), text), [], id);
-    this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat, sender) });
+    const mailed = this.mailed.get(from) ?? { sent: 0 };
+    this.mailed.set(from, mailed);
+    if (mailed.sent >= MAIL_LIMIT) {
+      if (!mailed.told) this.store.append(from, notice('mailLimit', { count: MAIL_LIMIT }));
+      mailed.told = true;
+      throw new Error(`the limit of ${MAIL_LIMIT} messages to other agents without a word from the user is reached. Tell the user what is left to do: the count starts again when the user writes in this chat`);
+    }
+    // Считаем до доставки: несколько писем сразу не обойдут предел. Недоставленное в счёт не идёт.
+    mailed.sent++;
+    try {
+      const stops = this.stops.get(from);
+      const live = await this.openForMail(to, () => {
+        if (this.stops.get(from) !== stops || this.live.get(from)?.interrupted || sender.archived) throw new Error('the user stopped this chat');
+      });
+      const id = randomUUID();
+      live.letters.set(id, from);
+      this.hand(live, chat, { kind: 'user', text, peer: this.peer(sender, chat) }, letter(this.mailChat(sender), text), [], id);
+      this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat, sender) });
+    } catch (err) {
+      mailed.sent--;
+      throw err;
+    }
   }
 
   /** Вернуть отправителю ответ или причину, по которой его не будет. На ответ ответа не ждём, поэтому обмен заканчивается сам. */

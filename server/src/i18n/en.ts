@@ -42,6 +42,7 @@ export const en = {
   previewImage: 'image',
   mailNoReply: '{agent} from the chat "{title}" will not reply',
   mailLost: 'The reply of {agent} from the chat "{title}" was not delivered: {reason}',
+  mailLimit: 'The agent has sent {count} messages to other agents without you and cannot send more. Write in this chat to let it go on.',
   agentMailBoolean: 'agentMail must be true or false',
   previewYou: 'You: {text}',
   engineMissing: 'Engine "{id}" is not available (available: {list})',

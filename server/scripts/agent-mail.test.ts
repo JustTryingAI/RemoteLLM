@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { mailAccess } from '../src/agentMail.js';
+import { mailAccess, MAIL_LIMIT } from '../src/agentMail.js';
 import { loadConfig } from '../src/config.js';
 import type { SessionOptions, TurnResult } from '../src/engine.js';
 import { ClaudeSession } from '../src/engines/claude/index.js';
@@ -181,6 +181,30 @@ test('the sender learns that there will be no reply: Stop, a failure, silence, a
   assert.match(last(), /its session was closed\.$/);
   assert.equal(s.feed(a).filter((e) => e.kind === 'system').length, 4, 'the user sees it too');
   assert.deepEqual(chats.flatMap(s.left), [], 'nothing has left these chats');
+});
+
+test('an agent cannot write without end: after the limit it waits for a word from the user', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(a, 'go');
+  assert.equal((await s.tool(a, 'send_message', { chat: 'no-such-chat', message: 'lost' })).isError, true);
+  for (let i = 0; i < MAIL_LIMIT; i++) assert.equal((await s.tool(a, 'send_message', { chat: b, message: `letter ${i}` })).isError, false);
+  for (const message of ['one more', 'and again']) {
+    const refused = await s.tool(a, 'send_message', { chat: b, message });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, new RegExp(`^Not delivered: the limit of ${MAIL_LIMIT} messages to other agents`));
+  }
+  assert.equal(s.session(b).sent.length, MAIL_LIMIT, 'an undelivered letter does not count, a refused one is not delivered');
+  const notes = () => s.feed(a).filter((e) => e.kind === 'system' && e.text.includes(`sent ${MAIL_LIMIT} messages`)).length;
+  assert.equal(notes(), 1, 'the user is told once');
+
+  await s.finish(b, 'reply to the first');
+  assert.equal((await s.tool(a, 'send_message', { chat: b, message: 'after a reply' })).isError, true, 'a reply of an agent is not a word from the user');
+  assert.equal((await s.tool(b, 'send_message', { chat: a, message: 'my own count' })).isError, false, 'each chat has its own count');
+
+  await s.runtime.send(a, 'carry on');
+  assert.equal((await s.tool(a, 'send_message', { chat: b, message: 'after the user' })).isError, false);
+  assert.equal(notes(), 1);
 });
 
 test('Stop in the asking chat also cancels the replies it waits for', async (t) => {
