@@ -40,7 +40,7 @@ const BACKGROUND_MAX_MINUTES = 12 * 60;
 const SEND_WAIT_MS = 2_000;
 /** Письмо агента терпит дольше, чем человек: дожидаемся и принудительного закрытия. */
 const MAIL_WAIT_MS = CLOSE_GRACE_MS + 5_000;
-/** Codex берёт ждавшее сообщение другой программы за доли секунды после хода. Закрывать сессию можно после этого. */
+/** Сообщение другой программы, которое ждало конца хода, Codex берёт за доли секунды. Закрывать сессию можно после этого. */
 const REOPEN_DELAY_MS = 1_000;
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
@@ -84,6 +84,8 @@ type Live = {
   background: number;
   /** Ты нажал «Стоп» — итог этого хода не ошибка, а остановка. */
   interrupted?: boolean;
+  /** Режим сменили во время хода. Codex узнаёт его с нашим следующим ходом, а чужой мог бы начаться раньше. */
+  reopen?: boolean;
   /** Письма от агентов других чатов, на которые этот ещё не ответил, по messageId. */
   letters: Map<string, Letter>;
   /** Что агент сказал в этом ходе. */
@@ -572,7 +574,16 @@ export class Runtime implements MailHost {
     const text = this.describeSettings(chat, next);
     if (JSON.stringify(next) === JSON.stringify(chat.nextSettings ?? {})) return true;
     this.store.update(chat.id, { nextSettings: text.en ? next : undefined });
+    const live = this.live.get(chat.id);
+    if (live?.session.opening) {
+      this.applyDeferred(chat, live);
+      return true;
+    }
     this.store.append(chat.id, text.en ? notice('queuedSettings', { settings: text }) : notice('queuedCancelled'));
+    if (change.mode) {
+      const { permissionMode, fullAuto, fullAccess } = { ...chat, ...next.mode };
+      live?.session.nextRights?.({ permissionMode, fullAuto, fullAccess });
+    }
     return true;
   }
 
@@ -591,6 +602,7 @@ export class Runtime implements MailHost {
         permissionMode: selected.permissionMode, fullAuto: selected.fullAuto, fullAccess: selected.fullAccess,
         model: selected.modelChoice, effort: selected.effort, fast: selected.fast,
       });
+      if (next.mode) live.reopen = true;
     } else {
       live.resumeBacklog = !!live.backlog?.length;
       this.close(live);
@@ -626,9 +638,14 @@ export class Runtime implements MailHost {
       this.checkAutoChange(chat);
       this.store.append(chat.id, notice('autoOff'));
     }
+    const previous = chat.permissionMode;
     this.store.update(chatId, { permissionMode: mode, fullAuto: false, fullAccess: false });
     const live = this.live.get(chatId);
-    if (live && !live.closing) await live.session.setPermissionMode(mode);
+    if (!live || live.closing) return;
+    // Codex узнаёт новый режим с нашим следующим ходом. Чужой (codex queue) может начаться раньше
+    // и пошёл бы со старыми правами, поэтому свободную сессию закрываем: она откроется уже с новыми.
+    if (this.engineOf(chat).settingsBetweenTurns && mode !== previous) this.close(live);
+    else await live.session.setPermissionMode(mode);
   }
 
   /** Выбрать модель (значение из models()); undefined — модель по умолчанию. */
@@ -824,6 +841,9 @@ export class Runtime implements MailHost {
         const status = this.store.get(chatId)?.status;
         if (status === 'idle' || status === 'error') this.store.update(chatId, { status: 'working' });
       },
+      messageRead: () => {
+        live.said = [];
+      },
       turnDropped: () => {
         if (this.live.get(chatId) !== live || live.closing) return;
         live.turn = false;
@@ -999,7 +1019,7 @@ export class Runtime implements MailHost {
     clearTimeout(live.idleTimer);
     // Вместе с сессией оборвались бы и её фоновые задачи.
     const minutes = live.background ? Math.max(BACKGROUND_MAX_MINUTES, this.cfg.idleCloseMinutes) : this.cfg.idleCloseMinutes;
-    live.idleTimer = setTimeout(() => this.close(live), live.restart && !live.background ? REOPEN_DELAY_MS : minutes * 60_000);
+    live.idleTimer = setTimeout(() => this.close(live), (live.reopen || live.restart) && !live.background ? REOPEN_DELAY_MS : minutes * 60_000);
     live.idleTimer.unref();
   }
 

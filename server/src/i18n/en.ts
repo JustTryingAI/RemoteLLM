@@ -141,6 +141,7 @@ export const en = {
   codexSettingsChanged: 'Codex settings changed during the update. Send again.',
   codexNoTurnId: 'Codex did not return a turn id',
   codexAutoDenied: 'In Auto mode the action was denied because it needs extra permissions.',
+  codexOutsideMessage: 'Message sent to Codex from the computer:',
   codexWantsCommand: 'Codex wants to run a command',
   codexWantsEdit: 'Codex wants to change files',
   codexStopTimeout: 'Codex did not confirm the stop',

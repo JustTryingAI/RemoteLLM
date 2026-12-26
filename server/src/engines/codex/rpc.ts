@@ -107,7 +107,10 @@ export class Rpc {
   userAgent = '';
 
   async initialize(): Promise<void> {
-    const info = await this.call<{ userAgent?: string }>('initialize', { clientInfo: { name: 'remotellm', version: '0.1.0' } });
+    const info = await this.call<{ userAgent?: string }>('initialize', {
+      clientInfo: { name: 'remotellm', version: '0.1.0' },
+      capabilities: { experimentalApi: true }, // для thread/settings/update
+    });
     this.userAgent = info?.userAgent ?? '';
     this.write({ method: 'initialized' });
   }

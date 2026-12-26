@@ -69,6 +69,9 @@ export type Item = {
   contentItems?: { type: string; imageUrl?: string }[];
   failure?: unknown;
   success?: boolean;
+  /** userMessage: метка отправителя из clientUserMessageId и само сообщение. */
+  clientId?: string | null;
+  content?: { type: string; text?: string }[];
 };
 
 function toolDetail(item: Item): Text {

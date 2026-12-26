@@ -305,6 +305,18 @@ test('a clarification in the middle loses nothing: the sender gets the answers b
   assert.match(s.session(a).sent.at(-1)!.text, /without a text reply/, 'an old answer is never sent again');
 });
 
+test('what was said before the agent took the letter is not a reply to it', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.tool(a, 'send_message', { chat: b, message: 'which build?' });
+  const { events } = s.session(b).opts;
+  events.entry({ kind: 'assistant', text: 'to another program' });
+  await s.runtime.send(b, 'be brief', [], 'turn');
+  events.messageRead!();
+  await s.finish(b, '1.8.2');
+  assert.deepEqual(s.session(a).sent[0].text.split('\n\n').slice(1), ['1.8.2']);
+});
+
 test('an answer the agent was writing when the user clarified is part of the reply', async (t) => {
   const s = await setup(t);
   const [a, b] = [s.chat('A'), s.chat('B')];

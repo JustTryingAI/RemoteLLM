@@ -49,6 +49,116 @@ function setup(t: TestContext, extra: Partial<Engine> = {}) {
   return { runtime, store, starts, sent, projectId: config.projects[0].id };
 }
 
+test('a new permission mode reopens an idle Codex session, so a turn started elsewhere cannot keep the old rights', async t => {
+  const modes: string[] = [];
+  const { runtime, starts, sent, projectId } = setup(t, { id: 'codex', permissionModes: ['default', 'plan'], settingsBetweenTurns: true });
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'first');
+  starts[0].events.turnEnd({ ok: true, subtype: 'completed', durationMs: 1, numTurns: 1 });
+  await runtime.setPermissionMode(id, 'default');
+  assert.equal(runtime.isLive(id), true, 'the same mode changes nothing');
+  await runtime.setPermissionMode(id, 'plan');
+  assert.equal(runtime.isLive(id), false);
+  await new Promise(resolve => setImmediate(resolve));
+  await runtime.send(id, 'second');
+  for (const s of starts) modes.push(s.permissionMode);
+  assert.deepEqual(modes, ['default', 'plan']);
+  assert.deepEqual(sent, ['first', 'second']);
+});
+
+test('a mode changed during a turn also reopens the session, but never cuts a turn that was waiting', async t => {
+  const { runtime, starts, projectId } = setup(t, {
+    id: 'codex', permissionModes: ['default', 'plan'], settingsBetweenTurns: true,
+    start(opts) {
+      starts.push(opts);
+      let close!: () => void;
+      return {
+        done: new Promise<void>(resolve => { close = resolve; }), close() { close(); }, send() {}, async interrupt() {},
+        configureNextTurn() {}, async setPermissionMode() {}, async setModel() {}, async setEffort() {},
+      };
+    },
+  });
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'first');
+  const { events } = starts[0];
+  const end = () => events.turnEnd({ ok: true, subtype: 'completed', durationMs: 1, numTurns: 1 });
+  await runtime.setPermissionMode(id, 'plan');
+  end();
+  assert.equal(runtime.chat(id).permissionMode, 'plan');
+  events.turnStart(); // Codex взял сообщение, которое ждало конца хода
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  assert.equal(runtime.isLive(id), true, 'work in progress is not cut');
+  await runtime.send(id, 'never started'); // встало в очередь, и «Стоп» его снял: Codex нового режима не увидел
+  await runtime.interrupt(id);
+  end();
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  assert.equal(runtime.isLive(id), false);
+  await runtime.send(id, 'second');
+  assert.equal(starts[1].permissionMode, 'plan');
+});
+
+test('rights chosen during a turn reach the engine at once, a cancelled choice brings the old ones back', async t => {
+  const rights: unknown[] = [];
+  const { runtime, starts, projectId } = setup(t, {
+    id: 'codex', permissionModes: ['default', 'plan'], settingsBetweenTurns: true, canFullAuto: true, canFullAccess: true,
+    models: async () => [{ value: 'other', displayName: 'Other', description: '', effortLevels: [] }],
+    start(opts) {
+      starts.push(opts);
+      let close!: () => void;
+      return {
+        done: new Promise<void>(resolve => { close = resolve; }), close() { close(); }, send() {}, async interrupt() {},
+        configureNextTurn() {}, nextRights: r => rights.push(r), async setPermissionMode() {}, async setModel() {}, async setEffort() {},
+      };
+    },
+  });
+  const { id } = runtime.createChat(projectId);
+  runtime.enableFullAuto(id, projectId, 'codex', true);
+  await runtime.send(id, 'first');
+  await runtime.setPermissionMode(id, 'plan');
+  await runtime.setPermissionMode(id, 'plan');
+  await runtime.setModel(id, 'other');
+  runtime.enableFullAuto(id, projectId, 'codex', true);
+  assert.deepEqual(rights, [
+    { permissionMode: 'plan', fullAuto: false, fullAccess: false },
+    { permissionMode: 'default', fullAuto: true, fullAccess: true },
+  ]);
+});
+
+test('a mode chosen while the session is opening applies to the first turn at once', async t => {
+  const next: unknown[] = [];
+  const { runtime, starts, projectId } = setup(t, {
+    id: 'codex', permissionModes: ['default', 'plan'], settingsBetweenTurns: true, canFullAuto: true, canFullAccess: true,
+    start(opts) {
+      starts.push(opts);
+      return {
+        opening: true, done: new Promise<void>(() => {}), close() {}, send() {}, async interrupt() {},
+        configureNextTurn: s => next.push(s), nextRights: () => assert.fail('nothing runs with the old rights yet'),
+        async setPermissionMode() {}, async setModel() {}, async setEffort() {},
+      };
+    },
+  });
+  const { id } = runtime.createChat(projectId);
+  runtime.enableFullAuto(id, projectId, 'codex', true);
+  await runtime.send(id, 'first');
+  await runtime.setPermissionMode(id, 'plan');
+  const { permissionMode, fullAuto, fullAccess, nextSettings } = runtime.chat(id);
+  assert.deepEqual([permissionMode, fullAuto, fullAccess, nextSettings], ['plan', false, false, undefined]);
+  assert.equal(next.length, 1);
+  assert.equal(runtime.isLive(id), true, 'the message is not lost');
+});
+
+test('a turn the agent starts by itself keeps the chat working until it ends', async t => {
+  const { runtime, starts, projectId } = setup(t);
+  const { id } = runtime.createChat(projectId);
+  await runtime.send(id, 'first');
+  const { events } = starts[0];
+  events.turnEnd({ ok: true, subtype: 'completed', durationMs: 1, numTurns: 1 });
+  events.turnStart();
+  assert.equal(runtime.chat(id).status, 'working');
+  events.turnEnd({ ok: true, subtype: 'completed', durationMs: 1, numTurns: 1 });
+  assert.equal(runtime.chat(id).status, 'idle');
+});
+
 test('Fast is rejected outside Codex without mutating model or pending settings', async t => {
   const { runtime, projectId } = setup(t);
   const { id } = runtime.createChat(projectId);
