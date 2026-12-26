@@ -7,7 +7,7 @@ If the message does not say what the chat is about, the title is an empty string
  * Codex сам чаты не называет. Спрашиваем в отдельном процессе и временном чате: в ленту, права и контекст своего чата вопрос не попадает.
  * Инструкции проекта, хуки и серверы MCP выключены, иначе агент начал бы выполнять сообщение.
  */
-export async function chatTitle(run: Launch, cwd: string, text: string): Promise<string | undefined> {
+export async function chatTitle(run: Launch, cwd: string, text: string, waitMs = 30_000): Promise<string | undefined> {
   let answer = '';
   let end!: () => void;
   const ended = new Promise<void>((resolve) => { end = resolve; });
@@ -18,7 +18,7 @@ export async function chatTitle(run: Launch, cwd: string, text: string): Promise
     if (method === 'turn/completed') end();
   });
   const done = rpc.done.catch(() => undefined);
-  const timer = setTimeout(end, 30_000);
+  const timer = setTimeout(end, waitMs);
   try {
     await rpc.initialize();
     // Пустой mcp_servers Codex складывает с настройками человека, поэтому выключаем каждый сервер по имени.

@@ -131,19 +131,15 @@ test('Codex: the name is asked in a temporary read-only chat without instruction
   assert.equal(c.state.closed, true, 'the process does not stay');
 });
 
-test('Codex: a chat asks for its name itself, and does not wait for a silent model longer than 30 seconds', async (t) => {
+test('Codex: a chat asks for its name itself, and does not wait for a silent model without end', async () => {
   const ask = (c: ReturnType<typeof codex>) => {
     const engine = new CodexEngine({} as EngineContext, c.run);
     return (engine.start({ cwd: process.cwd(), sessionId: 's', resume: false, permissionMode: 'default', events: { log() {} } } as unknown as SessionOptions)).title!('Проверь оплату');
   };
   assert.equal(await ask(codex('{"title":"Проверка оплаты"}')), 'Проверка оплаты');
   const c = codex('silence');
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const title = chatTitle(c.run, process.cwd(), 'текст');
-  while (!c.sent.some((m) => m.method === 'turn/start')) await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
-  t.mock.timers.tick(30_000);
-  assert.equal(await title, undefined);
+  assert.equal(await chatTitle(c.run, process.cwd(), 'текст', 50), undefined);
+  assert.equal(c.sent.at(-1)!.method, 'turn/start');
   assert.equal(c.state.closed, true);
 });
 

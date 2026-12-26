@@ -22,6 +22,10 @@ export type FeedItem =
   | { type: 'result'; entry: E<'result'> }
   | { type: 'note'; entry: E<'system'> | E<'error'> };
 
+/** Агент отправляет письмо другому агенту. Доставленное письмо стоит в ленте само, поэтому строку удачного вызова убираем. */
+const isSend = (e: E<'tool_use'>) =>
+  e.name === 'mcp__remotellm__send_message' || (e.name === 'MCP' && e.summary === 'remotellm / send_message');
+
 /**
  * Лента → элементы для показа. Подряд идущие действия собираются в одну группу,
  * результат и разрешение прикрепляются к своему действию.
@@ -38,6 +42,16 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
   const earlyAnswer = new Map<string, E<'permission_answer'>>();
   let group: Extract<FeedItem, { type: 'actions' }> | null = null;
   let lastAction: Action | null = null;
+
+  const hide = (action: Action) => {
+    const i = out.findIndex((item) => item.type === 'actions' && item.actions.includes(action));
+    const item = out[i];
+    if (item?.type !== 'actions') return;
+    item.actions = item.actions.filter((a) => a !== action);
+    if (item.actions.length) return;
+    out.splice(i, 1);
+    if (group === item) group = null;
+  };
 
   const answer = (action: Action, a: E<'permission_answer'>) => {
     action.outcome = a.outcome;
@@ -92,6 +106,10 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
       }
       case 'tool_result': {
         const action = byToolUse.get(e.toolUseId);
+        if (action && !e.isError && isSend(action.use)) {
+          hide(action);
+          break;
+        }
         if (previews !== undefined && e.images?.length) {
           if (action) action.result = { ...e, images: undefined };
           const generated = action?.use.name === 'ImageGeneration';
@@ -130,6 +148,10 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
       case 'assistant':
         group = null;
         placeReply(out, { type: 'assistant', entry: e });
+        break;
+      case 'replied':
+        // Самой записи в ленте нет: ушедшие ответы становятся письмами собеседнику.
+        for (const item of out) if (item.type === 'assistant' && e.seqs.includes(item.entry.seq)) item.entry = { ...item.entry, peer: e.peer };
         break;
       case 'result':
         group = null;
