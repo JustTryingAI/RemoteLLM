@@ -82,12 +82,11 @@ export function reply(from: MailChat, text: string, at: Date): string {
 export type NoReply = 'stopped' | 'failed' | 'silent' | 'closed';
 export function noReply(from: MailChat, reason: NoReply, asked: Letter, at: Date): string {
   const why = {
-    // Кто и зачем нажал «Стоп», мы не знаем: человек мог сразу продолжить работу.
-    stopped: 'Stop was pressed in that chat. It may have gone on working since then: list_chats shows its status and last activity. If it has and you still need the reply, write to it again',
+    // Кто и зачем нажал «Стоп», мы не знаем: человек мог сразу продолжить работу. Остановленного агент сам запускать не должен.
+    stopped: 'Stop was pressed in that chat. It may have gone on since then: list_chats shows its status. If it is working and you still need the reply, write to it again',
     failed: 'its turn ended with an error', silent: 'it finished without a text reply', closed: 'its session was closed',
   }[reason];
-  const words = asked.text.replace(/\s+/g, ' ');
-  const start = JSON.stringify(words.length > 80 ? words.slice(0, 80) + '…' : words);
+  const start = JSON.stringify(asked.text.replace(/\s+/g, ' ').replace(/^(.{80}).+$/u, '$1…'));
   return `[RemoteLLM] ${clock(at)}: there will be no reply to your message of ${clock(asked.at)}, ${start}, from the agent of chat ${label(from)}: ${why}.`;
 }
 
