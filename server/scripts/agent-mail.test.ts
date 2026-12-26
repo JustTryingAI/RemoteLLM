@@ -19,6 +19,24 @@ import { Store, type StoredEntry } from '../src/store.js';
 
 type Session = { opts: SessionOptions; sent: { text: string; messageId?: string }[]; interrupted: number; closed: boolean; crash(err: Error): void };
 
+/**
+ * Часы теста: Date показывает заданное время, таймеры идут как обычно.
+ * t.mock.timers умеет подменять Date только с Node 20.11, а сервер работает и на 20.0.
+ */
+function fakeClock(t: TestContext, start: number): (time: number) => void {
+  const Real = Date;
+  let now = start;
+  class Fake extends Real {
+    constructor(...args: unknown[]) {
+      super(...((args.length ? args : [now]) as [number]));
+    }
+    static now() { return now; }
+  }
+  globalThis.Date = Fake as DateConstructor;
+  t.after(() => { globalThis.Date = Real; });
+  return (time) => { now = time; };
+}
+
 /** Runtime с подставным движком: ход начинается отправкой и заканчивается вызовом finish. */
 async function setup(t: TestContext, enabled = true) {
   const dir = mkdtempSync(join(tmpdir(), 'remote-mail-'));
@@ -210,17 +228,17 @@ test('an agent cannot write without end: after the limit it waits for a word fro
 test('a busy agent that reads a message an hour later sees when it was written and which letter it is about', async (t) => {
   const s = await setup(t);
   const clock = (h: number, m: number) => new Date(2026, 11, 26, h, m).getTime();
-  t.mock.timers.enable({ apis: ['Date'], now: clock(12, 5) });
+  const setTime = fakeClock(t, clock(12, 5));
   const [a, b] = [s.chat('Coordinator'), s.chat('Helper')];
   await s.runtime.send(a, 'a long task');
   await s.tool(a, 'send_message', { chat: b, message: 'Check the\nrefund "today"' });
-  t.mock.timers.setTime(clock(12, 9));
+  setTime(clock(12, 9));
   await s.tool(a, 'send_message', { chat: b, message: 'x'.repeat(79) + '😀'.repeat(20) });
   assert.match(s.session(b).sent[0].text, /"Coordinator" \(.*\), written at 2026-12-26 12:05\. /);
-  t.mock.timers.setTime(clock(12, 19));
+  setTime(clock(12, 19));
   await s.runtime.interrupt(b);
   await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
-  t.mock.timers.setTime(clock(13, 37));
+  setTime(clock(13, 37));
   assert.equal(JSON.parse((await s.tool(a, 'list_chats')).text).last_active, '2026-12-26 12:19', 'the same clock as in the messages');
   await s.finish(a, 'the long task is done');
   const [first, second] = s.session(a).sent.map((m) => m.text);
@@ -236,15 +254,15 @@ test('a busy agent that reads a message an hour later sees when it was written a
   s.hooks.closeMs = 150;
   const reopen = async (id: string) => { await s.runtime.archive(id, true); await s.runtime.archive(id, false); };
   await reopen(b);
-  t.mock.timers.setTime(clock(14, 0));
+  setTime(clock(14, 0));
   const late = s.tool(a, 'send_message', { chat: b, message: 'late' });
   await s.settle();
-  t.mock.timers.setTime(clock(14, 5));
+  setTime(clock(14, 5));
   await late;
   assert.match(s.session(b).sent[0].text, /written at 2026-12-26 14:00\. .*\n\nlate$/);
   await reopen(a);
   await s.finish(b, 'late reply');
-  t.mock.timers.setTime(clock(14, 9));
+  setTime(clock(14, 9));
   await new Promise((resolve) => setTimeout(resolve, 250));
   assert.match(s.session(a).sent[0].text, /written at 2026-12-26 14:05\. .*\n\nlate reply$/);
 });
