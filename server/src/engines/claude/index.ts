@@ -236,6 +236,12 @@ export class ClaudeSession implements EngineSession {
     this.input.push(message);
   }
 
+  async title(text: string): Promise<string | undefined> {
+    // Метода нет в типах SDK. Без него у чата остаются первые слова сообщения.
+    const q = this.q as Query & { generateSessionTitle?: (description: string, options: { persist: boolean }) => Promise<string | null> };
+    return (await q.generateSessionTitle?.(text, { persist: false })) ?? undefined;
+  }
+
   /** Claude прочитает уточнение после текущего шага (priority: 'next'). */
   async steer(target: string, text: string, images: OutgoingImage[]): Promise<boolean> {
     if (target !== this.steerTarget) return false;

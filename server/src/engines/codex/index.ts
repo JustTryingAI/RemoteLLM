@@ -6,6 +6,7 @@ import { localized, texts, textsOf, type Text } from '../../i18n/index.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
 import { hookDetails } from './hookDetails.js';
+import { chatTitle } from './title.js';
 import { hookConfigVersion, projectHooks, type HookChange } from './hooks.js';
 import { compactAt, windowModels, type WindowConfig } from './window.js';
 
@@ -47,7 +48,7 @@ class CodexSession implements EngineSession {
   private stopTimer?: NodeJS.Timeout;
   readonly done: Promise<void>;
 
-  constructor(private opts: CodexOptions, run: Launch, private context: EngineContext) {
+  constructor(private opts: CodexOptions, private run: Launch, private context: EngineContext) {
     this.hooksVersion = hookConfigVersion(opts.cwd);
     this.rpc = new Rpc(run(opts.cwd, opts.chatId ? { REMOTELLM_CHAT_ID: opts.chatId } : undefined), (msg) => this.receive(msg));
     this.done = this.rpc.done.finally(() => this.cleanup());
@@ -82,6 +83,10 @@ class CodexSession implements EngineSession {
   send(text: string, images: OutgoingImage[]): void {
     this.queue.push({ key: randomUUID(), text, images });
     this.pump();
+  }
+
+  title(text: string): Promise<string | undefined> {
+    return chatTitle(this.run, this.opts.cwd, text);
   }
 
   // Клиент видит ключ ещё до ответа turn/start. У каждого хода свой ключ.

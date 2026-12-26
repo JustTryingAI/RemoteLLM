@@ -39,6 +39,12 @@ const BACKGROUND_MAX_MINUTES = 12 * 60;
 const SEND_WAIT_MS = 2_000;
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** Название до ответа агента: начало сообщения, целыми словами. */
+const firstWords = (text: string) => {
+  const line = oneLine(text);
+  return line.length <= 60 ? line : line.slice(0, 60).replace(/\s+\S*$/, '') + '…';
+};
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
@@ -334,8 +340,9 @@ export class Runtime {
       kind: 'user', text, ...(busy ? { delivery: 'queue' as const } : {}), ...(ids.length ? { images: ids } : {}),
     });
     if (isDefaultTitle(chat.title)) {
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
+      const title = firstWords(text) || (images.length ? t(lang, 'imageTitle') : '');
       if (title) this.store.update(chatId, { title });
+      if (oneLine(text)) void this.nameChat(live.session, chatId, title, text);
     }
     if ((chat.status === 'working' || chat.status === 'waiting') && this.restartsForSettings(chat, live)) {
       (live.backlog ??= []).push({ text, images });
@@ -633,6 +640,13 @@ export class Runtime {
 
   private assertMode(engine: Engine, mode: PermissionMode): void {
     if (!engine.permissionModes.includes(mode)) throw new HttpError(400, 'modeUnavailable', { mode, engine: engine.displayName });
+  }
+
+  /** Название по смыслу придумывает сам агент, пока отвечает. Не вышло — остаются первые слова. */
+  private async nameChat(session: EngineSession, chatId: string, before: string, text: string): Promise<void> {
+    const title = oneLine((await session.title?.(text.slice(0, 4000)).catch(() => undefined)) ?? '');
+    // Пока агент думал, человек мог назвать чат сам.
+    if (title && this.store.get(chatId)?.title === before) this.store.update(chatId, { title });
   }
 
   private start(chat: Chat): Live {

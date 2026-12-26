@@ -208,6 +208,8 @@ export interface EngineSession {
   setEffort(effort: EffortLevel | undefined): Promise<void>;
   /** Перестать запускать хуки или запускать снова — сразу, в том числе посреди хода. */
   setHooksOff?(off: boolean): Promise<void>;
+  /** Короткое название чата по первому сообщению. Идёт отдельно от хода; undefined — придумать не из чего. */
+  title?(text: string): Promise<string | undefined>;
   /** Подробная заполненность контекста (необязательно). */
   contextUsage?(): Promise<ContextDetail>;
   /**
