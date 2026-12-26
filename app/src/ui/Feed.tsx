@@ -124,7 +124,7 @@ function PeerLabel({ peer, incoming }: { peer: Peer; incoming: boolean }) {
   const known = useApp((s) => s.chats[peer.chatId]?.title);
   const title = known ?? peer.title;
   const route = { name: 'chat' as const, id: peer.chatId };
-  const label = t(!incoming ? 'feed.peerTo' : peer.reply ? 'feed.peerReply' : 'feed.peerFrom', {
+  const label = t(incoming ? 'feed.peerFrom' : 'feed.peerTo', {
     name: [peer.agent, title, peer.project && t('feed.peerProject', { project: peer.project })].filter(Boolean).join(' · '),
   });
   // Чат в архиве: открывать нечего.

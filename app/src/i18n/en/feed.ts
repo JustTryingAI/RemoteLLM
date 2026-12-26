@@ -67,7 +67,6 @@ export default {
   'feed.peerTo': 'To: {name}',
   'feed.peerFrom': 'From: {name}',
   'feed.peerProject': 'project\u00a0{project}',
-  'feed.peerReply': 'Reply: {name}',
   'feed.deliverySteer': 'Steering the current task',
   'feed.deliveryQueue': 'Sent to the queue',
   'feed.taskFailed': "Couldn't finish the task",
