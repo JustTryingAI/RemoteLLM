@@ -708,7 +708,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           class="scroll"
           ref={scrollRef}
           onClickCapture={event => {
-            if ((event.target as Element).closest('.block-toggle[aria-expanded="false"]')) {
+            if ((event.target as Element).closest('.block-toggle[aria-expanded="false"], .peer__fold[aria-expanded="false"]')) {
               pauseFollow();
             }
           }}
