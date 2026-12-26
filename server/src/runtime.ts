@@ -371,7 +371,7 @@ export class Runtime implements MailHost {
   private hand(live: Live, chat: Chat, entry: Entry, text: string, images: OutgoingImage[] = [], messageId?: string): void {
     clearTimeout(live.idleTimer);
     const busy = chat.status === 'working' || chat.status === 'waiting';
-    if (!busy) live.interrupted = false;
+    if (!live.turn) live.interrupted = false; // и при запросе фоновой задачи: прежний «Стоп» не об этом ходе
     live.turn = true;
     const asked = entry.kind === 'user' && !entry.peer ? false : busy ? chat.asked : chat.asks;
     this.store.append(chat.id, entry.kind === 'user' && busy ? { ...entry, delivery: 'queue' } : entry);
@@ -395,8 +395,11 @@ export class Runtime implements MailHost {
   }
 
   private mailChat(chat: Chat, ownProject = chat.projectId): MailChat {
+    const live = this.live.get(chat.id);
     return {
-      id: chat.id, title: chat.title, agent: this.engineOf(chat).agentName, status: chat.status, last_active: chat.updatedAt,
+      id: chat.id, title: chat.title, agent: this.engineOf(chat).agentName, last_active: chat.updatedAt,
+      // О «Стоп» отправитель узнаёт раньше, чем агент успевает остановиться. Увидев working, он запустил бы его снова.
+      status: live?.turn && live.interrupted ? 'stopping' : chat.status,
       project: this.cfg.projects.find((p) => p.id === chat.projectId)?.name ?? chat.projectId, same_project: chat.projectId === ownProject,
     };
   }
