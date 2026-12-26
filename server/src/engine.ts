@@ -192,8 +192,15 @@ export type SessionOptions = {
 export interface EngineSession {
   /** Рабочий каталог, подтверждённый движком для текущей сессии. */
   readonly cwd?: string;
+  /** Сессия ещё открывается, ход не начат: configureNextTurn подействует уже на первый. */
+  readonly opening?: boolean;
   /** Синхронно обновить параметры между завершением хода и отправкой следующего. */
   configureNextTurn?(settings: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess' | 'model' | 'effort' | 'fast'>): void;
+  /**
+   * Права сменили во время хода. Идущий ход они не меняют, но следующий может начать не RemoteLLM,
+   * и configureNextTurn на него не подействует: движок передаёт их агенту заранее.
+   */
+  nextRights?(rights: Pick<SessionOptions, 'permissionMode' | 'fullAuto' | 'fullAccess'>): void;
   /** Ключ меняется при смене хода. true означает, что движок принял уточнение именно для target. */
   readonly steerTarget?: string;
   steer?(target: string, text: string, images: OutgoingImage[]): Promise<boolean>;
