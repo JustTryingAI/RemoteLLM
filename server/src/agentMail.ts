@@ -54,7 +54,7 @@ const TOOLS = [
   },
   {
     name: 'send_message',
-    description: `Send a message to the agent of another RemoteLLM chat on this computer. It starts working on it right away, or reads it at the next step of its current task, with its own permissions. Its reply comes back to this chat by itself as a new message, so do not wait or poll: go on with your work or end your turn. The other agent does not see your conversation: include everything it needs. Usually you write to a chat of your own project; write to another project when the matter is about that project. You can send at most ${MAIL_LIMIT} messages until the user writes in this chat again.`,
+    description: `Send a message to the agent of another RemoteLLM chat on this computer. It starts working on it right away, or reads it at the next step of its current task, with its own permissions. Its reply comes back to this chat by itself as a new message, so do not wait or poll: go on with your work or end your turn. If it never comes, nothing tells you so: list_chats shows whether that agent is still working. The other agent does not see your conversation: include everything it needs. Usually you write to a chat of your own project; write to another project when the matter is about that project. You can send at most ${MAIL_LIMIT} messages until the user writes in this chat again.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -92,17 +92,6 @@ export function letter(from: MailChat, text: string, at: Date, how: 'free' | 'du
 
 export function reply(from: MailChat, text: string, at: Date): string {
   return `[RemoteLLM] Reply to your message from the agent of chat ${label(from)}, written at ${clock(at)}. ${SENDER}\n\n${text}`;
-}
-
-export type NoReply = 'stopped' | 'failed' | 'silent' | 'closed';
-export function noReply(from: MailChat, reason: NoReply, asked: Letter, at: Date): string {
-  const why = {
-    // Кто и зачем нажал «Стоп», мы не знаем: человек мог сразу продолжить работу. Остановленного агент сам запускать не должен.
-    stopped: 'Stop was pressed in that chat. It may have gone on since then: list_chats shows its status. If it is working and you still need the reply, write to it again',
-    failed: 'its turn ended with an error', silent: 'it finished without a text reply', closed: 'its session was closed',
-  }[reason];
-  const start = JSON.stringify(asked.text.replace(/\s+/g, ' ').replace(/^(.{80}).+$/u, '$1…'));
-  return `[RemoteLLM] ${clock(at)}: there will be no reply to your message of ${clock(asked.at)}, ${start}, from the agent of chat ${label(from)}: ${why}.`;
 }
 
 /** Ключ вычисляется из токена, поэтому хранить его не нужно и перезапуск сервера его не меняет. */
