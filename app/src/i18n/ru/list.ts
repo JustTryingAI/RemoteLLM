@@ -79,6 +79,12 @@ export default {
   'list.keysClassicHint': 'Shift+Enter — новая строка',
   'list.keysRemote': 'Enter — новая строка',
   'list.keysRemoteHint': 'Ctrl+Enter или ⌘+Enter — отправить',
+  'list.scrollTitle': 'Прокрутка чата · в этом браузере',
+  'list.scroll': 'Прокрутка чата',
+  'list.scrollLatest': 'К последнему сообщению',
+  'list.scrollLatestHint': 'После отправки чат прокрутится вниз.',
+  'list.scrollStay': 'Остаться на месте',
+  'list.scrollStayHint': 'При вводе и отправке чат сохранит место чтения.',
   'list.sendingTitle': 'Отправка сообщений · в этом браузере',
   'list.sending': 'Отправка сообщений',
 

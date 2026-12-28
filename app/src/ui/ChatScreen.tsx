@@ -5,6 +5,7 @@ import { ContextDial } from './ContextDial';
 import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { onMessageKey } from '../messageKeys';
+import { chatScroll } from '../chatScroll';
 import { useMessageDraft } from '../messageDraft';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -564,8 +565,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     lastHeight.current = el.clientHeight;
     lastWidth.current = el.clientWidth;
     const ro = new ResizeObserver(() => {
-      // Окно ленты сжалось/выросло (клавиатура, поле ввода): если ты не внизу,
-      // держим на месте нижний край того, что читаешь, — как в мессенджерах.
+      // В режиме чтения оставляем верхнюю строку на месте при изменении высоты поля или клавиатуры.
       const shrunk = lastHeight.current - el.clientHeight;
       lastHeight.current = el.clientHeight;
       const reflow = lastWidth.current !== el.clientWidth;
@@ -577,7 +577,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
         // При переносе строк запись может стать короче. Оставляем видимой хотя бы одну строку.
         const offset = Math.max(saved.offset, Math.min(0, 22 - rect.height));
         el.scrollTop += rect.top - el.getBoundingClientRect().top - offset;
-      } else if (shrunk) el.scrollTop += shrunk;
+      } else if (shrunk && chatScroll() === 'latest') el.scrollTop += shrunk;
     });
     ro.observe(el);
     for (const child of el.children) ro.observe(child);
@@ -635,6 +635,10 @@ export function ChatScreen({ id, listHidden, toggleList }: {
   function pinBottom() {
     const el = scrollRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }
+
+  function afterSend() {
+    if (chatScroll() === 'latest') toBottom(false);
   }
 
   /** Вниз и прилипнуть. smooth=false — сразу (после своего сообщения). */
@@ -760,8 +764,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
               streaming={streaming}
               working={working}
               waiting={perms.length > 0}
-              onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(() => toBottom(false))}
-              onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(() => toBottom(false))}
+              onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(afterSend)}
+              onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(afterSend)}
             />
           )}
         </div>
@@ -797,7 +801,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           </div>
         ) : (
           <div class="composer-box">
-            <Composer key={chat.id} chat={chat} offline={offline} onSent={() => toBottom(false)} />
+            <Composer key={chat.id} chat={chat} offline={offline} onSent={afterSend} />
             <div class="chat-tools">
               <button type="button" aria-haspopup="dialog" title={t('chatScreen.pickModel')} onClick={() => setSheet('model')}>
                 <span>{modelLabel(chat)}</span><Icon name="down" size={15} />
