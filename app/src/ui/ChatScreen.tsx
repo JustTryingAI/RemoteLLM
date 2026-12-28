@@ -637,19 +637,16 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }
 
-  function afterSend() {
-    if (chatScroll() === 'latest') toBottom(false);
-  }
-
-  /** Вниз и прилипнуть. smooth=false — сразу (после своего сообщения). */
-  function toBottom(smooth = true) {
+  /** Стрелка всегда возвращает вниз. Автоматический переход после отправки зависит от настройки. */
+  function toBottom(manual = true) {
+    if (!manual && chatScroll() === 'stay') return;
     const el = scrollRef.current;
     if (!el) return;
     setPaused(false);
     stick.current = true;
     seen.current = lastSeq;
     setNewCount(0);
-    const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animate = manual && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     autoScrolling.current = animate;
     // Своё сообщение придёт с компьютера чуть позже — его докрутит ResizeObserver.
     if (animate) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -764,8 +761,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
               streaming={streaming}
               working={working}
               waiting={perms.length > 0}
-              onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(afterSend)}
-              onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(afterSend)}
+              onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(() => toBottom(false))}
+              onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(() => toBottom(false))}
             />
           )}
         </div>
@@ -801,7 +798,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           </div>
         ) : (
           <div class="composer-box">
-            <Composer key={chat.id} chat={chat} offline={offline} onSent={afterSend} />
+            <Composer key={chat.id} chat={chat} offline={offline} onSent={() => toBottom(false)} />
             <div class="chat-tools">
               <button type="button" aria-haspopup="dialog" title={t('chatScreen.pickModel')} onClick={() => setSheet('model')}>
                 <span>{modelLabel(chat)}</span><Icon name="down" size={15} />
