@@ -18,7 +18,7 @@ import {
   type PermissionReply,
   type SessionEvents,
 } from './engine.js';
-import { letter, mailAccess, MAIL_LIMIT, reply, type Letter, type MailChat, type MailHost } from './agentMail.js';
+import { clock, letter, mailAccess, MAIL_LIMIT, reply, type Letter, type MailChat, type MailHost } from './agentMail.js';
 import { agentStatus, type AgentStatus } from './agentStatus.js';
 import { ENGINES } from './engines/index.js';
 import { errorTexts, HttpError, LocalizedError } from './errors.js';
@@ -42,8 +42,18 @@ const SEND_WAIT_MS = 2_000;
 const MAIL_WAIT_MS = CLOSE_GRACE_MS + 5_000;
 /** Сообщение другой программы, которое ждало конца хода, Codex берёт за доли секунды. Закрывать сессию можно после этого. */
 const REOPEN_DELAY_MS = 1_000;
+/** Сообщение ждало связи дольше — в ленте и у агента видно, когда оно написано. */
+const LATE_MS = 60_000;
+/** Отправка клиента: её номер и сколько она ждала связи. Часы клиента и сервера расходятся, поэтому время не присылают. */
+export type Sending = { id: string; waitedMs: number };
 /** Заголовок нового чата на любом языке: его заменит начало первого сообщения. */
 const isDefaultTitle = (title: string) => LANGS.some((lang) => t(lang, 'newChat') === title);
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** Название до ответа агента: начало сообщения, целыми словами. */
+const firstWords = (text: string) => {
+  const line = oneLine(text);
+  return line.length <= 60 ? line : line.slice(0, 60).replace(/\s+\S*$/, '') + '…';
+};
 /** Чаты, созданные до появления движков, вёл Claude. */
 export const LEGACY_ENGINE = 'claude';
 
@@ -314,8 +324,34 @@ export class Runtime implements MailHost {
     };
   }
 
-  /** lang — язык отправителя: на нём заголовок чата из одной картинки. */
-  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en'): Promise<void> {
+  /** Отправки, которые ещё принимаем: повтор ждёт той же. */
+  private sending = new Map<string, Promise<void>>();
+
+  /**
+   * Ответ на отправку мог потеряться, и клиент её повторит. Вторым сообщением повтор не станет.
+   * lang — язык отправителя: на нём заголовок чата из одной картинки.
+   */
+  async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en', sending?: Sending): Promise<void> {
+    if (!sending) return this.deliver(chatId, text, images, target, lang);
+    const key = `${chatId} ${sending.id}`;
+    const running = this.sending.get(key);
+    if (running) return running;
+    if (this.store.wasSent(chatId, sending.id)) return;
+    const work = this.deliver(chatId, text, images, target, lang, sending).catch((err) => {
+      if (!this.store.wasSent(chatId, sending.id)) throw err;
+      // Сообщение уже в ленте, и повтор его не примет: ошибка должна быть видна там же.
+      this.store.append(chatId, errorEntry(err));
+      this.store.update(chatId, { status: 'error', unread: true });
+    }).finally(() => this.sending.delete(key));
+    this.sending.set(key, work);
+    return work;
+  }
+
+  private async deliver(chatId: string, text: string, images: OutgoingImage[], target: string | undefined, lang: Lang, sending?: Sending): Promise<void> {
+    const written = sending && sending.waitedMs >= LATE_MS ? new Date(Date.now() - sending.waitedMs) : undefined;
+    const mark = { ...(sending ? { sendId: sending.id } : {}), ...(written ? { sentAt: written.toISOString() } : {}) };
+    // Команду вроде /compact строка о времени испортила бы.
+    const words = written && !text.startsWith('/') ? `${text}\n\n[RemoteLLM] The user wrote this message at ${clock(written)}. There was no connection, it was delivered at ${clock(new Date())}.`.trim() : text;
     const chat = this.chat(chatId);
     if (chat.archived) throw new HttpError(409, 'chatArchived');
     // Человек снова в разговоре: счёт писем его агента начинается заново.
@@ -333,24 +369,25 @@ export class Runtime implements MailHost {
       }
       const saved = images.map((img) => this.media.save(img.data, img.type));
       const stops = this.stops.get(chatId);
-      const accepted = await live.session.steer(target, text, images);
+      const accepted = await live.session.steer(target, words, images);
       if (!accepted) throw new HttpError(409, 'turnUnavailable');
       live.steered = true;
       live.question = false;
       // «Стоп» нажали, пока движок брал уточнение: он сильнее.
       if (this.stops.get(chatId) === stops) this.cancelLetters(chatId, false);
       if (chat.asked) this.store.update(chatId, { asked: false });
-      this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...(saved.length ? { images: saved } : {}) });
+      this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...mark, ...(saved.length ? { images: saved } : {}) });
       return;
     }
     live = await this.open(chatId);
     const ids = images.map((img) => this.media.save(img.data, img.type));
-    this.hand(live, chat, { kind: 'user', text, ...(ids.length ? { images: ids } : {}) }, text, images);
+    this.hand(live, chat, { kind: 'user', text, ...mark, ...(ids.length ? { images: ids } : {}) }, words, images);
     live.question = false;
     this.cancelLetters(chatId, false);
     if (isDefaultTitle(chat.title)) {
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || (images.length ? t(lang, 'imageTitle') : '');
+      const title = firstWords(text) || (images.length ? t(lang, 'imageTitle') : '');
       if (title) this.store.update(chatId, { title });
+      if (oneLine(text)) void this.nameChat(live.session, chatId, title, text);
     }
     this.store.update(chatId, { unread: false }, true);
   }
@@ -371,7 +408,7 @@ export class Runtime implements MailHost {
         clearTimeout(timer);
       }
       live = this.live.get(chatId);
-      if (live?.closing) throw new HttpError(409, 'sessionClosing');
+      if (live?.closing) throw new HttpError(503, 'sessionClosing'); // временно: приложение повторит само
       if (this.chat(chatId).archived) throw new HttpError(409, 'chatArchived');
     }
     if (this.stopping) throw new LocalizedError('sessionClosed');
@@ -380,13 +417,13 @@ export class Runtime implements MailHost {
   }
 
   /** Запись в ленту и сообщение агенту: своим ходом сейчас или после текущего. */
-  private hand(live: Live, chat: Chat, entry: Entry, text: string, images: OutgoingImage[] = [], messageId?: string): void {
+  private hand(live: Live, chat: Chat, entry: Extract<Entry, { kind: 'user' }>, text: string, images: OutgoingImage[] = [], messageId?: string): void {
     clearTimeout(live.idleTimer);
     const busy = chat.status === 'working' || chat.status === 'waiting';
     if (!live.turn) live.interrupted = false; // и при запросе фоновой задачи: прежний «Стоп» не об этом ходе
     live.turn = true;
-    const asked = entry.kind === 'user' && !entry.peer ? false : busy ? chat.asked : chat.asks;
-    this.store.append(chat.id, entry.kind === 'user' && busy ? { ...entry, delivery: 'queue' } : entry);
+    const asked = !!entry.peer && (busy ? chat.asked : chat.asks);
+    this.store.append(chat.id, busy ? { ...entry, delivery: 'queue' } : entry);
     if (busy && this.restartsForSettings(chat, live)) (live.backlog ??= []).push({ text, images, messageId });
     else live.session.send(text, images, messageId);
     // Новое сообщение не отвечает на открытый запрос разрешения: агент всё ещё ждёт тебя.
@@ -892,6 +929,15 @@ export class Runtime implements MailHost {
 
   private assertMode(engine: Engine, mode: PermissionMode): void {
     if (!engine.permissionModes.includes(mode)) throw new HttpError(400, 'modeUnavailable', { mode, engine: engine.displayName });
+  }
+
+  /** Название по смыслу придумывает сам агент, пока отвечает. Не вышло — остаются первые слова. */
+  private async nameChat(session: EngineSession, chatId: string, before: string, text: string): Promise<void> {
+    const answer: unknown = await session.title?.(text.slice(0, 4000)).catch(() => undefined);
+    // Модель может ответить не строкой, особенно своя модель в Codex.
+    const title = typeof answer === 'string' ? oneLine(answer) : '';
+    // Пока агент думал, человек мог назвать чат сам.
+    if (title && this.store.get(chatId)?.title === before) this.store.update(chatId, { title });
   }
 
   private start(chat: Chat): Live {

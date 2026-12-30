@@ -7,6 +7,7 @@ import { localized, texts, textsOf, type Text } from '../../i18n/index.js';
 import { Items, modelView, modes, policy, type Item, type Model } from './convert.js';
 import { launch, Rpc, type Id, type Launch, type Message } from './rpc.js';
 import { hookDetails } from './hookDetails.js';
+import { chatTitle } from './title.js';
 import { hookConfigVersion, projectHooks, type HookChange } from './hooks.js';
 import { compactAt, windowModels, type WindowConfig } from './window.js';
 
@@ -59,7 +60,7 @@ class CodexSession implements EngineSession {
   private stopTimer?: NodeJS.Timeout;
   readonly done: Promise<void>;
 
-  constructor(private opts: CodexOptions, run: Launch, private context: EngineContext) {
+  constructor(private opts: CodexOptions, private run: Launch, private context: EngineContext) {
     this.hooksVersion = hookConfigVersion(opts.cwd);
     const { chatId, mail } = opts;
     const env = { ...(chatId ? { REMOTELLM_CHAT_ID: chatId } : {}), ...(mail ? { REMOTELLM_MAIL_KEY: mail.key } : {}) };
@@ -101,6 +102,10 @@ class CodexSession implements EngineSession {
   send(text: string, images: OutgoingImage[], messageId?: string): void {
     this.queue.push({ key: randomUUID(), text, images, messageId });
     this.pump();
+  }
+
+  title(text: string): Promise<string | undefined> {
+    return chatTitle(this.run, this.opts.cwd, text);
   }
 
   // Клиент видит ключ ещё до ответа turn/start. У каждого хода свой ключ.
@@ -229,8 +234,8 @@ class CodexSession implements EngineSession {
     if (active.ended) this.nextTurn(active, active.ended, undefined);
     if (!active.id) return this.finish(active.stopping ? 'interrupted' : 'failed', error);
     active.ownId = active.id;
-    // Письмо агента: отправитель должен узнать об отказе, а ответ чужого хода ему не предназначен.
-    // После «Стоп» отправителю ответит обёртка, а итог у остановленного хода один.
+    // Письмо агента не отправлено: ответа на него не будет, а ответ чужого хода отправителю не предназначен.
+    // После «Стоп» письма уже забыты, а итог у остановленного хода один.
     if (active.stopping) error = undefined;
     else if (active.messageId) this.opts.events.turnEnd({ ok: false, subtype: 'failed', durationMs: 0, numTurns: 0, ...(error ? { errors: [error] } : {}), messageId: active.messageId }, true);
     if (error && !active.messageId) this.opts.events.entry({ kind: 'error', ...localized({ text: error }) });

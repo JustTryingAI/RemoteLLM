@@ -8,6 +8,7 @@ export default {
   'list.errorPreview': 'Error: {text}',
   'list.empty': 'Nothing yet',
   'list.unread': 'Unread reply',
+  'list.notSent': 'Not sent',
   'list.asks': 'The agent asked a question',
   'list.themeLight': 'Light',
   'list.themeDark': 'Dark',

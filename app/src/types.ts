@@ -158,7 +158,8 @@ export type Peer = { chatId: string; title: string; agent: string; project?: str
 
 export type Entry =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer }
+  /** sendId — номер отправки этого клиента, sentAt — когда написано, если связь пропадала. */
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }

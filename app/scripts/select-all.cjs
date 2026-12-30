@@ -37,6 +37,7 @@ async function check(browser, width) {
   })
   const input = page.locator('.composer__input'), mine = page.locator('.bubble--me').first(), claude = page.locator('.bubble--claude .prose').first(), peer = page.locator('.bubble--peer .prose').first()
   await claude.waitFor()
+  await page.locator('.peer__fold').click()
   await input.fill('черновик')
   for (const [name, message, text] of [['mine', mine, /^Какая версия стоит на стенде\?$/], ['claude', claude, /^На стенде версия 1\.8\.2\. Клиент собран\. Тесты прошли\. .*const a = 1 .*Можно проверять\.$/],
     ['peer', peer, /^Сборка готова\. Можно ставить\.$/]]) {

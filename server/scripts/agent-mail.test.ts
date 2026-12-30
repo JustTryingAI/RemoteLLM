@@ -667,6 +667,21 @@ test('a busy agent that reads a message an hour later sees when it was written',
   assert.match(s.session(a).sent[0].text, /written at 2026-12-26 14:05\. .*\n\nlate reply$/);
 });
 
+test('a letter that comes while the agent is stopping gets its reply', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(b, 'work');
+  let confirm!: () => void;
+  s.hooks.interrupt = () => new Promise((resolve) => { confirm = resolve; });
+  const stopping = s.runtime.interrupt(b);
+  await s.tool(a, 'send_message', { chat: b, message: 'Which build?' });
+  confirm();
+  await stopping;
+  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
+  await s.finish(b, '1.8.2');
+  assert.deepEqual(s.session(a).sent.map(({ text }) => text.split('\n\n')[1]), ['1.8.2']);
+});
+
 test('Stop between turns does not touch the letter that comes later', async (t) => {
   const s = await setup(t);
   const [a, b] = [s.chat('A'), s.chat('B')];

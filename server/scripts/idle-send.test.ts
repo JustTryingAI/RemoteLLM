@@ -73,7 +73,7 @@ for (const engine of ['codex', 'claude']) {
     async (t) => {
       const { runtime, store, sessions, id, project, close } = setup(t, engine);
       await close();
-      const pending = assert.rejects(runtime.send(id, 'not accepted'), { status: 409 });
+      const pending = assert.rejects(runtime.send(id, 'not accepted'), { status: 503 });
       const other = runtime.createChat(project);
       await runtime.send(other.id, 'other');
       assert.deepEqual(sessions[1].sent, ['other']);
