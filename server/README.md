@@ -178,6 +178,18 @@ Claude Code сам запускает хуки из `.claude/settings.json`, `.c
 Движок, у которого хуки включаются только вместе, объявляет `hooksTogether`, а его сессия — `setHooksOff`.
 Проверка после сборки: `node --test dist/scripts/claude-hooks.test.js`.
 
+### Автосжатие Claude
+
+В меню чата «Контекст» можно выбрать предел, перед которым Claude сам сожмёт историю: 200, 300, 500 тыс. или 1 млн токенов.
+«Как на компьютере» оставляет настройку Claude Code (`autoCompactWindow` в `~/.claude/settings.json`).
+Выбор хранится в чате и важнее этого файла, сам файл сервер не меняет. Сжатие начинается примерно за 33 тыс. токенов до предела.
+
+Claude Code читает предел только при запуске сессии. Поэтому после смены свободный чат сразу закрывает сессию,
+а занятый — когда закончит работу и фоновые задачи. Следующее сообщение продолжит тот же диалог с новым пределом.
+
+Движок объявляет доступные значения в `compactWindows` и получает выбранное в `SessionOptions.compactWindow`.
+Проверка после сборки: `node --test dist/scripts/compact-window.test.js`.
+
 ## Движки
 
 RemoteLLM — обёртка: чаты, история, телефон, запросы разрешений, «Стоп», закрытие по простою, картинки, поиск проектов. С самим агентом говорит **движок**. Подключены Claude Code (`src/engines/claude/`) и Codex CLI (`src/engines/codex/`).
@@ -340,7 +352,7 @@ Claude читает уточнение после текущего шага. Е�
 | GET | `/api/chats?archived=1` | | чаты, свежие сверху |
 | POST | `/api/chats` | `{projectId, title?, permissionMode?, engineId?}` — без `engineId` агент по умолчанию | чат |
 | GET | `/api/chats/:id` | | чат |
-| PATCH | `/api/chats/:id` | `{title?, permissionMode?, model?, effort?, messageMode? (queue/steer), archived?, unread?: false}` (`model`/`effort` = `""` — по умолчанию) | чат |
+| PATCH | `/api/chats/:id` | `{title?, permissionMode?, model?, effort?, compactWindow?, messageMode? (queue/steer), archived?, unread?: false}` (`model`/`effort` = `""` — по умолчанию; `compactWindow` = `null` — как в настройках агента) | чат |
 | GET | `/api/chats/:id/entries?after=N` | | записи с `seq > N` |
 | POST | `/api/chats/:id/messages` | `{text, steerTarget?, images?: [{mediaType, data(base64)}]}` — до 6 картинок по 8 МБ | 202 |
 | GET | `/api/chats/:id/context` | | заполненность контекста; у активного чата — по категориям, как `/context` |

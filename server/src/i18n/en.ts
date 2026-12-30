@@ -31,6 +31,7 @@ export const en = {
   confirmationsBoth: 'Specify both command confirmation settings',
   fastNeedsModel: 'fast needs a boolean value and a model',
   effortUnsupported: 'Effort {effort} is not supported',
+  compactWindowUnavailable: 'This auto-compact limit is not available for the chat',
   confirmAuto: 'Confirm turning on Auto mode',
   confirmFullAccess: 'Confirm full access to files and network',
   decisionValues: 'decision: allow or deny',

@@ -32,6 +32,7 @@ export const ru: Dict<typeof en> = {
   confirmationsBoth: 'Укажите оба параметра подтверждения команд',
   fastNeedsModel: 'Для fast нужны логическое значение и модель',
   effortUnsupported: 'Усилие {effort} не поддерживается',
+  compactWindowUnavailable: 'Такой предел автосжатия для этого чата недоступен',
   confirmAuto: 'Подтвердите включение режима «Авто»',
   confirmFullAccess: 'Подтвердите полный доступ к файлам и сети',
   decisionValues: 'decision: allow или deny',

@@ -26,6 +26,8 @@ export type Chat = {
   confirmations?: { double: boolean; scroll: boolean };
   /** Не запускать хуки в чатах Claude этого проекта. */
   hooksOff?: boolean;
+  /** Окно автосжатия этого чата в токенах; нет — как настроен агент на компьютере. */
+  compactWindow?: number;
   id: string;
   projectId: string;
   /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */

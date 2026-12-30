@@ -286,6 +286,7 @@ export function createApi(
           if (effort && !EFFORT_LEVELS.includes(effort as EffortLevel)) throw new HttpError(400, 'effortUnsupported', { effort });
           await runtime.setEffort(id, effort as EffortLevel | undefined);
         }
+        if (b.compactWindow !== undefined) runtime.setCompactWindow(id, b.compactWindow === null ? undefined : b.compactWindow as number);
         if (b.unread === false) store.update(id, { unread: false });
         if (typeof b.archived === 'boolean') await runtime.archive(id, b.archived);
         return view(runtime.chat(id));

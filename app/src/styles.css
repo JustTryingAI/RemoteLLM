@@ -1101,6 +1101,7 @@ a { color: inherit; }
 .ctx__row--free, .ctx__row--buffer { background: transparent; color: var(--text-secondary); }
 .ctx__tokens { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .ctx__path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, monospace); font-size: var(--text-xs); }
+.ctx__windows { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .ctx__confirm { display: grid; gap: var(--space-2); }
 
 /* --- Подключить телефон ------------------------------------------------------ */

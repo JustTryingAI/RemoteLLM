@@ -20,6 +20,7 @@ import {
   type Query,
   type SDKMessage,
   type SDKUserMessage,
+  type Settings,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   EFFORT_LEVELS,
@@ -117,6 +118,20 @@ function childEnv(): Record<string, string | undefined> {
   return env;
 }
 
+/**
+ * Настройки только для этой сессии, они важнее файлов на компьютере.
+ * Окно автосжатия действует лишь отсюда: на открытой сессии applyFlagSettings его принимает, но не меняет.
+ */
+export function sessionSettings(opts: Pick<SessionOptions, 'hooksOff' | 'compactWindow'>): { settings?: Settings } {
+  if (!opts.hooksOff && !opts.compactWindow) return {};
+  return {
+    settings: {
+      ...(opts.hooksOff ? { disableAllHooks: true } : {}),
+      ...(opts.compactWindow ? { autoCompactWindow: opts.compactWindow } : {}),
+    },
+  };
+}
+
 /** Уровня persistent у Claude нет: runtime отклоняет его раньше, здесь это видно и типам. */
 function sdkEffort(effort: SessionOptions['effort']) {
   return effort === 'persistent' ? undefined : effort;
@@ -166,6 +181,8 @@ export class ClaudeSession implements EngineSession {
   private costOffset?: number;
   /** Когда последний раз спрашивали про контекст. */
   private contextAskedAt = 0;
+  /** Окна моделей по итогам ходов. Заполненность знает только окно автосжатия, оно бывает меньше. */
+  private windows: Record<string, number> = {};
   private effort: SessionOptions['effort'];
   private costBefore: number;
   private readonly hookRuns = new HookRuns();
@@ -209,7 +226,7 @@ export class ClaudeSession implements EngineSession {
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         includeHookEvents: true,
-        ...(opts.hooksOff ? { settings: { disableAllHooks: true } } : {}),
+        ...sessionSettings(opts),
         canUseTool,
         ...(opts.mail ? {
           // Ключ передаём через окружение: настройки MCP видны в командной строке процесса.
@@ -460,6 +477,7 @@ export class ClaudeSession implements EngineSession {
           ...(messageId ? { messageId } : {}),
         };
         this.costBefore = total;
+        this.windows = Object.fromEntries(Object.entries(msg.modelUsage ?? {}).map(([id, u]) => [id, u.contextWindow]));
         if (!this.steers.length) this.finish();
         else {
           // Ход по непрочитанному уточнению начинается сразу после итога. А idle может задержаться
@@ -551,7 +569,8 @@ export class ClaudeSession implements EngineSession {
   private summary(u: Awaited<ReturnType<Query['getContextUsage']>>): ContextSummary {
     return {
       percentage: u.percentage, totalTokens: u.totalTokens, maxTokens: u.maxTokens, at: new Date().toISOString(),
-      modelWindow: u.rawMaxTokens, model: u.model, effort: this.effort,
+      model: u.model, effort: this.effort,
+      ...(this.windows[u.model] ? { modelWindow: this.windows[u.model] } : {}),
       // Автосжатие можно выключить: тогда порога нет и считать до него нечего.
       ...(u.isAutoCompactEnabled && u.autoCompactThreshold ? { compactAt: u.autoCompactThreshold } : {}),
     };
@@ -588,6 +607,7 @@ export class ClaudeEngine implements Engine {
   readonly permissionModes = PERMISSION_MODES;
   readonly canSteer = true;
   readonly steerByDefault = true;
+  readonly compactWindows = [200_000, 300_000, 500_000, 1_000_000];
   private readonly open = new Set<ClaudeSession>();
   private readonly limits = new ClaudeLimits();
 

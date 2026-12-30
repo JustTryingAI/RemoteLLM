@@ -122,6 +122,13 @@ export default {
     'Подробности по категориям видны, пока чат активен — после сообщения. Выше — итог после последнего хода.',
   'modelContext.compactExplain':
     '{agent} перескажет историю чата коротко и продолжит с этим пересказом. Мелкие детали старых сообщений забудутся. Сжатие — это один ход.',
+  'modelContext.windowTitle': 'Автосжатие',
+  'modelContext.windowDefault': 'Как на компьютере',
+  'modelContext.windowNote': 'Предел контекста в этом чате. Чуть раньше него {agent} сам коротко перескажет старую историю.',
+  'modelContext.windowNext': 'Новый предел подействует со следующего сообщения.',
+  'modelContext.windowAfterWork': 'Новый предел подействует, когда {agent} закончит работу.',
+  'modelContext.windowOver': 'Уже занято {used} — {agent} сожмёт историю при одном из следующих сообщений.',
+  'modelContext.windowFailed': 'Не удалось сменить предел: {error}',
   'modelContext.sending': 'Отправляю…',
   'modelContext.compact': 'Сжать контекст',
   'modelContext.refresh': 'Обновить',

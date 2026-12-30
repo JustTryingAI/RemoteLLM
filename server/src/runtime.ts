@@ -65,6 +65,8 @@ export type AgentInfo = {
   canImport: boolean;
   canDenyWithMessage?: boolean;
   canShowContext?: boolean;
+  /** Окна автосжатия на выбор; нет — выбирать нельзя. */
+  compactWindows?: readonly number[];
   canFullAuto?: boolean;
   canFullAccess?: boolean;
   settingsBetweenTurns?: boolean;
@@ -102,7 +104,7 @@ type Live = {
   said: { seq: number; text: string }[];
   /** Человек уточнил задачу в этом ходе. Ответом тогда считаем всё сказанное: последнее может быть только об уточнении. */
   steered?: boolean;
-  /** Переписку включили или выключили во время работы: инструменты сменятся в новой сессии. */
+  /** Во время работы сменили то, что агент узнаёт только при запуске сессии (переписка, окно автосжатия). */
   restart?: boolean;
 };
 
@@ -220,6 +222,7 @@ export class Runtime implements MailHost {
       modes: engine.modeDescriptions?.map((m) => ({ id: m.id, ...localized({ title: m.title, hint: m.hint }) })),
       canDenyWithMessage: engine.canDenyWithMessage,
       canShowContext: engine.canShowContext,
+      compactWindows: engine.compactWindows,
       defaultMode: newChat ? this.defaultMode(engine) : undefined,
       canImport: !!engine.listSessions && !!engine.loadSession,
       canFullAuto: engine.canFullAuto,
@@ -423,12 +426,15 @@ export class Runtime implements MailHost {
     const changed = enabled !== this.store.toolSettings().agentMail;
     const settings = this.store.setAgentMail(enabled);
     this.emit({ type: 'toolSettings', ...settings });
-    if (changed) for (const live of this.live.values()) {
-      if (live.closing) continue;
-      live.restart = true;
-      if (!live.turn && !live.background) this.close(live);
-    }
+    if (changed) for (const live of this.live.values()) this.reopen(live);
     return settings;
+  }
+
+  /** Применить то, что агент узнаёт при запуске: свободную сессию закрываем сразу, занятую — после работы. */
+  private reopen(live: Live): void {
+    if (live.closing) return;
+    live.restart = true;
+    if (!live.turn && !live.background) this.close(live);
   }
 
   private mailChat(chat: Chat, ownProject = chat.projectId): MailChat {
@@ -725,6 +731,16 @@ export class Runtime implements MailHost {
     this.store.update(chatId, { effort });
   }
 
+  /** Окно автосжатия (одно из compactWindows движка); undefined — как настроен агент на компьютере. */
+  setCompactWindow(chatId: string, window: number | undefined): void {
+    const chat = this.chat(chatId);
+    if (window !== undefined && !this.engineOf(chat).compactWindows?.includes(window)) throw new HttpError(400, 'compactWindowUnavailable');
+    if (window === chat.compactWindow) return;
+    this.store.update(chatId, { compactWindow: window });
+    const live = this.live.get(chatId);
+    if (live) this.reopen(live);
+  }
+
   /** Навыки зависят и от движка чата, и от папки проекта. */
   async skills(chatId: string) {
     const chat = this.chat(chatId);
@@ -973,6 +989,7 @@ export class Runtime implements MailHost {
       ...(chat.effort ? { effort: chat.effort } : {}),
       ...(chat.fast !== undefined ? { fast: chat.fast } : {}),
       ...(chat.hooksOff && engine.hooksTogether ? { hooksOff: true } : {}),
+      ...(chat.compactWindow ? { compactWindow: chat.compactWindow } : {}),
       ...(chat.costUsd ? { costUsd: chat.costUsd } : {}),
       events,
     });

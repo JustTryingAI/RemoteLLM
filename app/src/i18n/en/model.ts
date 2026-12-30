@@ -120,6 +120,13 @@ export default {
     'Category details are shown while the chat is active, after a message. Above is the total after the last turn.',
   'modelContext.compactExplain':
     '{agent} will briefly summarize the chat history and continue from that summary. Small details of old messages will be forgotten. Compacting takes one turn.',
+  'modelContext.windowTitle': 'Auto-compact',
+  'modelContext.windowDefault': 'As on the computer',
+  'modelContext.windowNote': 'Context limit for this chat. Shortly before it, {agent} briefly summarizes the old history.',
+  'modelContext.windowNext': 'The new limit applies from the next message.',
+  'modelContext.windowAfterWork': 'The new limit applies once {agent} finishes working.',
+  'modelContext.windowOver': '{used} already used: {agent} will compact the history on one of the next messages.',
+  'modelContext.windowFailed': 'Could not change the limit: {error}',
   'modelContext.sending': 'Sending…',
   'modelContext.compact': 'Compact context',
   'modelContext.refresh': 'Refresh',

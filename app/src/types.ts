@@ -16,6 +16,8 @@ export type Agent = {
   canImport?: boolean;
   canDenyWithMessage?: boolean;
   canShowContext?: boolean;
+  /** Окна автосжатия (токены), из которых можно выбрать; нет — выбора нет. */
+  compactWindows?: number[];
   canFullAuto?: boolean;
   canFullAccess?: boolean;
   /** Движок применяет режим, модель и усилие только между ходами (Codex). */
@@ -49,6 +51,8 @@ export type Chat = {
   modelChoice?: string;
   fast?: boolean;
   effort?: EffortLevel;
+  /** Окно автосжатия, которое выбрал ты; нет — как настроен агент на компьютере. */
+  compactWindow?: number;
   context?: ContextSummary;
   apiKeySource?: string;
   /** Как движок вошёл — для людей: «аккаунт Claude (подписка)». */

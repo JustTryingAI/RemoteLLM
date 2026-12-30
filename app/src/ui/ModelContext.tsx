@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
 import { PersistentKey, PersistentTrack } from './PersistentEffort';
 import { actions, useAgent } from '../store';
-import type { Agent, Chat, ContextUsage, EffortLevel, ModelInfo } from '../types';
+import type { Agent, Chat, ContextSummary, ContextUsage, EffortLevel, ModelInfo } from '../types';
 import { Sheet } from './common';
 import { locale, t, type Key } from '../i18n';
 
@@ -290,6 +290,67 @@ export function ContextMeter({ percentage }: { percentage: number }) {
   );
 }
 
+/** Предел для выбора: «200 тыс.», «1 млн». */
+const limitText = (n: number) => (n >= 1_000_000 ? t('modelContext.millions', { n: n / 1_000_000 }) : tokens(n));
+
+/** Предел контекста чата, перед которым агент сам сжимает историю. Действует с новой сессии агента. */
+function CompactWindow({ chat, windows, summary, offline }: {
+  chat: Chat; windows: number[]; summary: ContextSummary | null; offline: boolean;
+}) {
+  const agent = useAgent(chat).name;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [changed, setChanged] = useState(false);
+  const current = chat.compactWindow;
+  // Прежний сервер писал в modelWindow окно автосжатия. Если они равны, размеру модели не верим и ничего не прячем.
+  const max = summary?.modelWindow !== summary?.maxTokens ? summary?.modelWindow : undefined;
+  const options = [null, ...windows.filter((w) => !max || w <= max || w === current)];
+  const works = chat.status === 'working' || chat.status === 'waiting' || !!chat.background;
+  // Сжатие начинается раньше предела на запас, который агент оставляет себе. Запас одинаков при любом пределе.
+  const reserve = summary?.compactAt ? summary.maxTokens - summary.compactAt : 0;
+  const over = !!current && !!summary && summary.totalTokens >= current - reserve;
+
+  async function pick(window: number | null) {
+    if (window === (current ?? null)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await actions.setCompactWindow(chat.id, window);
+      setChanged(true);
+    } catch (err) {
+      setError(t('modelContext.windowFailed', { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div class="group">
+      <span class="group__title" id="compact-window">{t('modelContext.windowTitle')}</span>
+      <div class="ctx__windows" role="radiogroup" aria-labelledby="compact-window">
+        {options.map((w) => {
+          const on = w === (current ?? null);
+          return (
+            <button key={w ?? 'default'} type="button" role="radio" aria-checked={on} class={`chip${on ? ' chip--on' : ''}`}
+              disabled={busy || offline} onClick={() => pick(w)}>
+              {w === null ? t('modelContext.windowDefault') : limitText(w)}
+            </button>
+          );
+        })}
+      </div>
+      <p class="sheet__note">{t('modelContext.windowNote', { agent })}</p>
+      <div aria-live="polite">
+        {over ? (
+          <p class="sheet__note">{t('modelContext.windowOver', { agent, used: tokens(summary.totalTokens) })}</p>
+        ) : changed && (
+          <p class="sheet__note">{t(works ? 'modelContext.windowAfterWork' : 'modelContext.windowNext', { agent })}</p>
+        )}
+      </div>
+      {error && <p class="form-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 /** Сколько занято в контексте и чем (как /context в Claude Code). */
 export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () => void }) {
   const { chat } = props;
@@ -307,6 +368,8 @@ export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () 
   useEffect(load, [chat.id]);
 
   const summary = usage?.summary ?? chat.context ?? null;
+  // Автосжатие выключено в настройках агента — предел ничего бы не менял.
+  const windows = usage?.live && !usage.isAutoCompactEnabled ? undefined : ctxAgent.compactWindows;
 
   async function compact() {
     setBusy(true);
@@ -361,7 +424,7 @@ export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () 
               </ul>
             </div>
           )}
-          {usage.isAutoCompactEnabled && (
+          {usage.isAutoCompactEnabled && !windows && (
             <p class="sheet__note">{t('modelContext.autoCompactOn', { agent: ctxAgent.name })}</p>
           )}
         </>
@@ -372,6 +435,8 @@ export function ContextSheet(props: { chat: Chat; offline: boolean; onClose: () 
           </p>
         )
       )}
+
+      {windows && <CompactWindow chat={chat} windows={windows} summary={summary} offline={props.offline} />}
 
       {error && (
         <p class="form-error" role="alert">

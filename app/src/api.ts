@@ -103,6 +103,8 @@ export const api = {
       /** '' — усилие по умолчанию. */
       effort: EffortLevel | '';
       fast: boolean;
+      /** null — как настроен агент на компьютере. */
+      compactWindow: number | null;
       archived: boolean;
       unread: false;
     }>,

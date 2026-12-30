@@ -191,6 +191,8 @@ export type SessionOptions = {
   fast?: boolean;
   /** Не запускать хуки в этой сессии (только при hooksTogether). */
   hooksOff?: boolean;
+  /** Окно автосжатия в токенах, одно из Engine.compactWindows; нет — как настроен сам агент. */
+  compactWindow?: number;
   /** Сколько уже потрачено в этом чате (USD) — если движку нужно считать итог. */
   costUsd?: number;
   events: SessionEvents;
@@ -295,6 +297,11 @@ export interface Engine {
   readonly permissionModes: readonly PermissionMode[];
   readonly canDenyWithMessage?: boolean;
   readonly canShowContext?: boolean;
+  /**
+   * Окна автосжатия (токены), из которых можно выбрать для чата. Агент узнаёт окно при запуске сессии,
+   * поэтому после смены обёртка открывает её заново.
+   */
+  readonly compactWindows?: readonly number[];
   /** Собственные подписи, когда смысл режимов отличается от стандартного. */
   readonly modeDescriptions?: readonly { id: PermissionMode; title: Text; hint: Text }[];
 
