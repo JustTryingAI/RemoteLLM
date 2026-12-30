@@ -10,6 +10,7 @@ export default {
   'list.errorPreview': 'Ошибка: {text}',
   'list.empty': 'Пока пусто',
   'list.unread': 'Непрочитанный ответ',
+  'list.notSent': 'Не отправлено',
   'list.asks': 'Агент задал вопрос',
   'list.themeLight': 'Светлая',
   'list.themeDark': 'Тёмная',

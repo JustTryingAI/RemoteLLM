@@ -89,7 +89,8 @@ export type Peer = { chatId: string; title: string; agent: string; project?: str
 
 type EntryBody =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer }
+  /** sendId — номер отправки у клиента: повтор с ним не станет вторым сообщением. sentAt — когда написано, если связь пропадала и сообщение пришло позже. */
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
@@ -332,11 +333,21 @@ export class Store {
     return chat;
   }
 
+  private sent = new Map<string, Set<string>>();
+
+  /** Чат уже принял эту отправку. Номера лежат в ленте, поэтому известны и после перезапуска. */
+  wasSent(chatId: string, sendId: string): boolean {
+    let ids = this.sent.get(chatId);
+    if (!ids) this.sent.set(chatId, ids = new Set(this.entries(chatId).flatMap((e) => (e.kind === 'user' && e.sendId ? [e.sendId] : []))));
+    return ids.has(sendId);
+  }
+
   append(chatId: string, entry: Entry): StoredEntry {
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error(`chat ${chatId} not found`);
     const stored = { ...entry, seq: ++chat.lastSeq, at: new Date().toISOString() } as StoredEntry;
     appendFileSync(this.entriesFile(chatId), JSON.stringify(stored) + '\n', 'utf8');
+    if (entry.kind === 'user' && entry.sendId) this.sent.get(chatId)?.add(entry.sendId);
     chat.updatedAt = stored.at;
     if (entry.kind === 'user' || entry.kind === 'assistant') {
       const preview = textsOf((lang) => {

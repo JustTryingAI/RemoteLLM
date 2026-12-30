@@ -69,7 +69,8 @@ const entries = {
   ]),
 }
 
-async function open(browser, width, theme, settings, hash = '#/') {
+/** own — ленты этого прогона: их можно менять, другие ширины идут одновременно. */
+async function open(browser, width, theme, settings, hash = '#/', own = {}) {
   const context = await browser.newContext({ locale: 'ru-RU', viewport: { width, height: 844 }, isMobile: width < 768, hasTouch: true, serviceWorkers: 'block', deviceScaleFactor: 2 })
   const page = await context.newPage(), errors = [], patches = []
   let refuse = false
@@ -86,9 +87,9 @@ async function open(browser, width, theme, settings, hash = '#/') {
       Object.assign(settings, request.postDataJSON())
     }
     const [, id, rest] = /^\/api\/chats\/(c\d)(\/\w+)?$/.exec(name) ?? []
-    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Ответы', codex) }
+    const chats = { c1: chat('c1', 'Проверка оплаты', claude), c2: chat('c2', 'Сборка магазина с очень длинным названием для проверки ширины', codex), c3: chat('c3', 'Обрывы', claude), c4: chat('c4', 'Ответы', codex), c5: chat('c5', 'Длинная лента', codex) }
     if (rest === '/image') return route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') })
-    if (id) return route.fulfill({ json: rest === '/entries' ? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
+    if (id) return route.fulfill({ json: rest === '/entries' ? own[id] ?? entries[id] : rest === '/limits' ? { limits: null } : rest ? {} : chats[id] })
     return route.fulfill({ json: { '/api/projects': [{ id: 'demo', name: 'Атлас', path: 'demo' }], '/api/chats': Object.values(chats), '/api/agents': [claude, codex], '/api/settings/tools': settings, '/api/models': [] }[name] ?? claude })
   })
   await page.addInitScript(t => { localStorage.setItem('remotellm.token', 'test'); localStorage.setItem('remotellm.theme', t) }, theme)
@@ -101,6 +102,11 @@ async function open(browser, width, theme, settings, hash = '#/') {
     fs.writeFileSync(path.join(process.env.SHOTS, `${name}-${width}-${theme}.webp`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'webp', quality: 90 })).data, 'base64'))
   }
   return { page, errors, patches, shot, push: event => socket.send(JSON.stringify(event)), refuse: v => { refuse = v }, close: () => context.close() }
+}
+
+/** Раскрыть все письма, как это сделал бы человек. */
+async function unfold(page) {
+  for (const letter of await page.locator('.bubble--folded').elementHandles()) await letter.click()
 }
 
 async function openSettings(page) {
@@ -141,9 +147,10 @@ async function failures(browser, width, theme) {
   const groups = page.locator('.feed .actions__head, .feed .actions > button')
   assert.equal(await groups.count(), 2, 'оборванная и отклонённая отправки видны, доставленные скрыты')
   for (const group of await groups.all()) if (await group.getAttribute('aria-expanded') !== 'true') await group.click()
+  await unfold(page)
   const text = await page.locator('.feed').innerText()
   assert.deepEqual(['Оборванная', 'Отказ', 'Доставлено'].map(s => text.includes(s)), [true, true, false])
-  assert.equal(await page.locator('a.peer').count(), 1, 'архивный чат не открыть, подпись без ссылки')
+  assert.equal(await page.locator('a.peer__name').count(), 1, 'архивный чат не открыть, подпись без ссылки')
   assert.equal(await page.locator('.peer', { hasText: 'Архивный' }).count(), 2)
   // Письмо ждало очереди: пометка стоит прямо над ним, как у сообщения человека.
   assert.deepEqual(await page.locator('.feed__delivery').allTextContents(), ['Отправлено в очередь'])
@@ -158,6 +165,9 @@ async function replied(browser, width, theme) {
   const lines = page.locator('.feed .pill-note', { hasText: 'не доставлен' })
   await lines.nth(1).waitFor()
   assert.deepEqual(await page.locator('.peer').allTextContents(), ['От кого письмо', 'Кому пишу'].map(s => s + ': Claude · Проверка оплаты · проект\u00a0Банк'))
+  assert.deepEqual((await page.locator('.feed .prose').allTextContents()).map(s => s.trim()), ['Смотрю', 'Ответ человеку'], 'письма свёрнуты, слова человеку видны')
+  assert.equal(await page.locator('.feed .message-line img').count(), 0, 'картинка из свёрнутого ответа не видна')
+  await unfold(page)
   assert.deepEqual((await page.locator('.feed .prose').allTextContents()).map(s => s.trim()), ['Вопрос', 'Смотрю', 'Готово: art/hit_01.webp', 'Ответ человеку'], 'порядок прежний, текст не повторяется')
   assert.deepEqual(await page.locator('.bubble--claude .prose').allInnerTexts(), ['Смотрю', 'Ответ человеку'], 'пузырём письма стал только ушедший ответ')
   const sent = page.locator('.message-line:not(.message-line--me)', { has: page.locator('.bubble--peer') })
@@ -170,9 +180,36 @@ async function replied(browser, width, theme) {
   p.push({ type: 'entry', chatId: 'c4', entry: { kind: 'replied', seqs: [6], peer: from, seq: entries.c4.length + 1, at } })
   await node.locator('.peer', { hasText: 'Кому пишу' }).waitFor()
   assert.deepEqual(await node.evaluate(el => [el.kept, el.querySelector('.prose').kept]), [true, true], 'ответ не создан заново')
+  assert.equal(await node.locator('.peer__fold').getAttribute('aria-expanded'), 'true', 'и не свёрнут, пока его читают')
   assert.deepEqual(await lines.evaluateAll(all => all.map(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth)), [false, false], 'название видно целиком')
   assert.equal(await page.getByRole('button', { name: 'Продолжить', exact: true }).count(), 0, 'ход закончен, продолжать нечего')
   await p.shot('replied')
+  assert.deepEqual(p.errors, [])
+  await p.close()
+}
+
+/** Приложение загрузило ленту заново: место сообщений сменилось, а раскрытые письма и ответы человеку остались при своих номерах. */
+async function reloaded(browser, width, theme) {
+  const letter = i => i % 3 === 0, long = Array.from({ length: 60 }, (_, i) => `Строка ${i + 1}`).join('\n\n')
+  const list = Array.from({ length: 90 }, (_, i) => ({ seq: i + 1, at, kind: 'assistant', text: 'Текст ' + (i + 1), ...(letter(i + 1) ? { peer: from } : {}) }))
+  list.push({ seq: 91, at, kind: 'user', text: long, peer: from })
+  const own = { c5: list.slice(0, 60) }
+  const p = await open(browser, width, theme, { codexImagePreviews: true, agentMail: true }, '#/chat/c5', own), { page } = p
+  const state = () => page.locator('.feed .bubble').evaluateAll(all => ({ empty: all.filter(el => !el.innerText.trim()).length, open: all.filter(el => el.matches('.bubble--peer:not(.bubble--folded)')).map(el => el.querySelector('.prose').innerText.trim()) }))
+  await page.locator('.bubble--folded').last().click()
+  assert.deepEqual(await state(), { empty: 0, open: ['Текст 60'] })
+  own.c5 = list.slice(35)
+  await page.getByRole('button', { name: 'Меню чата' }).click()
+  await page.locator('.sheet .menu__item', { hasText: 'Обновить чат' }).click()
+  await page.locator('.bubble--claude', { hasText: 'Текст 89' }).waitFor()
+  assert.deepEqual(await state(), { empty: 0, open: ['Текст 60'] }, 'ответы видны, раскрыто то же письмо')
+  // Длинное письмо внизу ленты открывается с начала, а не с конца.
+  await page.locator('.scroll').first().evaluate(el => el.scrollTo(0, el.scrollHeight))
+  await page.waitForTimeout(300)
+  const label = page.locator('.bubble--peer').last(), top = () => label.evaluate(el => Math.round(el.getBoundingClientRect().top)), before = await top()
+  await label.click()
+  await page.waitForTimeout(400)
+  assert.ok(Math.abs(await top() - before) < 4, `подпись осталась на месте: ${before} → ${await top()}`)
   assert.deepEqual(p.errors, [])
   await p.close()
 }
@@ -182,6 +219,24 @@ async function messages(browser, width, theme) {
   const peers = page.locator('.bubble--peer')
   await peers.nth(1).waitFor()
   assert.deepEqual(await page.locator('.peer').allTextContents(), ['Кому пишу: ', 'От кого письмо: '].map(s => s + 'Codex · Сборка магазина с очень длинным названием для проверки ширины'), 'название нынешнее')
+  const pill = await page.locator('.actions__head').first().evaluate(el => [el.offsetHeight, getComputedStyle(el).backgroundColor])
+  const folded = await peers.evaluateAll(all => all.map(el => ({ lines: Math.round((el.querySelector('.peer__name span').offsetHeight - 8) / 20), height: el.offsetHeight, background: getComputedStyle(el).backgroundColor, wide: el.scrollWidth > el.clientWidth + 1 })))
+  for (const f of folded) assert.deepEqual(f, { lines: f.lines, height: pill[0] + (f.lines - 1) * 20, background: pill[1], wide: false }, 'свёрнутое письмо выглядит как действия агента')
+  assert.equal(await peers.locator('.prose').count(), 0, 'текст письма скрыт')
+  await p.shot('folded')
+  // Нажать можно в любом месте, второе нажатие на стрелку сворачивает, фокус остаётся на кнопке.
+  await peers.nth(1).click({ position: { x: 40, y: 12 } })
+  assert.equal(await peers.locator('.prose').count(), 1)
+  assert.ok(await peers.nth(1).locator('.peer__fold').evaluate(el => el === document.activeElement && el.offsetWidth >= 44 && el.offsetHeight >= 44))
+  await page.waitForTimeout(100)
+  if (width >= 390) {
+    assert.ok(await page.locator('.chat-body .scroll').evaluate(el => el.scrollHeight <= el.clientHeight), 'вся лента на экране')
+    assert.equal(await page.locator('.jump').count(), 0, 'листать некуда: кнопки «К последнему сообщению» нет')
+  }
+  await page.keyboard.press('Enter')
+  assert.equal(await peers.locator('.prose').count(), 0)
+  assert.equal(new URL(page.url()).hash, '#/chat/c1', 'свёрнутая подпись чат не открывает')
+  await unfold(page)
   const box = await peers.evaluateAll(all => all.map(el => {
     const a = el.getBoundingClientRect(), f = el.closest('.feed').getBoundingClientRect()
     return { left: a.left - f.left, right: f.right - a.right, wide: el.scrollWidth > el.clientWidth + 1, background: getComputedStyle(el).backgroundColor }
@@ -191,6 +246,8 @@ async function messages(browser, width, theme) {
   assert.deepEqual(box.map(b => b.wide), [false, false])
   const mine = await page.locator('.bubble--me').first().evaluate(el => getComputedStyle(el).backgroundColor)
   assert.notEqual(box[1].background, mine, 'письмо агента не похоже на сообщение человека')
+  const said = await page.locator('.bubble--claude').first().evaluate(el => getComputedStyle(el).backgroundColor)
+  assert.deepEqual(box.map(b => b.background), [said, said], 'письма белые, как всё, что пишет агент')
   assert.equal(await peers.nth(0).locator('pre code').count(), 1)
   assert.equal(await peers.nth(1).locator('strong').textContent(), 'сумму')
   assert.equal(await page.getByRole('button', { name: 'Повторить', exact: false }).count(), 0, 'письмо агента нельзя повторить от имени человека')
@@ -202,10 +259,11 @@ async function messages(browser, width, theme) {
   assert.match(text, /Список чатов/)
   assert.equal(text.split('Сообщение агенту').length - 1, 1, 'доставленное письмо второй строкой не показано, неудачное видно')
   await p.shot('sender')
-  await page.locator('.peer').first().click()
+  await page.locator('a.peer__name').first().click()
   await page.waitForURL('**/#/chat/c2')
   await page.locator('.peer', { hasText: 'От кого письмо: Claude · Проверка оплаты · проект\u00a0Банк' }).waitFor()
-  assert.deepEqual(await page.locator('.peer span').evaluateAll(all => all.map(e => e.scrollWidth > e.clientWidth + 1)), [false, false], 'подпись видна целиком')
+  assert.deepEqual(await page.locator('.peer__name span').evaluateAll(all => all.map(e => e.scrollWidth > e.clientWidth + 1)), [false, false], 'подпись видна целиком')
+  await unfold(page)
   assert.equal((await peers.first().locator('.prose').textContent()).trim(), '/compact из письма', 'команда из письма остаётся текстом')
   assert.equal(await page.getByText('send_message').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Повторить', exact: false }).count(), 1)
@@ -221,7 +279,7 @@ async function messages(browser, width, theme) {
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
-    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme), replied(browser, w, theme), ...(w === 390 ? [failures(browser, w, theme)] : [])]))
+    await Promise.all([[320, 'dark'], [390, 'light'], [390, 'dark'], [1440, 'light']].flatMap(([w, theme]) => [settings(browser, w, theme), messages(browser, w, theme), replied(browser, w, theme), ...(w === 390 ? [failures(browser, w, theme)] : []), ...(theme === 'light' ? [reloaded(browser, w, theme)] : [])]))
     const old = await open(browser, 390, 'light', { codexImagePreviews: true })
     await openSettings(old.page)
     assert.equal(await old.page.locator('.sheet .menu__item', { hasText: 'Переписка агентов' }).count(), 0, 'старый сервер: строки нет')
