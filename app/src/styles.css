@@ -688,14 +688,28 @@ a { color: inherit; }
   border-bottom-right-radius: 6px; white-space: pre-wrap;
 }
 .bubble--claude { align-self: flex-start; background: var(--surface); color: var(--text); border-bottom-left-radius: 6px; }
-.bubble--peer { background: var(--accent-soft); color: var(--text); border-bottom-left-radius: 6px; }
+.bubble--peer { background: var(--surface); color: var(--text); border-bottom-left-radius: 6px; }
 .message-line--me .bubble--peer { border-bottom-left-radius: var(--radius-bubble); border-bottom-right-radius: 6px; }
-.peer {
-  display: flex; align-items: flex-start; gap: 6px; margin: -6px 0 2px;
+.peer { display: flex; align-items: flex-start; margin: -6px 0 2px; }
+.peer__name {
+  flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 6px;
   color: var(--accent); font-size: var(--text-sm); font-weight: 600; line-height: 20px; text-decoration: none;
 }
-.peer span { min-width: 0; padding: 4px 0; overflow-wrap: anywhere; }
-.peer .icon { flex: none; margin-top: 6px; }
+.peer__name span { min-width: 0; padding: 4px 0; overflow-wrap: anywhere; }
+.peer__name .icon { flex: none; margin-top: 6px; }
+.peer__fold {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -8px -14px -8px 0;
+  padding: 0; border: 0; background: none; color: var(--text-muted);
+}
+.peer__fold .icon { transform: rotate(180deg); transition: transform var(--duration-normal) var(--ease); }
+/* Свёрнутое письмо выглядит как действия агента. Кнопка занимает его целиком. */
+.message-line .bubble--folded { position: relative; min-height: 44px; padding: 8px var(--space-3) 8px var(--space-4); border-radius: 22px; }
+.bubble--folded .peer { align-items: center; margin: 0; }
+.bubble--folded .peer__name { align-items: center; gap: var(--space-2); color: inherit; font-weight: var(--weight-medium); }
+.bubble--folded .peer__name .icon { margin-top: 0; color: var(--text-secondary); }
+.bubble--folded .peer__fold { width: 18px; height: 28px; margin: 0 0 0 var(--space-2); }
+.bubble--folded .peer__fold::after { content: ""; position: absolute; inset: 0; border-radius: 22px; }
+.bubble--folded .peer__fold .icon { transform: none; }
 .bubble--wide { max-width: 100%; }
 .bubble--error { border: 1px solid var(--status-error); }
 .message-line {

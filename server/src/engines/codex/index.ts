@@ -228,8 +228,8 @@ class CodexSession implements EngineSession {
     if (active.ended) this.nextTurn(active, active.ended, undefined);
     if (!active.id) return this.finish(active.stopping ? 'interrupted' : 'failed', error);
     active.ownId = active.id;
-    // Письмо агента: отправитель должен узнать об отказе, а ответ чужого хода ему не предназначен.
-    // После «Стоп» отправителю ответит обёртка, а итог у остановленного хода один.
+    // Письмо агента не отправлено: ответа на него не будет, а ответ чужого хода отправителю не предназначен.
+    // После «Стоп» письма уже забыты, а итог у остановленного хода один.
     if (active.stopping) error = undefined;
     else if (active.messageId) this.opts.events.turnEnd({ ok: false, subtype: 'failed', durationMs: 0, numTurns: 0, ...(error ? { errors: [error] } : {}), messageId: active.messageId }, true);
     if (error && !active.messageId) this.opts.events.entry({ kind: 'error', ...localized({ text: error }) });
