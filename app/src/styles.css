@@ -808,6 +808,7 @@ a { color: inherit; }
   background: var(--surface); color: var(--text); box-shadow: var(--shadow-soft);
   font-size: var(--text-sm); font-weight: var(--weight-medium);
 }
+.actions__head--fixed { padding-right: var(--space-4); }
 .actions__head > .icon:first-child { color: var(--text-secondary); }
 .actions__head .icon:last-child { transition: transform var(--duration-normal) var(--ease); color: var(--text-muted); }
 .actions--open > .actions__head .icon:last-child { transform: rotate(180deg); }

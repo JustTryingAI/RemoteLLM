@@ -234,7 +234,7 @@ function actionState(a: Action): { cls: string; text: string; icon?: string } {
   return { cls: 'ok', text: '', icon: 'check' };
 }
 
-function ActionItem({ action }: { action: Action }) {
+function ActionItem({ action, onOpen }: { action: Action; onOpen?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
   const st = actionState(action);
@@ -253,7 +253,10 @@ function ActionItem({ action }: { action: Action }) {
         class="action__row"
         aria-expanded={open}
         aria-label={`${kind}: ${summary}. ${st.text || t('common.done')}. ${open ? t('feed.collapse') : t('feed.showDetails')}`}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setOpen(!open);
+          onOpen?.(!open);
+        }}
       >
         <span class="action__icon">
           <Icon name={toolIcon(action.use.name)} size={18} />
@@ -354,36 +357,44 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
           : '';
   const label = state ? `${base} · ${state}` : base;
   const last = actions.find(a => a.hook?.status === 'running') ?? actions[actions.length - 1];
+  // Единственное текущее действие видно и в свёрнутой группе, поэтому стрелка ничего бы не меняла.
+  // Если человек раскрыл само действие, группа потом не свернётся у него на глазах.
+  const fixed = single && busy;
+  const shown = open ? actions : busy ? [last] : [];
+  const headClass = `actions__head${errors ? ' actions__head--error' : ''}`;
+  const head = (
+    <>
+      {busy ? (
+        <span class="spinner" style={{ width: 16, height: 16 }} />
+      ) : (
+        <Icon name={hooks ? 'hook' : errors ? 'alert' : denied ? 'x' : single ? toolIcon(first.use.name) : 'gear'} size={18} />
+      )}
+      <span>{label}</span>
+    </>
+  );
 
   return (
     <div class={`actions${open ? ' actions--open' : ''}${single ? ' actions--single' : ''}`}>
-      <button
-        type="button"
-        class={`actions__head${errors ? ' actions__head--error' : ''}`}
-        aria-expanded={open}
-        aria-label={`${open ? t('feed.collapse') : t('feed.expand')}: ${label}`}
-        onClick={onToggle}
-      >
-        {busy ? (
-          <span class="spinner" style={{ width: 16, height: 16 }} />
-        ) : (
-          <Icon name={hooks ? 'hook' : errors ? 'alert' : denied ? 'x' : single ? toolIcon(first.use.name) : 'gear'} size={18} />
-        )}
-        <span>{label}</span>
-        <Icon name="down" size={18} />
-      </button>
-      {open ? (
+      {fixed ? (
+        <div class={`${headClass} actions__head--fixed`}>{head}</div>
+      ) : (
+        <button
+          type="button"
+          class={headClass}
+          aria-expanded={open}
+          aria-label={`${open ? t('feed.collapse') : t('feed.expand')}: ${label}`}
+          onClick={onToggle}
+        >
+          {head}
+          <Icon name="down" size={18} />
+        </button>
+      )}
+      {shown.length > 0 && (
         <div class="actions__list">
-          {actions.map((a) => (
-            <ActionItem key={a.use.seq} action={a} />
+          {shown.map((a) => (
+            <ActionItem key={a.use.seq} action={a} onOpen={fixed ? (on) => on !== open && onToggle() : undefined} />
           ))}
         </div>
-      ) : (
-        busy && (
-          <div class="actions__list">
-            <ActionItem key={last.use.toolUseId} action={last} />
-          </div>
-        )
       )}
     </div>
   );
