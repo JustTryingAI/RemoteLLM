@@ -78,6 +78,12 @@ export default {
   'list.keysClassicHint': 'Shift+Enter for a new line',
   'list.keysRemote': 'Enter adds a new line',
   'list.keysRemoteHint': 'Ctrl+Enter or ⌘+Enter sends',
+  'list.scrollTitle': 'Chat scrolling · in this browser',
+  'list.scroll': 'Chat scrolling',
+  'list.scrollLatest': 'Go to the latest message',
+  'list.scrollLatestHint': 'Scroll to the bottom after sending a message.',
+  'list.scrollStay': 'Stay in place',
+  'list.scrollStayHint': 'Keep your place while typing and after sending.',
   'list.sendingTitle': 'Sending messages · in this browser',
   'list.sending': 'Sending messages',
 

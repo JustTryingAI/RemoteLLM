@@ -5,6 +5,7 @@ import { ContextDial } from './ContextDial';
 import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { onMessageKey } from '../messageKeys';
+import { chatScroll } from '../chatScroll';
 import { useMessageDraft } from '../messageDraft';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
@@ -568,8 +569,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     lastHeight.current = el.clientHeight;
     lastWidth.current = el.clientWidth;
     const ro = new ResizeObserver(() => {
-      // Окно ленты сжалось/выросло (клавиатура, поле ввода): если ты не внизу,
-      // держим на месте нижний край того, что читаешь, — как в мессенджерах.
+      // В режиме чтения оставляем верхнюю строку на месте при изменении высоты поля или клавиатуры.
       const shrunk = lastHeight.current - el.clientHeight;
       lastHeight.current = el.clientHeight;
       const reflow = lastWidth.current !== el.clientWidth;
@@ -581,7 +581,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
         // При переносе строк запись может стать короче. Оставляем видимой хотя бы одну строку.
         const offset = Math.max(saved.offset, Math.min(0, 22 - rect.height));
         el.scrollTop += rect.top - el.getBoundingClientRect().top - offset;
-      } else if (shrunk) el.scrollTop += shrunk;
+      } else if (shrunk && chatScroll() === 'latest') el.scrollTop += shrunk;
     });
     ro.observe(el);
     for (const child of el.children) ro.observe(child);
@@ -641,15 +641,16 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }
 
-  /** Вниз и прилипнуть. smooth=false — сразу (после своего сообщения). */
-  function toBottom(smooth = true) {
+  /** Стрелка всегда возвращает вниз. Автоматический переход после отправки зависит от настройки. */
+  function toBottom(manual = true) {
+    if (!manual && chatScroll() === 'stay') return;
     const el = scrollRef.current;
     if (!el) return;
     setPaused(false);
     stick.current = true;
     seen.current = lastSeq;
     setNewCount(0);
-    const animate = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animate = manual && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     autoScrolling.current = animate;
     // Своё сообщение придёт с компьютера чуть позже — его докрутит ResizeObserver.
     if (animate) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });

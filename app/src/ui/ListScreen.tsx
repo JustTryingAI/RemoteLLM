@@ -18,6 +18,7 @@ import { AgentsSheet } from './AgentsSheet';
 import { DevicesSheet } from './DevicesSheet';
 import { useWheelStrip } from './wheelStrip';
 import { messageKeys, saveMessageKeys, type MessageKeys } from '../messageKeys';
+import { chatScroll, saveChatScroll, type ChatScroll } from '../chatScroll';
 import { Switch } from './Switch';
 import { readSounds } from '../sounds';
 import { DialSettings, DialSummary } from './UsageLimits';
@@ -203,7 +204,10 @@ function SettingsSheet(props: SettingsProps) {
             value={langOptions().find((o) => o.value === langChoice())!.label} onOpen={() => setLangPicker(true)} />
         </div>
       </div>
-      <MessageKeySettings />
+      <MessageChoice title={t('list.scrollTitle')} label={t('list.scroll')} options={SCROLL_MODES}
+        read={chatScroll} save={saveChatScroll} />
+      <MessageChoice title={t('list.sendingTitle')} label={t('list.sending')} options={MESSAGE_KEYS}
+        read={messageKeys} save={saveMessageKeys} />
       <div class="group">
         <span class="group__title">{t('list.tools')}</span>
         <Switch label={t('list.showAgentImages')} checked={!!previews}
@@ -515,22 +519,31 @@ export function ListScreen({ activeId, compact, toggleProjects, revealList }: Na
   );
 }
 
-const MESSAGE_KEYS: { id: MessageKeys; title: string; hint: string }[] = [
+type Choice<T> = { id: T; title: string; hint: string };
+
+const SCROLL_MODES: Choice<ChatScroll>[] = [
+  { id: 'latest', title: t('list.scrollLatest'), hint: t('list.scrollLatestHint') },
+  { id: 'stay', title: t('list.scrollStay'), hint: t('list.scrollStayHint') },
+];
+
+const MESSAGE_KEYS: Choice<MessageKeys>[] = [
   { id: 'classic', title: t('list.keysClassic'), hint: t('list.keysClassicHint') },
   { id: 'remotellm', title: t('list.keysRemote'), hint: t('list.keysRemoteHint') },
 ];
 
-/** Отправка с клавиатуры, отдельно в каждом браузере. Умолчание зависит от устройства (messageKeys.ts). */
-function MessageKeySettings() {
-  const [scheme, setScheme] = useState(messageKeys);
+/** Настройки отправки действуют во всех чатах этого браузера. */
+function MessageChoice<T extends string>({ title, label, options, read, save }: {
+  title: string; label: string; options: Choice<T>[]; read: () => T; save: (value: T) => void;
+}) {
+  const [scheme, setScheme] = useState<T>(read);
   return (
     <div class="group">
-      <span class="group__title">{t('list.sendingTitle')}</span>
-      <div class="choice-list" role="radiogroup" aria-label={t('list.sending')}>
-        {MESSAGE_KEYS.map((o) => (
+      <span class="group__title">{title}</span>
+      <div class="choice-list" role="radiogroup" aria-label={label}>
+        {options.map((o) => (
           <button key={o.id} type="button" role="radio" aria-checked={scheme === o.id}
             class={`choice choice--compact${scheme === o.id ? ' choice--on' : ''}`}
-            onClick={() => { saveMessageKeys(o.id); setScheme(o.id); }}>
+            onClick={() => { save(o.id); setScheme(o.id); }}>
             <span class="choice__radio" aria-hidden="true" />
             <span class="choice__body">
               <span class="choice__title">{o.title}</span>
