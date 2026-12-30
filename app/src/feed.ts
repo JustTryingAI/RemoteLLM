@@ -9,6 +9,8 @@ export type Action = {
   result?: E<'tool_result'>;
   permission?: E<'permission'>;
   outcome?: 'allow' | 'deny' | 'cancelled';
+  /** Ход закончился, а итога этого действия нет: оно уже не идёт. */
+  ended?: boolean;
   /** Твои ответы, если это был вопрос агента. */
   answers?: Record<string, string>;
 };
@@ -36,6 +38,8 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
   const out: FeedItem[] = [];
   const byToolUse = new Map<string, Action>();
   const byHook = new Map<string, Action>();
+  /** Действия этого хода, о конце которых агент ещё не сообщил. */
+  const unfinished = new Set<Action>();
   const byRequest = new Map<string, Action>();
   // Запрос или ответ, пришедшие раньше записи о вызове, ждут её здесь.
   const earlyPermission = new Map<string, E<'permission'>>();
@@ -86,6 +90,9 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         action.hook = action.hook?.details
           ? { ...e, details: { ...action.hook.details, ...e.details } }
           : e;
+        // Фоновый хук может пережить ход.
+        if (e.status === 'running' && e.details?.mode !== 'async') unfinished.add(action);
+        else unfinished.delete(action);
         break;
       }
       case 'tool_use': {
@@ -96,6 +103,7 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         }
         group.actions.push(action);
         byToolUse.set(e.toolUseId, action);
+        unfinished.add(action);
         lastAction = action;
         const early = earlyPermission.get(e.toolUseId);
         if (early) {
@@ -106,6 +114,7 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
       }
       case 'tool_result': {
         const action = byToolUse.get(e.toolUseId);
+        if (action) unfinished.delete(action);
         if (action && !e.isError && isSend(action.use)) {
           hide(action);
           break;
@@ -155,6 +164,12 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
         break;
       case 'result':
         group = null;
+        // После «Стоп» Codex не сообщает, чем закончились хук или команда. Ход окончен, значит, они уже не идут. Если итог придёт позже, он заменит эту отметку.
+        for (const action of unfinished) {
+          if (action.hook) action.hook = { ...action.hook, status: 'stopped' };
+          else action.ended = true;
+        }
+        unfinished.clear();
         out.push({ type: 'result', entry: e });
         break;
       case 'system':

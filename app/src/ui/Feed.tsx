@@ -229,7 +229,7 @@ function actionState(a: Action): { cls: string; text: string; icon?: string } {
   if (a.outcome === 'deny') return isQuestion(a) ? { cls: 'deny', text: t('feed.noAnswer'), icon: 'x' } : { cls: 'deny', text: t('feed.denied'), icon: 'x' };
   if (a.outcome === 'cancelled' && !a.result) return { cls: 'deny', text: t('feed.cancelled'), icon: 'x' };
   if (a.permission && !a.outcome) return { cls: 'wait', text: isQuestion(a) ? t('feed.awaitingAnswer') : t('feed.awaitingDecision'), icon: 'alert' };
-  if (!a.result) return { cls: 'run', text: t('feed.running') };
+  if (!a.result) return a.ended ? { cls: 'deny', text: t('feed.actionStopped'), icon: 'stop' } : { cls: 'run', text: t('feed.running') };
   if (a.result.isError) return { cls: 'error', text: t('common.error'), icon: 'alert' };
   return { cls: 'ok', text: '', icon: 'check' };
 }
@@ -327,7 +327,7 @@ function ActionItem({ action }: { action: Action }) {
 function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; onToggle: () => void }) {
   const { actions, open, onToggle } = props;
   const hooks = !!actions[0].hook;
-  const running = actions.some(a => a.hook ? a.hook.status === 'running' : !a.result && !a.outcome);
+  const running = actions.some(a => a.hook ? a.hook.status === 'running' : !a.result && !a.outcome && !a.ended);
   const waiting = actions.some((a) => a.permission && !a.outcome);
   const asking = actions.some((a) => a.permission && !a.outcome && isQuestion(a));
   // «Живая» группа — последняя в ленте, пока Claude работает. Строку текущего действия

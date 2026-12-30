@@ -26,6 +26,7 @@ export default {
   'feed.running': 'Выполняется',
   'feed.blocked': 'Блокировка',
   'feed.stopped': 'Остановлен',
+  'feed.actionStopped': 'Остановлено',
   'feed.ms': '{n} мс',
   'feed.noAnswer': 'Без ответа',
   'feed.denied': 'Запрещено',
