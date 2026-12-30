@@ -317,10 +317,9 @@ function Composer({ chat, offline, returned, onReturned, onSent }: { chat: Chat;
   useEffect(() => {
     if (!returned) return;
     onReturned();
-    // Не поместились картинки — сообщение остаётся в ленте.
-    if (!files.restore(returned.images)) return;
+    // Не поместились картинки или сообщение уже отправляют — оно остаётся в ленте.
+    if (!actions.takeBack(returned.id, (m) => files.restore(m.images))) return;
     setText([text.trimEnd(), returned.text].filter(Boolean).join('\n'));
-    actions.takeBack(returned.id);
   }, [returned]);
 
   // Поле растёт до 5 строк, дальше — свой скролл.

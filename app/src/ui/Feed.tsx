@@ -7,7 +7,7 @@ import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
-import type { Outgoing } from '../outbox';
+import { returnable, type Outgoing } from '../outbox';
 import { actions, useAgent, useApp } from '../store';
 import type { Peer, StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
@@ -120,7 +120,7 @@ function OutgoingMessage({ message: m, onTakeBack }: { message: Outgoing; onTake
   const online = useApp((s) => s.conn === 'online');
   return (
     <>
-      {m.state === 'waiting' && <span class="feed__delivery">{m.error ? t('feed.waitingFor', { error: m.error }) : t(online ? 'feed.waitingTurn' : 'feed.waiting')}</span>}
+      {m.state === 'waiting' && <span class="feed__delivery">{m.error ? t('feed.waitingFor', { error: m.error }) : t(online ? 'feed.waitingTurn' : m.maybe ? 'feed.waitingMaybe' : 'feed.waiting')}</span>}
       {m.state === 'failed' && <span class="feed__delivery feed__delivery--failed" role="alert">{t('feed.notSent', { error: m.error ?? '' })}</span>}
       <ImageStrip items={m.images.map((i) => ({ url: `data:${i.mediaType};base64,${i.data}`, alt: t('attachments.defaultName') }))} align="end" />
       {m.text && (
@@ -129,9 +129,9 @@ function OutgoingMessage({ message: m, onTakeBack }: { message: Outgoing; onTake
           <MessageTools mine text={m.text} at={new Date(m.at).toISOString()} />
         </div>
       )}
-      {m.state === 'failed' && (
+      {returnable(m) && (m.state === 'failed' || onTakeBack) && (
         <div class="feed__failed">
-          <button type="button" class="btn btn--small" onClick={() => actions.resend(m.id)}>{t('common.retry')}</button>
+          {m.state === 'failed' && <button type="button" class="btn btn--small" onClick={() => actions.resend(m.id)}>{t('common.retry')}</button>}
           {onTakeBack && <button type="button" class="btn btn--small" onClick={() => onTakeBack(m)}>{t('feed.takeBack')}</button>}
         </div>
       )}

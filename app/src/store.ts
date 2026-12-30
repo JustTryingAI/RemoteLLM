@@ -1,5 +1,5 @@
 import { clearAttachmentDrafts } from './attachments';
-import { sendId, stored, type Outgoing } from './outbox';
+import { returnable, sendId, stored, type Outgoing } from './outbox';
 import { notifySound, unlockOnInteraction } from './sounds';
 import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -19,9 +19,9 @@ export type State = {
   entries: Record<string, StoredEntry[] | undefined>;
   /** Есть ли на сервере записи раньше загруженных: more — есть, loading — грузятся, error — не загрузились. */
   older: Record<string, 'more' | 'loading' | 'error' | undefined>;
-  /** Текст ответа, который агент набирает прямо сейчас. */
   /** Сообщения, которые компьютер ещё не подтвердил, по порядку отправки. */
   outbox: Outgoing[];
+  /** Текст ответа, который агент набирает прямо сейчас. */
   streaming: Record<string, { text: string; startedAfterSeq?: number } | undefined>;
   /** Служебная активность, например «compacting». */
   activity: Record<string, string | null>;
@@ -123,7 +123,27 @@ const socket = new Socket(handleEvent, (conn) => {
 
 /** Идущие отправки: в каждом чате одна, чтобы сообщения дошли по порядку. */
 const deliveries = new Map<string, AbortController>();
+/** Повторы, пока связь есть, а компьютер не принимает: 5, 10, 20, 40 секунд, дальше раз в минуту. */
 const RETRY_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
+/** Столько ошибок сервера подряд — это уже не временный отказ, решать человеку. */
+const MAX_ERRORS = 5;
+const retries = new Map<string, { count: number; errors: number; timer: number }>();
+
+function retryLater(chatId: string, error: boolean): number {
+  const last = retries.get(chatId);
+  window.clearTimeout(last?.timer);
+  const count = (last?.count ?? 0) + 1, errors = error ? (last?.errors ?? 0) + 1 : 0;
+  const timer = window.setTimeout(() => void deliver(chatId), Math.min(RETRY_MS * 2 ** (count - 1), RETRY_MAX_MS));
+  retries.set(chatId, { count, errors, timer });
+  return errors;
+}
+
+function noRetry(chatId: string): void {
+  window.clearTimeout(retries.get(chatId)?.timer);
+  retries.delete(chatId);
+}
+
 /** Сколько ждать ответа. Картинке даём время на медленную сеть, 5 КБ/с: оборванная, она начала бы передаваться с нуля. */
 const sendTimeout = (images: ImageUpload[]) => 60_000 + images.reduce((n, i) => n + i.data.length, 0) / 5;
 
@@ -157,26 +177,32 @@ async function deliver(chatId: string): Promise<void> {
       const chat = state.chats[chatId];
       const steer = (chat?.status === 'working' || chat?.status === 'waiting') && chat.canSteer && chat.messageMode === 'steer' ? chat.steerTarget : undefined;
       const post = (target?: string) => api.send(chatId, text, images, target, id, Math.max(0, Date.now() - at), control.signal);
-      mark(id, { state: 'sending', error: undefined });
+      mark(id, { state: 'sending', error: undefined, maybe: true });
       window.clearTimeout(timer);
       timer = window.setTimeout(() => control.abort(), sendTimeout(images));
       try {
+        // Страницу могут закрыть посреди отправки: следующая должна знать, что сообщение, может быть, дошло.
+        if (!m.maybe) await stored.put({ ...m, maybe: true });
         // Ход, который уточняли, мог закончиться: тогда это обычное сообщение.
         await post(steer).catch((err) => { if (steer && err instanceof ApiError && err.status === 409) return post(); throw err; });
         // Запись обычно приходит раньше ответа. Если нет, берём её сами, чтобы сообщение не мигнуло.
         if (state.entries[chatId] && !arrived(chatId, id)) await Promise.race([syncEntries(chatId).catch(() => {}), new Promise((r) => window.setTimeout(r, 2_000))]);
+        noRetry(chatId);
         forget(id);
       } catch (err) {
-        const refused = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 401;
-        if (refused) {
-          mark(id, { state: 'failed', error: err.message });
+        const status = err instanceof ApiError ? err.status : 0, reason = err instanceof Error ? err.message : String(err);
+        if (status >= 400 && status < 500 && status !== 401) {
+          noRetry(chatId);
+          mark(id, { state: 'failed', error: reason, maybe: false });
           continue;
         }
         park();
-        // Компьютер ответил, но пока не может принять: причина видна, повторяем сами.
-        if (err instanceof ApiError && err.status >= 500) mark(id, { error: err.message });
-        if (state.conn === 'online') window.setTimeout(() => void deliver(chatId), RETRY_MS);
-        return;
+        // Компьютер ответил, но пока не может принять: причина видна, повторяем сами. 502 и 504 отвечает посредник, он не знает, дошло ли.
+        if (status >= 500) mark(id, { error: reason, ...(status === 500 || status === 503 ? { maybe: false } : {}) });
+        if (state.conn !== 'online') return;
+        if (retryLater(chatId, status === 500) < MAX_ERRORS) return;
+        noRetry(chatId);
+        mark(id, { state: 'failed' });
       }
     }
   } finally {
@@ -188,7 +214,9 @@ async function deliver(chatId: string): Promise<void> {
 /** Сообщение с этим номером уже в ленте. */
 export const arrived = (chatId: string, id: string) => !!state.entries[chatId]?.some((e) => e.kind === 'user' && e.sendId === id);
 
+/** Связь вернулась или человек нажал «Повторить»: ждать следующего повтора незачем. */
 function deliverAll(): void {
+  for (const chatId of [...retries.keys()]) noRetry(chatId);
   for (const chatId of new Set(state.outbox.map((m) => m.chatId))) void deliver(chatId);
 }
 
@@ -258,6 +286,7 @@ export function logout(): void {
   socket.stop();
   clearAttachmentDrafts();
   for (const c of deliveries.values()) c.abort();
+  for (const chatId of [...retries.keys()]) noRetry(chatId);
   void stored.clear();
   limitsByAgent.clear();
   token.clear();
@@ -506,7 +535,16 @@ export const actions = {
     mark(id, { state: 'waiting', error: undefined });
     deliverAll();
   },
-  takeBack: forget,
+  /** Забрать сообщение из исходящих. false — его уже отправляют или оно дошло. */
+  takeBack: (id: string, keep: (m: Outgoing) => boolean): boolean => {
+    const m = state.outbox.find((o) => o.id === id);
+    if (!m || !returnable(m) || !keep(m)) return false;
+    forget(id);
+    // Повторы считались для него. Следующее сообщение чата ждать не должно.
+    noRetry(m.chatId);
+    void deliver(m.chatId);
+    return true;
+  },
   enableFullAuto: async (id: string, projectId: string, engineId: string, fullAccess: boolean) =>
     putChat(await api.enableFullAuto(id, projectId, engineId, fullAccess)),
   interrupt: (chatId: string) => api.interrupt(chatId),

@@ -72,6 +72,7 @@ export default {
   'feed.deliverySteer': 'Уточнение к текущей задаче',
   'feed.deliveryQueue': 'Отправлено в очередь',
   'feed.waiting': 'Ждёт связи',
+  'feed.waitingMaybe': 'Ждёт связи. Возможно, уже доставлено',
   'feed.waitingTurn': 'Ждёт отправки',
   'feed.waitingFor': 'Ждёт отправки: {error}',
   'feed.notSent': 'Не отправлено: {error}',

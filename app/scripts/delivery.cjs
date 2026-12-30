@@ -32,6 +32,7 @@ function computer() {
         pc.active--
         if (body.steerTarget) return route.fulfill({ status: 409, json: { error: 'Ход уже сменился' } })
         if (pc.busy) return route.fulfill({ status: 503, json: { error: pc.busy } })
+        if (pc.broken) return route.fulfill({ status: 500, json: { error: pc.broken } })
         if (pc.refuse) return route.fulfill({ status: 409, json: { error: pc.refuse } })
         pc.accept(body)
         return pc.lose ? route.abort() : route.fulfill({ status: 202, json: { ok: true } })
@@ -75,6 +76,9 @@ async function run(browser, width, theme) {
   await send('Вот снимок')
   await send('И напиши отчёт')
   assert.equal(await page.locator('.bubble--waiting').count(), 3)
+  // Первое компьютер мог принять: вернуть его в поле — значит отправить дважды.
+  assert.equal(await page.locator('.feed__delivery', { hasText: 'Возможно, уже доставлено' }).count(), 1)
+  assert.equal(await page.getByRole('button', { name: 'Вернуть в поле' }).count(), 2)
   await shot('waiting')
   pc.lose = false
   await back()
@@ -90,6 +94,19 @@ async function run(browser, width, theme) {
   pc.delay = 60
   assert.deepEqual(pc.mine().slice(-3), ['раз', 'два', 'три'])
   assert.equal(pc.most, 1, 'в чате по одной отправке, иначе порядок не удержать')
+
+  // Передумал, пока связи нет: сообщение возвращается в поле и само уже не уйдёт.
+  pc.drop()
+  await send('Не надо')
+  await page.locator('.bubble--waiting', { hasText: 'Не надо' }).waitFor()
+  await page.getByRole('button', { name: 'Вернуть в поле' }).click()
+  await page.waitForFunction(() => document.querySelector('.composer__input').value === 'Не надо')
+  assert.equal(await page.locator('.bubble--waiting').count(), 0)
+  await input().fill('')
+  await back()
+  await page.waitForFunction(() => !document.querySelector('.banner'))
+  await page.waitForTimeout(500)
+  assert.ok(!pc.posts.some(p => p.text === 'Не надо'))
 
   // Страницу закрыли, пока сообщение ждало. Доставит следующая, даже если чат в ней не открыт.
   pc.drop()
@@ -216,11 +233,44 @@ async function slow(browser) {
   await context.close()
 }
 
+/** Компьютер раз за разом отвечает ошибкой: повторы редеют и заканчиваются, дальше решает человек. */
+async function broken(browser) {
+  const pc = computer(), context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 390, height: 640 }, serviceWorkers: 'block' })
+  await pc.attach(context)
+  const page = await context.newPage()
+  page.setDefaultTimeout(9000)
+  await page.clock.install()
+  await page.goto('http://localhost:38941/#/chat/c1')
+  await page.locator('.bubble--claude').waitFor()
+  const tries = async n => { for (let i = 0; i < 50 && pc.posts.length < n; i++) await page.waitForTimeout(100); await page.waitForTimeout(200); assert.equal(pc.posts.length, n) }
+  pc.broken = 'Агент не запускается'
+  await page.locator('.composer__input').fill('Собери отчёт')
+  await page.locator('.composer__send').click()
+  await tries(1)
+  await page.locator('.feed__delivery', { hasText: 'Ждёт отправки: Агент не запускается' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Вернуть в поле' }).count(), 1, 'отказ известен, можно забрать')
+  for (const [n, wait] of [[2, 5], [3, 10], [4, 20], [5, 40]]) {
+    await page.clock.runFor(wait * 1000 - 2500)
+    await tries(n - 1)
+    await page.clock.runFor(2500)
+    await tries(n)
+  }
+  await page.locator('.feed__delivery--failed', { hasText: 'Не отправлено: Агент не запускается' }).waitFor()
+  await page.clock.runFor(180000)
+  await tries(5)
+  pc.broken = ''
+  await page.getByRole('button', { name: 'Повторить' }).click()
+  await tries(6)
+  assert.deepEqual(pc.mine(), ['Собери отчёт'])
+  assert.equal(new Set(pc.posts.map(p => p.sendId)).size, 1)
+  await context.close()
+}
+
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     await Promise.all([[320, 'dark'], [390, 'light'], [1440, 'light']].map(([w, theme]) => run(browser, w, theme).catch(e => { throw Object.assign(e, { message: `${w} ${theme}: ${e.message}` }) })))
-    await slow(browser)
+    await Promise.all([slow(browser), broken(browser)])
     console.log('delivery: OK')
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })

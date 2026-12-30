@@ -70,6 +70,7 @@ export default {
   'feed.deliverySteer': 'Steering the current task',
   'feed.deliveryQueue': 'Sent to the queue',
   'feed.waiting': 'Waiting for the connection',
+  'feed.waitingMaybe': 'Waiting for the connection. It may have been delivered already',
   'feed.waitingTurn': 'Waiting to be sent',
   'feed.waitingFor': 'Waiting to be sent: {error}',
   'feed.notSent': 'Not sent: {error}',

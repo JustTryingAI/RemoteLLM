@@ -292,6 +292,7 @@ async function run(browser, engine) {
   assert.equal(await field.inputValue(), 'Remote\n')
   await field.press('Control+Enter')
   await page.waitForFunction(() => document.querySelector('.composer__input').value === '')
+  for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(50)
   assert.deepEqual(sent, ['Draft', 'Remote'])
   assert.deepEqual(errors, [])
   console.log(engine, 'Passed: focus, drafts, attachment, reading position, alignment and navigation')

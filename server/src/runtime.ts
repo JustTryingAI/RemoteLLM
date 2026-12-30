@@ -318,10 +318,13 @@ export class Runtime implements MailHost {
     };
   }
 
-  /** lang — язык отправителя: на нём заголовок чата из одной картинки. */
+  /** Отправки, которые ещё принимаем: повтор ждёт той же. */
   private sending = new Map<string, Promise<void>>();
 
-  /** Ответ на отправку мог потеряться, и клиент её повторит. Вторым сообщением повтор не станет. */
+  /**
+   * Ответ на отправку мог потеряться, и клиент её повторит. Вторым сообщением повтор не станет.
+   * lang — язык отправителя: на нём заголовок чата из одной картинки.
+   */
   async send(chatId: string, text: string, images: OutgoingImage[] = [], target?: string, lang: Lang = 'en', sending?: Sending): Promise<void> {
     if (!sending) return this.deliver(chatId, text, images, target, lang);
     const key = `${chatId} ${sending.id}`;

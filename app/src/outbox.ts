@@ -9,7 +9,12 @@ export type Outgoing = {
   /** Когда отправлено человеком, по часам устройства. */
   at: number;
   state: 'sending' | 'waiting' | 'failed'; error?: string;
+  /** Запрос ушёл, а ответа не было: компьютер мог принять сообщение. */
+  maybe?: boolean;
 };
+
+/** Вернуть в поле можно только то, что компьютер точно не принял: иначе человек отправит то же второй раз. */
+export const returnable = (m: Outgoing) => m.state === 'failed' || (m.state === 'waiting' && !m.maybe);
 
 const done = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
   r.onsuccess = () => resolve(r.result);
