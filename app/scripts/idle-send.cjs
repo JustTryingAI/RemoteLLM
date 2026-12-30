@@ -83,7 +83,8 @@ async function run(browser, hold, lock, round) {
   try {
     await until(() => api('health').catch(() => false));
     assert.deepEqual(await api('chats'), []);
-    const chat = await api('chats', { projectId: 'sample' });
+    // С названием от человека: иначе Codex получил бы ещё один запрос, на название чата.
+    const chat = await api('chats', { projectId: 'sample', title: 'Проверка' });
     const prefix = 'chats/' + chat.id;
     const entries = () => api(prefix + '/entries');
     await api(prefix + '/messages', { text: 'Проверь тестовую задачу' });
