@@ -105,7 +105,9 @@ async function setup(t: TestContext, enabled = true) {
   const feed = (chatId: string) => store.entries(chatId) as StoredEntry[];
   /** Какие ответы чата отмечены как ушедшие и кому. */
   const left = (chatId: string) => feed(chatId).flatMap((e) => (e.kind === 'replied' ? [{ texts: feed(chatId).flatMap((a) => (a.kind === 'assistant' && e.seqs.includes(a.seq) ? [a.text] : [])), peer: e.peer }] : []));
-  return { dir, hooks, runtime, store, config, port, chat, post, tool, session, finish, settle, feed, left };
+  /** Служебные строки в ленте. О переписке их быть не должно: видно только, что письмо ушло или пришло. */
+  const notes = (chatId: string) => feed(chatId).flatMap((e) => (e.kind === 'system' ? [e.text] : []));
+  return { notes, dir, hooks, runtime, store, config, port, chat, post, tool, session, finish, settle, feed, left };
 }
 
 test('an agent sees every open chat, its own project first, and never itself', async (t) => {
@@ -178,27 +180,28 @@ test('a busy agent finishes first, and every reply goes to the one who asked', a
   assert.equal(s.runtime.chat(c).status, 'idle');
 });
 
-test('the sender learns that there will be no reply: Stop, a failure, silence, a closed session', async (t) => {
+test('when there will be no reply, nobody is told: Stop, a failure, silence, a closed session', async (t) => {
   const s = await setup(t);
   const a = s.chat('A');
   const chats: string[] = [];
   const ask = async (title: string) => { const id = s.chat(title); chats.push(id); await s.tool(a, 'send_message', { chat: id, message: 'hello' }); return id; };
-  const last = () => s.session(a).sent.at(-1)!.text;
 
   const stopped = await ask('Stopped');
   await s.runtime.interrupt(stopped);
   await s.finish(stopped, 'half', { ok: false, subtype: 'interrupted' });
-  assert.match(last(), /no reply .*"Stopped".*Stop was pressed in that chat\./);
-  assert.equal(s.session(a).sent.length, 1, 'once');
   await s.finish(await ask('Failed'), 'half', { ok: false, subtype: 'error' });
-  assert.match(last(), /its turn ended with an error\.$/);
   await s.finish(await ask('Silent'));
-  assert.match(last(), /finished without a text reply\.$/);
   await s.runtime.archive(await ask('Closed'), true);
   await s.settle();
-  assert.match(last(), /its session was closed\.$/);
-  assert.equal(s.feed(a).filter((e) => e.kind === 'system').length, 4, 'the user sees it too');
+  assert.equal(s.session(a), undefined, 'the agent that asked is not started');
+  assert.deepEqual(s.feed(a).map((e) => [e.kind, 'text' in e && e.text]), chats.map(() => ['assistant', 'hello']), 'its feed shows only what it has sent');
+  assert.deepEqual(chats.map(s.notes), chats.map(() => []));
   assert.deepEqual(chats.flatMap(s.left), [], 'nothing has left these chats');
+
+  // Тот же чат отвечает на следующее письмо.
+  await s.tool(a, 'send_message', { chat: stopped, message: 'and now?' });
+  await s.finish(stopped, 'yes');
+  assert.deepEqual(s.session(a).sent.map(({ text }) => text.split('\n\n')[1]), ['yes']);
 });
 
 test('an agent cannot write without end: after the limit it waits for a word from the user', async (t) => {
@@ -225,30 +228,27 @@ test('an agent cannot write without end: after the limit it waits for a word fro
   assert.equal(notes(), 1);
 });
 
-test('a busy agent that reads a message an hour later sees when it was written and which letter it is about', async (t) => {
+test('a busy agent that reads a message an hour later sees when it was written', async (t) => {
   const s = await setup(t);
   const clock = (h: number, m: number) => new Date(2026, 11, 26, h, m).getTime();
   const setTime = fakeClock(t, clock(12, 5));
   const [a, b] = [s.chat('Coordinator'), s.chat('Helper')];
   await s.runtime.send(a, 'a long task');
-  await s.tool(a, 'send_message', { chat: b, message: 'Check the\nrefund "today"' });
-  setTime(clock(12, 9));
-  await s.tool(a, 'send_message', { chat: b, message: 'x'.repeat(79) + '😀'.repeat(20) });
+  await s.tool(a, 'send_message', { chat: b, message: 'Check the refund' });
   assert.match(s.session(b).sent[0].text, /"Coordinator" \(.*\), written at 2026-12-26 12:05\. /);
   setTime(clock(12, 19));
-  await s.runtime.interrupt(b);
-  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
-  setTime(clock(13, 37));
-  assert.equal(JSON.parse((await s.tool(a, 'list_chats')).text).last_active, '2026-12-26 12:19', 'the same clock as in the messages');
-  await s.finish(a, 'the long task is done');
-  const [first, second] = s.session(a).sent.map((m) => m.text);
-  assert.ok(first.startsWith('[RemoteLLM] 2026-12-26 12:19: there will be no reply to your message of 2026-12-26 12:05, "Check the refund \\"today\\"", from the agent of chat "Helper" ('), first);
-  assert.ok(second.includes(`your message of 2026-12-26 12:09, "${'x'.repeat(79)}😀…", from`), second);
-  assert.ok(first.endsWith('): Stop was pressed in that chat. It may have gone on since then: list_chats shows its status. If it is working and you still need the reply, write to it again.'), first);
-  await s.tool(a, 'send_message', { chat: b, message: 'again' });
-  s.session(b).sent.shift(); // второе письмо сняла остановка
   await s.finish(b, 'Checked');
-  assert.match(s.session(a).sent.at(-1)!.text, /"Helper" \(.*\), written at 2026-12-26 13:37\. .*\n\nChecked$/);
+  setTime(clock(13, 37));
+  await s.finish(a, 'the long task is done');
+  assert.match(s.session(a).sent[0].text, /"Helper" \(.*\), written at 2026-12-26 12:19\. .*\n\nChecked$/);
+  const helper = async () => { const { status, last_active } = JSON.parse((await s.tool(a, 'list_chats')).text); return [status, last_active]; };
+  assert.deepEqual(await helper(), ['idle', '2026-12-26 12:19'], 'the same clock as in the messages');
+  await s.tool(a, 'send_message', { chat: b, message: 'again' });
+  await s.runtime.interrupt(b);
+  assert.equal((await helper())[0], 'stopping', 'the agent has not stopped yet');
+  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
+  assert.equal((await helper())[0], 'idle');
+  assert.equal(s.session(a).sent.length, 1, 'only the reply waits for the agent, nothing about Stop');
 
   // Пока закрывается прежняя сессия, доставка ждёт. В тексте остаётся время, когда он написан.
   s.hooks.closeMs = 150;
@@ -265,6 +265,38 @@ test('a busy agent that reads a message an hour later sees when it was written a
   setTime(clock(14, 9));
   await new Promise((resolve) => setTimeout(resolve, 250));
   assert.match(s.session(a).sent[0].text, /written at 2026-12-26 14:05\. .*\n\nlate reply$/);
+});
+
+test('a letter that comes while the agent is stopping gets its reply', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(b, 'work');
+  let confirm!: () => void;
+  s.hooks.interrupt = () => new Promise((resolve) => { confirm = resolve; });
+  const stopping = s.runtime.interrupt(b);
+  await s.tool(a, 'send_message', { chat: b, message: 'Which build?' });
+  confirm();
+  await stopping;
+  await s.finish(b, undefined, { ok: false, subtype: 'interrupted' });
+  await s.finish(b, '1.8.2');
+  assert.deepEqual(s.session(a).sent.map(({ text }) => text.split('\n\n')[1]), ['1.8.2']);
+});
+
+test('Stop between turns does not touch the letter that comes later', async (t) => {
+  const s = await setup(t);
+  const [a, b] = [s.chat('A'), s.chat('B')];
+  await s.runtime.send(b, 'start the build');
+  const { events } = s.session(b).opts;
+  events.background(1);
+  await s.finish(b, 'started');
+  const permission = () => void events.ask({ toolName: 'Bash', title: 'x', detail: 'x', input: {} } as unknown as Parameters<typeof events.ask>[0]);
+  permission();
+  await s.runtime.interrupt(b);
+  permission();
+  await s.tool(a, 'send_message', { chat: b, message: 'Which build?' });
+  assert.notEqual(JSON.parse((await s.tool(a, 'list_chats')).text).status, 'stopping');
+  await s.finish(b, '1.8.2');
+  assert.match(s.session(a).sent[0].text, /\n\n1\.8\.2$/, 'the answer, not a notice about Stop');
 });
 
 test('Stop in the asking chat also cancels the replies it waits for', async (t) => {
@@ -344,7 +376,7 @@ test('a clarification in the middle loses nothing: the sender gets the answers b
   assert.ok(s.session(a).sent[0].text.endsWith('\n\nBuild 1.8.2\n\nBuilt today'));
   await s.tool(a, 'send_message', { chat: b, message: 'again' });
   await s.finish(b);
-  assert.match(s.session(a).sent.at(-1)!.text, /without a text reply/, 'an old answer is never sent again');
+  assert.deepEqual([s.session(a).sent.length, s.notes(a)], [1, []], 'an old answer is never sent again');
 });
 
 test('what was said before the agent took the letter is not a reply to it', async (t) => {
@@ -477,15 +509,14 @@ test('while a letter waits for a closing session, a restart waits too, and the s
   assert.equal(s.feed(a).some((e) => e.kind === 'user' && e.text === 'the reply'), false);
 });
 
-test('a reply that cannot be delivered leaves a notice, and its question does not wait for the user', async (t) => {
+test('a reply that cannot be delivered is told to nobody, and its question does not wait for the user', async (t) => {
   const s = await setup(t);
   const [a, b] = [s.chat('A', 'bank'), s.chat('B')];
   await s.tool(a, 'send_message', { chat: b, message: 'hello' });
   s.config.projects = s.config.projects.filter((p) => p.id !== 'bank');
   await s.finish(b, 'Which one?');
   assert.equal(s.runtime.chat(b).asks, false);
-  const last = s.feed(a).at(-1)!;
-  assert.equal(last.kind === 'system' && /reply of Fixture from the chat "B" was not delivered/.test(last.text), true);
+  assert.deepEqual([s.session(a), s.feed(a).map((e) => e.kind), s.notes(b)], [undefined, ['assistant'], []]);
   assert.deepEqual(s.left(b), [], 'a lost reply is not marked as sent');
 });
 
@@ -517,19 +548,21 @@ test('Stop holds in both chats while the other one is still stopping or closing'
   assert.equal(s.feed(c).some((e) => e.kind === 'user' && e.text === 'late'), false);
 });
 
-test('a crash is reported as a failure, even when it answers Stop', async (t) => {
+test('a crash is told to nobody, even when it answers Stop', async (t) => {
   const s = await setup(t);
   const [a, b] = [s.chat('A'), s.chat('B')];
   await s.tool(a, 'send_message', { chat: b, message: 'one' });
   s.session(b).crash(new Error('exited'));
   await s.settle();
-  assert.match(s.session(a).sent.at(-1)!.text, /ended with an error\.$/);
   await s.tool(a, 'send_message', { chat: b, message: 'two' });
   s.hooks.interrupt = async () => { throw new Error('Query closed before response received'); };
   await assert.rejects(s.runtime.interrupt(b), /Query closed/);
+  s.session(b).crash(new Error('exited'));
   await s.settle();
-  assert.equal(s.session(a).sent.length, 2, 'told once');
-  assert.match(s.session(a).sent.at(-1)!.text, /Stop was pressed in that chat\./);
+  assert.deepEqual([s.session(a), s.notes(a)], [undefined, []]);
+  await s.tool(a, 'send_message', { chat: b, message: 'three' });
+  await s.finish(b, 'the answer');
+  assert.deepEqual(s.session(a).sent.map(({ text }) => text.split('\n\n')[1]), ['the answer'], 'only to the letter it has read');
 });
 
 test('nothing starts while the server is stopping', async (t) => {
@@ -651,8 +684,8 @@ async function letterToClaude(t: TestContext, script: (step: { init(woken?: bool
   });
   await s.settle();
   const { asks, unread } = s.runtime.chat(b);
-  const got = s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer?.reply ? [e.text] : e.kind === 'system' ? ['no reply'] : []));
-  assert.deepEqual(s.left(b).map((e) => e.texts.join('\n\n')), got.filter((text) => text !== 'no reply'), 'marked is exactly what the sender got');
+  const got = s.feed(a).flatMap((e) => (e.kind === 'user' && e.peer?.reply ? [e.text] : e.kind === 'system' ? [`system: ${e.text}`] : []));
+  assert.deepEqual(s.left(b).map((e) => e.texts.join('\n\n')), got, 'marked is exactly what the sender got');
   return { got, marked: !!asks && unread };
 }
 
@@ -672,10 +705,10 @@ test('Claude: what the sender of a letter gets when the user clarifies the task'
     }, ['Build 1.8.2']],
     ['nothing was said', async (b) => {
       await b.letter(); b.init(); await b.steer('never mind'); b.result(); b.init(true); b.empty(); b.idle();
-    }, ['no reply']],
+    }, []],
     ['nothing was said, then a background task speaks', async (b) => {
       await b.letter(); b.init(); await b.steer('never mind'); b.fold(); b.result(); b.init(true); b.say('Payroll export: 3 errors'); b.result(true); b.idle();
-    }, ['no reply']],
+    }, []],
     ['before the letter: the answer to the user stays here', async (b) => {
       await b.send('salaries?'); b.init(); await b.steer('for March'); b.fold(); b.say('PRIVATE'); b.result(); b.init(true); b.empty(); b.idle();
       await b.letter(); b.init(); b.say('Build 1.8.2'); b.result(); b.idle();

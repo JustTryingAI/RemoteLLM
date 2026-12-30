@@ -92,17 +92,19 @@ async function test(browser, engine, width, touch) {
     if (touch) await button.tap()
     else await button.click()
     await request
-    assert.ok(await field.evaluate(el => document.activeElement === el && !el.disabled && !window.blurs), 'focus during POST')
+    // Новый чат открывается сразу, его первое сообщение доставляется уже в нём.
+    if (route==='new/p0') await page.waitForURL(home+'chat/created1')
+    await page.waitForFunction(isNew => { const el = document.querySelector('.composer__input'); return el && document.activeElement === el && !el.disabled && (isNew || !window.blurs) }, route==='new/p0')
     await page.keyboard.insertText('Второе')
     const response = page.waitForResponse(r => r.url().endsWith('/messages'))
     resume()
     await response
     if (route==='new/p0') await page.waitForURL(home+'chat/created1')
-    if (reject) await page.locator('.composer__error').waitFor()
+    if (reject) await page.locator('.feed__delivery', { hasText: /Ждёт отправки|Не отправлено/ }).waitFor()
     await page.waitForFunction(() => document.querySelector('.composer__input')?.value.endsWith('Второе'))
     assert.ok(await field.evaluate(el => document.activeElement === el))
     if (route==='chat/a') assert.equal(await page.evaluate(()=>window.blurs),0)
-    assert.equal(await field.inputValue(),reject?'Первое\nВторое':'Второе')
+    assert.equal(await field.inputValue(),'Второе')
     await field.fill('')
   }
   assert.deepEqual(sent,['Первое','Первое','Первое'])
@@ -139,18 +141,18 @@ async function test(browser, engine, width, touch) {
     const id = 'created'+sent.length
     await field.press('Control+Enter')
     await request
+    // Чат открылся, пока первое сообщение в пути: набранное дальше — уже его черновик.
+    await page.waitForURL(home+'chat/'+id)
+    await page.locator('.composer__input:focus').waitFor()
     await page.keyboard.insertText('Второе')
-    await page.locator('a[href="#/chat/'+id+'"]').first().click()
-    await page.locator('.composer__input').fill('Третье')
     const response = page.waitForResponse(r=>r.url().endsWith('/messages'))
     resume()
     await response
-    await page.waitForFunction(()=>localStorage.getItem('remotellm.draft.new')==='Второе')
     await page.reload()
-    assert.equal(await page.locator('.composer__input').inputValue(),'Третье')
+    assert.equal(await page.locator('.composer__input').inputValue(),'Второе')
+    await page.locator('.composer__input').fill('')
     await page.goto(home+'new/p0')
-    assert.equal(await field.inputValue(),'Второе')
-    await field.fill('')
+    assert.equal(await field.inputValue(),'')
   }
   release = undefined
   await check('chat/a',byDefault)

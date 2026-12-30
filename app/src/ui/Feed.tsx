@@ -1,13 +1,14 @@
 import { MessageBody } from './MessageBody';
 import { Fragment } from 'preact';
 import { memo } from 'preact/compat';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fileImageUrl, mediaUrl } from '../api';
 import { buildFeed, placeReply, type Action, type FeedItem } from '../feed';
 import { cost, duration, renderMarkdown, webLinks } from '../format';
 import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
-import { useAgent, useApp } from '../store';
+import { returnable, type Outgoing } from '../outbox';
+import { actions, useAgent, useApp } from '../store';
 import type { Peer, StoredEntry } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
@@ -108,18 +109,52 @@ function MessageTools({ text, at, mine }: { text: string; at?: string; mine: boo
   );
 }
 
-const ClaudeBubble = memo(function ClaudeBubble({ text, cursor, peer }: { text: string; cursor?: boolean; peer?: Peer }) {
+/** Сообщение ждало связи: рядом с ним время, когда его написали, а здесь — когда дошло. */
+function lateLabel(sentAt: string, at: string): string {
+  const time = clock.format(Date.parse(at));
+  return dayLabel(sentAt) === dayLabel(at) ? t('feed.deliveredAt', { time }) : t('feed.writtenDelivered', { day: dayLabel(sentAt).toLowerCase(), time });
+}
+
+/** Своё сообщение, которое компьютер ещё не подтвердил. */
+function OutgoingMessage({ message: m, onTakeBack }: { message: Outgoing; onTakeBack?: (message: Outgoing) => void }) {
+  const online = useApp((s) => s.conn === 'online');
   return (
-    <div class={`bubble bubble--${peer ? 'peer' : 'claude'}${isWide(text) ? ' bubble--wide' : ''}`}>
-      {peer && <PeerLabel peer={peer} incoming={false} />}
-      <MessageBody html={renderMarkdown(text)} />
+    <>
+      {m.state === 'waiting' && <span class="feed__delivery">{m.error ? t('feed.waitingFor', { error: m.error }) : t(online ? 'feed.waitingTurn' : m.maybe ? 'feed.waitingMaybe' : 'feed.waiting')}</span>}
+      {m.state === 'failed' && <span class="feed__delivery feed__delivery--failed" role="alert">{t('feed.notSent', { error: m.error ?? '' })}</span>}
+      <ImageStrip items={m.images.map((i) => ({ url: `data:${i.mediaType};base64,${i.data}`, alt: t('attachments.defaultName') }))} align="end" />
+      {m.text && (
+        <div class="message-line message-line--me">
+          <div class={`bubble bubble--me${m.state === 'sending' ? '' : ' bubble--waiting'}`}>{userText(m.text)}</div>
+          <MessageTools mine text={m.text} at={new Date(m.at).toISOString()} />
+        </div>
+      )}
+      {returnable(m) && (m.state === 'failed' || onTakeBack) && (
+        <div class="feed__failed">
+          {m.state === 'failed' && <button type="button" class="btn btn--small" onClick={() => actions.resend(m.id)}>{t('common.retry')}</button>}
+          {onTakeBack && <button type="button" class="btn btn--small" onClick={() => onTakeBack(m)}>{t('feed.takeBack')}</button>}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Раскрыто ли письмо seq. Помнит об этом лента. */
+type Folding = { seq: number; open: boolean; onToggle: (seq: number, open: boolean) => void };
+
+/** С peer — письмо между агентами: его можно свернуть до подписи. */
+const ClaudeBubble = memo(function ClaudeBubble({ text, cursor, peer, incoming = false, seq, open, onToggle }: { text: string; cursor?: boolean; peer?: Peer; incoming?: boolean } & Folding) {
+  return (
+    <div class={`bubble bubble--${peer ? 'peer' : 'claude'}${!open ? ' bubble--folded' : isWide(text) ? ' bubble--wide' : ''}`}>
+      {peer && <PeerLabel peer={peer} incoming={incoming} seq={seq} open={open} onToggle={onToggle} />}
+      {open && <MessageBody html={renderMarkdown(text)} />}
       {cursor && <span class="stream__cursor" aria-hidden="true" />}
     </div>
   );
 });
 
 /** Подпись сообщения между агентами: кому написал агент этого чата или кто написал ему. */
-function PeerLabel({ peer, incoming }: { peer: Peer; incoming: boolean }) {
+function PeerLabel({ peer, incoming, seq, open, onToggle }: { peer: Peer; incoming: boolean } & Folding) {
   // Чат могли переименовать: показываем нынешнее название.
   const known = useApp((s) => s.chats[peer.chatId]?.title);
   const title = known ?? peer.title;
@@ -127,41 +162,43 @@ function PeerLabel({ peer, incoming }: { peer: Peer; incoming: boolean }) {
   const label = t(incoming ? 'feed.peerFrom' : 'feed.peerTo', {
     name: [peer.agent, title, peer.project && t('feed.peerProject', { project: peer.project })].filter(Boolean).join(' · '),
   });
-  // Чат в архиве: открывать нечего.
-  return known === undefined ? (
+  const name = <><Icon name="talk" size={16} /><span>{label}</span></>;
+  return (
     <div class="peer">
-      <Icon name="talk" size={16} />
-      <span>{label}</span>
+      {/* Свёрнутое письмо нажатие раскрывает. Чат в архиве: открывать нечего. */}
+      {!open || known === undefined ? <div class="peer__name">{name}</div> : (
+        <a class="peer__name" href={href(route)} onClick={(e) => { e.preventDefault(); go(route); }}>{name}</a>
+      )}
+      <button
+        type="button"
+        class="peer__fold"
+        aria-expanded={open}
+        aria-label={`${open ? t('feed.collapse') : t('feed.expand')}: ${label}`}
+        onClick={() => onToggle(seq, !open)}
+      >
+        <Icon name="down" size={18} />
+      </button>
     </div>
-  ) : (
-    <a class="peer" href={href(route)} onClick={(e) => { e.preventDefault(); go(route); }}>
-      <Icon name="talk" size={16} />
-      <span>{label}</span>
-    </a>
   );
 }
 
 /** Сообщение, которое пришло от агента другого чата. */
-function PeerMessage({ peer, text, at }: { peer: Peer; text: string; at: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+function PeerMessage({ peer, text, at, ...folding }: { peer: Peer; text: string; at: string } & Folding) {
   return (
     <div class="message-line message-line--me">
-      <div class={`bubble bubble--peer${isWide(text) ? ' bubble--wide' : ''}`}>
-        <PeerLabel peer={peer} incoming />
-        <MessageBody html={html} />
-      </div>
+      <ClaudeBubble text={text} peer={peer} incoming {...folding} />
       <MessageTools mine text={text} at={at} />
     </div>
   );
 }
 
 /** Ответ Claude и картинки, пути к которым он упомянул. С peer — сообщение агенту другого чата: ответ получает его уже на экране. */
-function AssistantItem({ chatId, text, cursor, peer }: { chatId: string; text: string; cursor?: boolean; peer?: Peer }) {
+function AssistantItem({ chatId, text, cursor, peer, ...folding }: { chatId: string; text: string; cursor?: boolean; peer?: Peer } & Folding) {
   const images = useMemo(() => cursor ? [] : imagePaths(text).map((p) => ({ url: fileImageUrl(chatId, p), alt: p })), [chatId, text, cursor]);
   return (
     <>
-      <ClaudeBubble text={text} cursor={cursor} peer={peer} />
-      <ImageStrip items={images} hideMissing />
+      <ClaudeBubble text={text} cursor={cursor} peer={peer} {...folding} />
+      {folding.open && <ImageStrip items={images} hideMissing />}
     </>
   );
 }
@@ -438,6 +475,9 @@ export function Feed(props: {
   streaming?: { text: string; startedAfterSeq?: number };
   working: boolean;
   waiting: boolean;
+  /** Ещё не дошли до компьютера: стоят под лентой. */
+  outgoing?: Outgoing[];
+  onTakeBack?: (message: Outgoing) => void;
   onRetry?: (text: string) => void;
   /** Дослать «продолжай» после оборванного хода. Нет — кнопку не показываем (чат в архиве). */
   onContinue?: () => Promise<unknown>;
@@ -466,6 +506,15 @@ export function Feed(props: {
   }
 
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
+  // Письма между агентами свёрнуты, пока человек их не раскроет. Место в ленте меняется, номер записи — нет.
+  const [letters, setLetters] = useState<Map<number, boolean>>(() => new Map());
+  const toggleLetter = useCallback((seq: number, open: boolean) => setLetters((prev) => new Map(prev).set(seq, open)), []);
+  // Ответ, который стал письмом у человека на глазах, не сворачиваем: он его читает.
+  const seen = useRef(new Set<number>());
+  const folding = ({ seq, peer }: { seq: number; peer?: Peer }): Folding => {
+    if (!peer) seen.current.add(seq);
+    return { seq, open: !peer || (letters.get(seq) ?? seen.current.has(seq)), onToggle: toggleLetter };
+  };
   useEffect(limitSelectAllToMessage, [props.chatId]);
   // Одна настройка для всех агентов. Пока она не загрузилась, показываем картинки, как по умолчанию на сервере.
   const shown = useApp(s => s.codexImagePreviews) !== false;
@@ -547,25 +596,25 @@ export function Feed(props: {
               </div>
             ) : (
               <>
-                {item.entry.delivery && (
+                {(item.entry.delivery || item.entry.sentAt) && (
                   <span class="feed__delivery">
-                    {item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue')}
+                    {[item.entry.sentAt && lateLabel(item.entry.sentAt, item.entry.at), item.entry.delivery && (item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue'))].filter(Boolean).join(' · ')}
                   </span>
                 )}
                 <ImageStrip items={mediaItems(item.entry.images)} align="end" />
                 {item.entry.peer ? (
-                  <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} />
+                  <PeerMessage peer={item.entry.peer} text={item.entry.text} at={item.entry.at} {...folding(item.entry)} />
                 ) : item.entry.text && (
                   <div class="message-line message-line--me">
                     <div class="bubble bubble--me">{userText(item.entry.text)}</div>
-                    <MessageTools mine text={item.entry.text} at={item.entry.at} />
+                    <MessageTools mine text={item.entry.text} at={item.entry.sentAt ?? item.entry.at} />
                   </div>
                 )}
               </>
             );
             break;
           case 'assistant':
-            body = <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} peer={item.entry.peer} />;
+            body = <AssistantItem chatId={props.chatId} text={loc(item.entry, 'text', item.entry.text)} cursor={item === pending} peer={item.entry.peer} {...folding(item.entry)} />;
             break;
           case 'actions':
             body = (
@@ -614,6 +663,7 @@ export function Feed(props: {
         );
       })}
 
+      {props.outgoing?.map((m) => <OutgoingMessage key={m.id} message={m} onTakeBack={props.onTakeBack} />)}
       {showTyping && (
         <div class="bubble bubble--claude" aria-live="off">
           <span class="typing">
