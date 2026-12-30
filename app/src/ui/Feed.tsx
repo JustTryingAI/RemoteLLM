@@ -596,7 +596,7 @@ export function Feed(props: {
               </div>
             ) : (
               <>
-                {(item.entry.delivery || item.entry.sentAt) && (
+                {((item.entry.delivery && !(item.entry.peer && item.entry.delivery === 'steer')) || item.entry.sentAt) && (
                   <span class="feed__delivery">
                     {[item.entry.sentAt && lateLabel(item.entry.sentAt, item.entry.at), item.entry.delivery && (item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue'))].filter(Boolean).join(' · ')}
                   </span>

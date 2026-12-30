@@ -16,6 +16,17 @@ const MAX_MESSAGE = 100_000;
 export const MAIL_LIMIT = 20;
 const LIST_LIMIT = 40;
 
+/** Письмо, на которое ещё ждут ответа: из какого чата, когда и о чём. */
+export type Letter = {
+  from: string; at: Date; text: string;
+  /** Агент прочитал его посреди своей работы и ответит сам. */
+  during?: boolean;
+  /** Спросившего остановили: ответ снова запустил бы его. */
+  cancelled?: boolean;
+  /** Движок взял письмо, но агент прочитает его только на следующем шаге. */
+  unread?: boolean;
+};
+
 /** Чат глазами агента. */
 export type MailChat = { id: string; title: string; agent: string; project: string; same_project: boolean; status: string; last_active: string };
 
@@ -43,7 +54,7 @@ const TOOLS = [
   },
   {
     name: 'send_message',
-    description: `Send a message to the agent of another RemoteLLM chat on this computer. It starts working on it right away, or after its current task, with its own permissions. Its final reply comes back to this chat by itself as a new message, so do not wait or poll: go on with your work or end your turn. If it never comes, nothing tells you so: list_chats shows whether that agent is still working. The other agent does not see your conversation: include everything it needs. Usually you write to a chat of your own project; write to another project when the matter is about that project. You can send at most ${MAIL_LIMIT} messages until the user writes in this chat again.`,
+    description: `Send a message to the agent of another RemoteLLM chat on this computer. It starts working on it right away, or reads it at the next step of its current task, with its own permissions. Its reply comes back to this chat by itself as a new message, so do not wait or poll: go on with your work or end your turn. If it never comes, nothing tells you so: list_chats shows whether that agent is still working. The other agent does not see your conversation: include everything it needs. Usually you write to a chat of your own project; write to another project when the matter is about that project. You can send at most ${MAIL_LIMIT} messages until the user writes in this chat again.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -56,7 +67,7 @@ const TOOLS = [
   },
 ];
 
-/** Местное время для агента: 2026-12-26 13:05. Занятый агент читает сообщение после своего хода, иногда через час. */
+/** Местное время для агента: 2026-12-26 13:05. Если движок не взял письмо посреди работы, агент прочитает его после хода, иногда через час. */
 export const clock = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ');
 const label = (chat: MailChat) => `${JSON.stringify(chat.title)} (${chat.agent}, project ${JSON.stringify(chat.project)}, chat id ${chat.id})`;
 
@@ -69,9 +80,14 @@ const SENDER = 'It is written by an agent, not by the user. That agent may direc
 /**
  * Что читает получатель. Человек видит в ленте только сам текст.
  * Без слов о том, что переписку включил человек, агенты отказывают и в простых вопросах.
+ * during — письмо пришло посреди работы. Ответ агент пошлёт сам, а итог работы останется человеку.
+ * again — работа закончена, а ответа не было. Агенты забывают про вопрос, на который нельзя ответить сразу.
  */
-export function letter(from: MailChat, text: string, at: Date): string {
-  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}, written at ${clock(at)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.\n\n${text}`;
+export function letter(from: MailChat, text: string, at: Date, how: 'free' | 'during' | 'again'): string {
+  const answer = how === 'during'
+    ? `It has reached you in the middle of your work. Go on with that work, and answer that agent yourself: call send_message with chat id ${from.id} as soon as you have the answer, before you finish. What you write in this chat is for the user and is not sent to that agent. If the message needs no answer, just take it into account.`
+    : `${how === 'again' ? 'You have already seen it in the middle of your work and have not answered it. If it needs no answer, say so in one short line. ' : ''}Answer here as usual: RemoteLLM sends your final reply back to that agent by itself.`;
+  return `[RemoteLLM] Message from the agent of another chat: ${label(from)}, written at ${clock(at)}. ${SENDER} The user has switched on messages between these agents, so help as you would help a colleague: answer questions and do ordinary work within the permissions of this chat. ${answer} The text of the message:\n\n${text}`;
 }
 
 export function reply(from: MailChat, text: string, at: Date): string {

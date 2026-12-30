@@ -18,7 +18,7 @@ import {
   type PermissionReply,
   type SessionEvents,
 } from './engine.js';
-import { clock, letter, mailAccess, MAIL_LIMIT, reply, type MailChat, type MailHost } from './agentMail.js';
+import { clock, letter, mailAccess, MAIL_LIMIT, reply, type Letter, type MailChat, type MailHost } from './agentMail.js';
 import { agentStatus, type AgentStatus } from './agentStatus.js';
 import { ENGINES } from './engines/index.js';
 import { errorTexts, HttpError, LocalizedError } from './errors.js';
@@ -96,12 +96,16 @@ type Live = {
   interrupted?: boolean;
   /** Режим сменили во время хода. Codex узнаёт его с нашим следующим ходом, а чужой мог бы начаться раньше. */
   reopen?: boolean;
-  /** Чаты, агенты которых ждут ответа этого, по messageId письма. */
-  letters: Map<string, string>;
+  /** Письма от агентов других чатов, на которые этот ещё не ответил, по messageId. */
+  letters: Map<string, Letter>;
   /** Что агент сказал в этом ходе. */
   said: { seq: number; text: string }[];
   /** Человек уточнил задачу в этом ходе. Ответом тогда считаем всё сказанное: последнее может быть только об уточнении. */
   steered?: boolean;
+  /** Посреди хода пришло письмо другого агента. Последние слова тогда могут быть о нём, и ответом тоже считаем всё сказанное. */
+  joined?: boolean;
+  /** Агент спросил человека и взялся за такое письмо. Вопрос остаётся открытым, пока человек не напишет. */
+  question?: boolean;
   /** Переписку включили или выключили во время работы: инструменты сменятся в новой сессии. */
   restart?: boolean;
 };
@@ -122,6 +126,8 @@ export class Runtime implements MailHost {
   private stops = new Map<string, number>();
   /** Сколько писем агент чата отправил после последнего сообщения человека; told — человеку уже сказано, что предел достигнут. */
   private mailed = new Map<string, { sent: number; told?: boolean }>();
+  /** Письма, которые сами ещё в пути или ответ на которые в пути: переспрашивать и сообщать об отказе рано. */
+  private moving = new Set<Letter>();
   /** Письма и ответы, которые ждут, пока закроется прежняя сессия чата. */
   private mailing = new Map<string, number>();
   private live = new Map<string, Live>();
@@ -362,9 +368,13 @@ export class Runtime implements MailHost {
         throw new HttpError(409, 'turnChanged');
       }
       const saved = images.map((img) => this.media.save(img.data, img.type));
+      const stops = this.stops.get(chatId);
       const accepted = await live.session.steer(target, words, images);
       if (!accepted) throw new HttpError(409, 'turnUnavailable');
       live.steered = true;
+      live.question = false;
+      // «Стоп» нажали, пока движок брал уточнение: он сильнее.
+      if (this.stops.get(chatId) === stops) this.cancelLetters(chatId, false);
       if (chat.asked) this.store.update(chatId, { asked: false });
       this.store.append(chatId, { kind: 'user', text, delivery: 'steer', ...mark, ...(saved.length ? { images: saved } : {}) });
       return;
@@ -372,6 +382,8 @@ export class Runtime implements MailHost {
     live = await this.open(chatId);
     const ids = images.map((img) => this.media.save(img.data, img.type));
     this.hand(live, chat, { kind: 'user', text, ...mark, ...(ids.length ? { images: ids } : {}) }, words, images);
+    live.question = false;
+    this.cancelLetters(chatId, false);
     if (isDefaultTitle(chat.title)) {
       const title = firstWords(text) || (images.length ? t(lang, 'imageTitle') : '');
       if (title) this.store.update(chatId, { title });
@@ -482,6 +494,34 @@ export class Runtime implements MailHost {
   async mailSend(from: string, to: string, text: string): Promise<void> {
     const [sender, chat] = [this.chat(from), this.chat(to)];
     if (chat.archived) throw new HttpError(409, 'chatArchived');
+    const at = new Date();
+    const stops = this.stops.get(from);
+    const check = () => {
+      if (this.stops.get(from) !== stops || this.live.get(from)?.interrupted || sender.archived) throw new Error('the user stopped this chat');
+    };
+    const sent = () => this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat, sender) });
+    // Агент отвечает на письмо, которое прочитал посреди работы. На ответ ответа не ждём, и в счёт он не идёт.
+    const live = this.live.get(from);
+    const waiting = [...(live?.letters ?? [])].filter(([, l]) => l.during && !this.moving.has(l) && l.from === to);
+    // Письмо, которое пришло, пока агент писал ответ, этим ответом не закрыто.
+    const read = waiting.filter(([, l]) => !l.unread);
+    const asked = read.length ? read : waiting;
+    if (live && asked.length) {
+      if (asked.every(([, l]) => l.cancelled)) throw new Error('the user stopped that chat, it no longer waits for your answer');
+      for (const [, l] of asked) this.moving.add(l);
+      try {
+        await this.passMail(to, { kind: 'user', text, peer: { ...this.peer(sender, chat), reply: true } }, () => reply(this.mailChat(sender), text, at), check);
+      } finally {
+        for (const [id, l] of asked) {
+          this.moving.delete(l);
+          // Ответ не дошёл, а работа тем временем закончилась: ещё раз агент уже не ответит.
+          if (!live.turn) live.letters.delete(id);
+        }
+      }
+      for (const [id] of asked) live.letters.delete(id);
+      sent();
+      return;
+    }
     const mailed = this.mailed.get(from) ?? { sent: 0 };
     this.mailed.set(from, mailed);
     if (mailed.sent >= MAIL_LIMIT) {
@@ -492,15 +532,8 @@ export class Runtime implements MailHost {
     // Считаем до доставки: несколько писем сразу не обойдут предел. Недоставленное в счёт не идёт.
     mailed.sent++;
     try {
-      const at = new Date();
-      const stops = this.stops.get(from);
-      const live = await this.openForMail(to, () => {
-        if (this.stops.get(from) !== stops || this.live.get(from)?.interrupted || sender.archived) throw new Error('the user stopped this chat');
-      });
-      const id = randomUUID();
-      live.letters.set(id, from);
-      this.hand(live, chat, { kind: 'user', text, peer: this.peer(sender, chat) }, letter(this.mailChat(sender), text, at), [], id);
-      this.store.append(from, { kind: 'assistant', text, peer: this.peer(chat, sender) });
+      await this.passMail(to, { kind: 'user', text, peer: this.peer(sender, chat) }, (during) => letter(this.mailChat(sender), text, at, during ? 'during' : 'free'), check, { from, at, text });
+      sent();
     } catch (err) {
       mailed.sent--;
       throw err;
@@ -508,23 +541,85 @@ export class Runtime implements MailHost {
   }
 
   /**
+   * Агенты пишут друг другу сразу: занятый читает письмо на ближайшем шаге работы, даже если человек выбрал в чате очередь.
+   * Свободный или не принявший письмо агент получает его своим ходом. asked — письмо, на которое ждут ответа.
+   */
+  private async passMail(to: string, entry: Extract<Entry, { kind: 'user' }>, text: (during: boolean) => string, check?: () => void, asked?: Letter): Promise<void> {
+    const id = asked && randomUUID();
+    let live = await this.openForMail(to, check);
+    const target = live.turn && !live.interrupted && this.engineOf(this.chat(to)).canSteer ? live.session.steerTarget : undefined;
+    if (target !== undefined && live.session.steer) {
+      const stops = this.stops.get(to);
+      const waiting = asked && { ...asked, during: true, unread: true };
+      if (id && waiting) {
+        live.letters.set(id, waiting);
+        this.moving.add(waiting);
+      }
+      const taken = await live.session.steer(target, text(true), []).catch(() => false);
+      if (waiting) this.moving.delete(waiting);
+      const stopped = this.stops.get(to) !== stops;
+      // Ход мог закончиться раньше, чем движок подтвердил письмо. Ответ тогда дошёл, а на вопрос отвечать в нём уже некому.
+      if (taken && (live.turn || (!stopped && !asked))) {
+        live.joined = live.turn;
+        this.store.append(to, { ...entry, delivery: 'steer' });
+        return;
+      }
+      if (id) live.letters.delete(id);
+      // Пока спрашивали движок, получателя остановили. Новый ход запускать нельзя.
+      if (stopped) throw new Error('the user has just stopped that chat');
+      if (this.chat(to).archived) throw new HttpError(409, 'chatArchived');
+      live = await this.openForMail(to, check);
+    }
+    if (id) live.letters.set(id, asked);
+    this.hand(live, this.chat(to), entry, text(false), [], id);
+  }
+
+  /**
    * Вернуть отправителю ответ. На ответ ответа не ждём, поэтому обмен заканчивается сам.
    * В чатах видно только то, что письмо или ответ ушли и пришли: если ответа не будет, не говорим никому.
    */
-  private async mailReply(to: string, from: string, answer: { text: string; seqs: number[] }): Promise<void> {
+  private async mailReply(asked: Letter, from: string, answer: { text: string; seqs: number[] }): Promise<void> {
     if (this.stopping || !this.mailOn) return;
-    const at = new Date();
+    const [to, at] = [asked.from, new Date()];
     const [chat, sender] = [this.store.get(to), this.store.get(from)];
     if (!chat || chat.archived || !sender) return;
     try {
       const who = this.mailChat(sender);
-      const live = await this.openForMail(to);
-      this.hand(live, chat, { kind: 'user', text: answer.text, peer: { ...this.peer(sender, chat), reply: true } }, reply(who, answer.text, at));
+      await this.passMail(to, { kind: 'user', text: answer.text, peer: { ...this.peer(sender, chat), reply: true } }, () => reply(who, answer.text, at));
       // Человек в чате ответившего видит, что ушло и кому.
       this.store.append(from, { kind: 'replied', seqs: answer.seqs, peer: this.peer(chat, sender) });
     } catch (err) {
       console.error(`[mail] reply not delivered: ${inLang(errorTexts(err), 'en')}`);
     }
+  }
+
+  /**
+   * Работа закончена. Письма, на которые агент так и не ответил, придут ему ещё раз, и ответ вернёт сервер.
+   * За один ход — письма одного чата: на остальные агент ещё может ответить сам. Возвращает, есть ли у агента снова работа.
+   */
+  private askAgain(live: Live): boolean {
+    if (live.closing || live.interrupted || !this.mailOn) return false;
+    let asked: Letter | undefined;
+    for (const [id, l] of live.letters) {
+      if (!l.during || this.moving.has(l) || (asked && l.from !== asked.from)) continue;
+      live.letters.delete(id);
+      const from = this.store.get(l.from);
+      if (l.cancelled || !from || from.archived) continue;
+      if (asked) asked.text += `\n\n${l.text}`;
+      else asked = { from: l.from, at: l.at, text: l.text };
+    }
+    if (!asked) return false;
+    const id = randomUUID();
+    live.letters.set(id, asked);
+    live.session.send(letter(this.mailChat(this.chat(asked.from)), asked.text, asked.at, 'again'), [], id);
+    return true;
+  }
+
+  /** «Стоп» в чате отменяет ответы, которых он ждёт. Когда человек пишет в него снова, они опять нужны. */
+  private cancelLetters(from: string, cancelled: boolean): void {
+    // Сессия ответившего могла закончиться раньше, чем дошёл его ответ.
+    const letters = [...this.live.values()].flatMap((other) => [...other.letters.values()]);
+    for (const l of [...letters, ...this.moving]) if (l.from === from) l.cancelled = cancelled;
   }
 
   async interrupt(chatId: string): Promise<boolean> {
@@ -539,7 +634,7 @@ export class Runtime implements MailHost {
     live.interrupted = true;
     this.stops.set(chatId, (this.stops.get(chatId) ?? 0) + 1);
     // Ответы, которых ждал остановленный агент, снова запустили бы его.
-    for (const other of this.live.values()) for (const [id, from] of other.letters) if (from === chatId) other.letters.delete(id);
+    this.cancelLetters(chatId, true);
     // Остановленный на письма уже не ответит.
     live.letters.clear();
     await live.session.interrupt();
@@ -897,9 +992,15 @@ export class Runtime implements MailHost {
       messageRead: () => {
         live.said = [];
       },
+      steerRead: () => {
+        const letters = [...live.letters.values()].filter((l) => l.unread);
+        if (letters.length && chat.asks) live.question = true;
+        for (const l of letters) l.unread = false;
+      },
       turnDropped: () => {
         if (this.live.get(chatId) !== live || live.closing) return;
-        live.turn = false;
+        live.turn = this.askAgain(live);
+        if (live.turn) return;
         if (this.store.get(chatId)?.status === 'working') this.store.update(chatId, { status: 'idle' });
         this.armIdle(live);
       },
@@ -914,11 +1015,11 @@ export class Runtime implements MailHost {
         if (this.live.get(chatId) !== live) return;
         const stopped = !!live.interrupted;
         live.interrupted = false;
-        const { steered, said } = live;
-        const last = steered ? said : said.slice(-1);
+        const { steered, joined, question, said } = live;
+        const last = steered || joined ? said : said.slice(-1);
         const answer = last.map((e) => e.text).join('\n\n').trim();
         live.said = [];
-        live.steered = false;
+        live.steered = live.joined = false;
         const ok = r.ok || stopped;
         const prior = this.store.get(chatId)?.costUsd;
         const total = r.totalCostUsd ?? (r.costUsd === undefined ? prior : (prior ?? 0) + r.costUsd);
@@ -936,23 +1037,24 @@ export class Runtime implements MailHost {
           ...(errors ? { errors: errors.map((e) => inLang(e, 'en')) } : {}),
           ...(l10n ? { l10n } : {}),
         });
-        const more = queued || !!live.backlog?.length;
+        const more = queued || !!live.backlog?.length || (!stopped && this.askAgain(live));
         live.turn = more;
+        live.question = false;
         // Вопрос в конце ответа на письмо обращён к агенту, если человек в разговор не вступал. Его самого ждёт тот, что был до письма.
         const { asks, asked: open } = this.store.get(chatId) ?? {};
-        const question = r.messageId && !steered ? { asks: !!open } : { asked: asks };
+        const waits = r.messageId && !steered ? !!open : !!asks || !!question;
         // Фоновая субсессия могла спросить разрешение: её запрос переживает конец хода.
         const rest = !ok ? 'error' : this.pendingFor(chatId).length ? 'waiting' : 'idle';
-        this.store.update(chatId, { status: more ? 'working' : rest, unread: !more, costUsd: total, ...question });
+        this.store.update(chatId, { status: more ? 'working' : rest, unread: !more, costUsd: total, asks: waits, asked: waits });
         if (!more && !live.closing) this.armIdle(live);
         if (!live.closing && live.backlog?.length) {
           const next = live.backlog.shift()!;
           live.session.send(next.text, next.images, next.messageId);
         }
-        const asker = r.messageId && live.letters.get(r.messageId);
-        if (!asker) return;
+        const asked = r.messageId && live.letters.get(r.messageId);
+        if (!asked) return;
         live.letters.delete(r.messageId!);
-        if (!stopped && r.ok && answer) void this.mailReply(asker, chatId, { text: answer, seqs: last.map((e) => e.seq) });
+        if (!asked.cancelled && !stopped && r.ok && answer) void this.mailReply(asked, chatId, { text: answer, seqs: last.map((e) => e.seq) });
       },
       context: (summary) => {
         if (this.store.get(chatId)) this.store.update(chatId, { context: summary });

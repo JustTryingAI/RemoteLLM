@@ -151,6 +151,7 @@ class CodexSession implements EngineSession {
     if (!item.clientId) return;
     const own = this.sent.get(item.clientId);
     if (own === 'message') this.opts.events.messageRead?.();
+    if (own === 'steer') this.opts.events.steerRead?.();
     if (this.sent.delete(item.clientId)) return;
     const text = (item.content ?? []).flatMap((part) => (part.type === 'text' && part.text ? [part.text] : [])).join('\n');
     if (!text) return;
