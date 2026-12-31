@@ -134,6 +134,12 @@ export function createApi(
     return items.map(h => ({ ...h, ...off, cwd, description: project.hookDescriptions?.[h.hash] }));
   }
 
+  /** Какую порцию ленты просят. limit 0 — вся лента после after, как раньше (старые версии приложения). */
+  const pageOf = (url: URL) => {
+    const num = (name: string) => Math.max(0, Math.floor(Number(url.searchParams.get(name)) || 0));
+    return { after: num('after'), before: num('before') || undefined, limit: Math.min(num('limit'), MAX_PAGE) };
+  };
+
   const routes: Route[] = [
     // Устройства: список виден всем подключённым, любое может отключить другое или выйти само.
     { method: 'GET', pattern: /^\/api\/devices$/, handler: ({ who }) => devices.list(who) },
@@ -297,17 +303,35 @@ export function createApi(
       pattern: /^\/api\/chats\/([\w-]+)\/entries$/,
       handler: ({ params, url }) => {
         runtime.chat(params[0]);
-        const num = (name: string) => Math.max(0, Math.floor(Number(url.searchParams.get(name)) || 0));
-        const after = num('after');
-        const limit = Math.min(num('limit'), MAX_PAGE);
-        // Без limit — вся лента после after, как раньше (старые версии приложения).
-        if (!limit) return store.entries(params[0], after);
+        const page = pageOf(url);
+        if (!page.limit) return store.entries(params[0], page.after);
         // before — догрузка ранних записей. Последняя порция всегда включает ожидающие запросы разрешения.
-        const before = num('before');
-        return before
-          ? store.page(params[0], { after, before, limit })
-          : store.page(params[0], { after, limit, keep: runtime.pendingFor(params[0]) });
+        return store.page(params[0], page.before ? page : { ...page, keep: runtime.pendingFor(params[0]) });
       },
+    },
+    // Субагенты чата: список, лента, сообщение и остановка.
+    { method: 'GET', pattern: /^\/api\/chats\/([\w-]+)\/subagents$/, handler: ({ params }) => runtime.subagents(params[0]) },
+    {
+      method: 'POST', pattern: /^\/api\/chats\/([\w-]+)\/subagents\/seen$/,
+      handler: ({ params }) => (runtime.subagentsSeen(params[0]), { ok: true }),
+    },
+    {
+      method: 'GET', pattern: /^\/api\/chats\/([\w-]+)\/subagents\/([\w-]+)\/entries$/,
+      handler: ({ params, url }) => {
+        const page = pageOf(url);
+        return runtime.subagentPage(params[0], params[1], { ...page, limit: page.limit || MAX_PAGE });
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/chats\/([\w-]+)\/subagents\/([\w-]+)\/messages$/, status: 202,
+      handler: async ({ req, params, body }) => {
+        await runtime.tellSubagent(params[0], params[1], reqString(obj(body).text, 'text', MAX_TEXT), requestLang(req));
+        return { ok: true };
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/chats\/([\w-]+)\/subagents\/([\w-]+)\/stop$/,
+      handler: async ({ params }) => (await runtime.stopSubagent(params[0], params[1]), { ok: true }),
     },
     {
       method: 'POST',

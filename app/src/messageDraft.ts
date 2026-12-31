@@ -1,3 +1,4 @@
+import type { RefObject } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 const key = (id: string) => 'remotellm.draft.' + id;
@@ -12,6 +13,28 @@ function save(id: string, value: string) {
 type Pending = { sent: string; next: string; finish?: (text: string) => void };
 const pending = new Map<string, Pending>();
 const combined = (p: Pending) => [p.sent, p.next].filter(Boolean).join('\n');
+
+/** Поле растёт до 5 строк, дальше — свой скролл. */
+export function useGrowingField(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === el.clientWidth) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+}
 
 export function useMessageDraft(id = 'new') {
   const ref = useRef<HTMLTextAreaElement>(null);

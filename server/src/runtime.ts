@@ -25,7 +25,8 @@ import { errorTexts, HttpError, LocalizedError } from './errors.js';
 import { dropL10n, inLang, l10nOf, LANGS, localized, mergeL10n, t, textsOf, type L10n, type Lang, type Texts } from './i18n/index.js';
 import { readImageFile, readViewedImage, sniffImage, type ImageFile, type Media } from './media.js';
 import { engineCwd, refreshProjects, registerDirSource } from './projects.js';
-import { errorEntry, notice, openQuestion, type Chat, type Entry, type ImageScope, type Peer, type Store } from './store.js';
+import { errorEntry, notice, openQuestion, type Chat, type Entry, type ImageScope, type PageQuery, type Peer, type Store, type StoredEntry } from './store.js';
+import { subagentFeed, type Subagent } from './subagents.js';
 
 export type { ModelView, OutgoingImage } from './engine.js';
 
@@ -77,7 +78,8 @@ export type AgentInfo = {
 export type ServerEvent =
   | ({ type: 'toolSettings' } & ReturnType<Store['toolSettings']>)
   | { type: 'delta'; chatId: string; text: string; startedAfterSeq?: number }
-  | { type: 'activity'; chatId: string; status: string | null };
+  | { type: 'activity'; chatId: string; status: string | null }
+  | { type: 'subagent'; chatId: string; subagent: Subagent };
 
 /** Открытая сессия движка для одного чата. */
 type Live = {
@@ -106,7 +108,12 @@ type Live = {
   steered?: boolean;
   /** Во время работы сменили то, что агент узнаёт только при запуске сессии (переписка, окно автосжатия). */
   restart?: boolean;
+  /** Субагенты, которых остановил человек. */
+  stopped: Set<string>;
 };
+
+/** Сообщение человека субагенту: его передаёт агент чата. */
+type Relay = { relay: string; id: string; title: string };
 
 type Pending = {
   chatId: string;
@@ -344,11 +351,14 @@ export class Runtime implements MailHost {
     return work;
   }
 
-  private async deliver(chatId: string, text: string, images: OutgoingImage[], target: string | undefined, lang: Lang, sending?: Sending): Promise<void> {
+  private async deliver(chatId: string, text: string, images: OutgoingImage[], target: string | undefined, lang: Lang, sending?: Sending, relay?: Relay): Promise<void> {
     const written = sending && sending.waitedMs >= LATE_MS ? new Date(Date.now() - sending.waitedMs) : undefined;
-    const mark = { ...(sending ? { sendId: sending.id } : {}), ...(written ? { sentAt: written.toISOString() } : {}) };
+    const mark = {
+      ...(sending ? { sendId: sending.id } : {}), ...(written ? { sentAt: written.toISOString() } : {}),
+      ...(relay ? { to: { id: relay.id, title: relay.title } } : {}),
+    };
     // Команду вроде /compact строка о времени испортила бы.
-    const words = written && !text.startsWith('/') ? `${text}\n\n[RemoteLLM] The user wrote this message at ${clock(written)}. There was no connection, it was delivered at ${clock(new Date())}.`.trim() : text;
+    let words = written && !text.startsWith('/') ? `${text}\n\n[RemoteLLM] The user wrote this message at ${clock(written)}. There was no connection, it was delivered at ${clock(new Date())}.`.trim() : text;
     const chat = this.chat(chatId);
     if (chat.archived) throw new HttpError(409, 'chatArchived');
     // Человек снова в разговоре: счёт писем его агента начинается заново.
@@ -365,6 +375,7 @@ export class Runtime implements MailHost {
         throw new HttpError(409, 'turnChanged');
       }
       const saved = images.map((img) => this.media.save(img.data, img.type));
+      if (relay) words = live.session.relay!({ ...relay, text });
       const accepted = await live.session.steer(target, words, images);
       if (!accepted) throw new HttpError(409, 'turnUnavailable');
       live.steered = true;
@@ -373,6 +384,7 @@ export class Runtime implements MailHost {
       return;
     }
     live = await this.open(chatId);
+    if (relay) words = live.session.relay!({ ...relay, text });
     const ids = images.map((img) => this.media.save(img.data, img.type));
     this.hand(live, chat, { kind: 'user', text, ...mark, ...(ids.length ? { images: ids } : {}) }, words, images);
     if (isDefaultTitle(chat.title)) {
@@ -381,6 +393,146 @@ export class Runtime implements MailHost {
       if (oneLine(text)) void this.nameChat(live.session, chatId, title, text);
     }
     this.store.update(chatId, { unread: false }, true);
+  }
+
+  // --- Субагенты ---------------------------------------------------------------
+
+  /** Ленты, которые сейчас читаются у движка: новые записи встают после них. */
+  private readonly loading = new Map<string, Promise<void>>();
+
+  subagents(chatId: string): Subagent[] {
+    const chat = this.chat(chatId);
+    const list = this.store.subagents.list(chatId) ?? this.store.subagents.init(chatId, this.earlierSubagents(chat));
+    // Процесс агента завершился, а с ним и его субагенты: сервер перезапустили или он упал.
+    if (!this.live.has(chatId)) for (const s of list) if (s.status === 'running') this.subagentChanged(chat, { id: s.id, status: 'stopped' });
+    return list;
+  }
+
+  private subagent(chatId: string, id: string): Subagent {
+    const found = this.subagents(chatId).find((s) => s.id === id);
+    if (!found) throw new HttpError(404, 'subagentNotFound');
+    return found;
+  }
+
+  /** Субагенты, которые работали до того, как сервер начал вести ленты: их id остались в ленте чата. */
+  private earlierSubagents(chat: Chat): Subagent[] {
+    if (!this.engineOf(chat).loadSubagent) return [];
+    const calls = new Map<string, Extract<StoredEntry, { kind: 'tool_use' }>>();
+    const found = new Map<string, Subagent>();
+    for (const e of this.store.entries(chat.id)) {
+      if (e.kind === 'tool_use' && (e.name === 'Agent' || e.name === 'Task')) calls.set(e.toolUseId, e);
+      const id = e.kind === 'tool_result' && !e.isError && /\bagentId: ([\w-]{1,100})/.exec(e.preview)?.[1];
+      const call = id && calls.get(e.toolUseId);
+      if (call) found.set(id, { id, title: call.summary, toolUseId: call.toolUseId, status: 'done', startedAt: call.at, old: true });
+    }
+    return [...found.values()];
+  }
+
+  /** Прочитать у движка ленту, которой у нас ещё нет. */
+  private loadSubagent(chat: Chat, sub: Subagent): Promise<void> {
+    const feed = subagentFeed(chat.id, sub.id);
+    let work = this.loading.get(feed);
+    if (work) return work;
+    work = (async () => {
+      const cwd = engineCwd(this.project(chat.projectId), this.engineOf(chat).id);
+      const entries = await this.engineOf(chat).loadSubagent?.(cwd, chat.sessionId, sub.id);
+      if (!entries) throw new HttpError(404, 'subagentLost');
+      // Время записей движок не сообщает, и приложение его не покажет.
+      for (const e of entries) this.store.subagents.append(chat.id, sub.id, this.fromChat(chat, e), '');
+      this.putSubagent(chat.id, { ...this.subagent(chat.id, sub.id), old: undefined });
+    })().finally(() => this.loading.delete(feed));
+    this.loading.set(feed, work);
+    return work;
+  }
+
+  /** В ленте субагента слова user говорит агент чата, а не человек: показываем их как письмо от него. */
+  private fromChat(chat: Chat, entry: Entry): Entry {
+    return entry.kind === 'user' && !entry.relay ? { ...entry, peer: { chatId: chat.id, title: chat.title, agent: this.engineOf(chat).agentName } } : entry;
+  }
+
+  private putSubagent(chatId: string, subagent: Subagent): void {
+    this.store.subagents.put(chatId, subagent);
+    this.emit({ type: 'subagent', chatId, subagent });
+  }
+
+  private subagentEntry(chat: Chat, id: string, entry: Entry): void {
+    const sub = this.subagents(chat.id).find((s) => s.id === id);
+    if (!sub) return;
+    const add = () => void this.store.subagents.append(chat.id, id, this.fromChat(chat, entry));
+    const loading = this.loading.get(subagentFeed(chat.id, id));
+    if (loading) void loading.then(add, add);
+    else add();
+    if (entry.kind === 'tool_use' && sub.status === 'running') {
+      this.putSubagent(chat.id, { ...sub, last: { name: entry.name, summary: entry.summary } });
+    }
+  }
+
+  private subagentChanged(chat: Chat, change: Parameters<SessionEvents['subagent']>[0]): void {
+    const { id, status } = change;
+    const list = this.store.subagents.list(chat.id) ?? this.subagents(chat.id);
+    const known = list.find((s) => s.id === id);
+    const now = new Date().toISOString();
+    if (status === 'running') {
+      if (known?.old) void this.loadSubagent(chat, known).catch(() => undefined);
+      this.putSubagent(chat.id, {
+        id, status, startedAt: now, title: known?.title ?? change.title ?? '', toolUseId: known?.toolUseId ?? change.toolUseId,
+        ...(known?.old ? { old: true } : {}),
+      });
+      if (!known && change.task) this.subagentEntry(chat, id, { kind: 'user', text: change.task });
+      return;
+    }
+    // Команда или другая фоновая задача, либо о конце работы уже сказано.
+    if (known?.status !== 'running') return;
+    const locked = status === 'stopped' && !!this.live.get(chat.id)?.stopped.delete(id);
+    this.putSubagent(chat.id, { ...known, status, endedAt: now, last: undefined, fresh: true, ...(locked ? { locked } : {}) });
+    this.subagentEntry(chat, id, status === 'stopped' && !locked ? notice('subagentEnded') : {
+      kind: 'result', ok: status !== 'failed', ...(locked ? { stopped: true } : {}), subtype: status,
+      durationMs: change.durationMs ?? Date.parse(now) - Date.parse(known.startedAt), numTurns: change.steps ?? 0,
+    });
+  }
+
+  async subagentPage(chatId: string, id: string, query: PageQuery): Promise<StoredEntry[]> {
+    const sub = this.subagent(chatId, id);
+    if (sub.old) await this.loadSubagent(this.chat(chatId), sub);
+    return this.store.subagents.page(chatId, id, query);
+  }
+
+  /** Человек открыл список: о закончивших он теперь знает. */
+  subagentsSeen(chatId: string): void {
+    for (const s of this.subagents(chatId)) if (s.fresh) this.putSubagent(chatId, { ...s, fresh: undefined });
+  }
+
+  /** Написать субагенту. Передаёт сообщение агент чата; если он занят, прочитает его после текущего шага. */
+  async tellSubagent(chatId: string, id: string, text: string, lang: Lang = 'en'): Promise<void> {
+    const chat = this.chat(chatId);
+    const { title, locked } = this.subagent(chatId, id);
+    if (locked) throw new HttpError(409, 'subagentLocked');
+    if (!this.engineOf(chat).loadSubagent) throw new HttpError(409, 'subagentUnsupported');
+    const relay: Relay = { relay: randomUUID(), id, title };
+    const live = this.live.get(chatId);
+    const busy = chat.status === 'working' || chat.status === 'waiting';
+    const target = busy && live && !live.closing && !live.interrupted ? live.session.steerTarget : undefined;
+    const send = (steer?: string) => this.deliver(chatId, text, [], steer, lang, undefined, relay);
+    // Ход мог закончиться, пока сообщение шло: тогда оно начнёт новый.
+    await send(target).catch((err) => {
+      if (target && err instanceof HttpError && err.status === 409) return send();
+      throw err;
+    });
+    this.subagentEntry(chat, id, { kind: 'user', text, relay: relay.relay });
+  }
+
+  async stopSubagent(chatId: string, id: string): Promise<void> {
+    const live = this.live.get(chatId);
+    if (this.subagent(chatId, id).status !== 'running' || !live || live.closing || !live.session.stopSubagent) {
+      throw new HttpError(409, 'subagentNotRunning');
+    }
+    live.stopped.add(id);
+    try {
+      await live.session.stopSubagent(id);
+    } catch (err) {
+      live.stopped.delete(id);
+      throw err;
+    }
   }
 
   /** Живая сессия чата: прежняя, а если её нет — новая. */
@@ -867,7 +1019,9 @@ export class Runtime implements MailHost {
     if (chat.fullAuto && !engine.canFullAuto) throw new HttpError(409, 'chooseRegularMode');
     if (chat.fullAccess && (!chat.fullAuto || !engine.canFullAccess)) throw new HttpError(409, 'recheckAccessMode');
     const chatId = chat.id;
-    const live = { closing: false, turn: false, background: 0, letters: new Map(), said: [] } as unknown as Live;
+    // Сервер мог упасть вместе с субагентами: пока процесса нет, видно, что они уже не работают.
+    if (this.store.subagents.list(chatId)) this.subagents(chatId);
+    const live = { closing: false, turn: false, background: 0, letters: new Map(), said: [], stopped: new Set() } as unknown as Live;
 
     // seq задаёт порядок записи в журнал, ответ начинается раньше, при первой дельте.
     let startedAfterSeq: number | undefined;
@@ -925,6 +1079,9 @@ export class Runtime implements MailHost {
         this.store.update(chatId, {}); // приложение показывает фоновую работу
         if (!live.turn) this.armIdle(live);
       },
+      subagent: (change) => this.subagentChanged(chat, change),
+      subagentEntry: (id, entry) => this.subagentEntry(chat, id, entry),
+      relayed: (id, relay, ok) => this.subagentEntry(chat, id, { kind: 'relayed', relay, ok }),
       turnEnd: (r, queued) => {
         startedAfterSeq = undefined;
         if (this.live.get(chatId) !== live) return;
@@ -1007,6 +1164,7 @@ export class Runtime implements MailHost {
     if (this.live.get(chatId) !== live) return;
     this.live.delete(chatId);
     if (!this.store.get(chatId)) return;
+    if (this.store.subagents.list(chatId)) this.subagents(chatId); // его субагенты остановились вместе с ним
     if (this.store.get(chatId)?.nextSettings) {
       this.store.update(chatId, { nextSettings: undefined });
       this.store.append(chatId, notice('sessionClosedSettings'));
@@ -1046,6 +1204,7 @@ export class Runtime implements MailHost {
       const questions = request.questions?.length ? request.questions : undefined;
       this.pending.set(requestId, { chatId, resolve, ...(questions ? { questions: questions.map((q) => q.question) } : {}) });
       const always = request.always && !questions ? request.always : undefined;
+      const asker = request.subagentId ? this.subagents(chatId).find((s) => s.id === request.subagentId) : undefined;
       const l10n = l10nOf({
         title: request.title, detail: request.detail, 'always.rule': always?.rule, 'always.scope': always?.scope,
       });
@@ -1058,6 +1217,7 @@ export class Runtime implements MailHost {
         canAlways: !!always,
         ...(always ? { always: { rule: inLang(always.rule, 'en'), scope: inLang(always.scope, 'en') } } : {}),
         ...(request.toolUseId ? { toolUseId: request.toolUseId } : {}),
+        ...(asker ? { subagent: { id: asker.id, title: asker.title } } : {}),
         ...(questions ? { questions } : {}),
         ...(l10n ? { l10n } : {}),
       });

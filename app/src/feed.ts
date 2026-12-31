@@ -16,7 +16,8 @@ export type Action = {
 export type FeedItem =
   /** file — путь к картинке из вызова инструмента (для заголовка просмотра и имени при сохранении). */
   | { type: 'toolImages'; entry: E<'tool_result'>; generated: boolean; file?: string }
-  | { type: 'user'; entry: E<'user'> }
+  /** relayed — передано ли сообщение субагенту; undefined — ещё передаётся. */
+  | { type: 'user'; entry: E<'user'>; relayed?: boolean }
   | { type: 'assistant'; entry: E<'assistant'> }
   | { type: 'actions'; key: number; actions: Action[] }
   | { type: 'result'; entry: E<'result'> }
@@ -152,6 +153,9 @@ export function buildFeed(entries: StoredEntry[], previews?: boolean): FeedItem[
       case 'replied':
         // Самой записи в ленте нет: ушедшие ответы становятся письмами собеседнику.
         for (const item of out) if (item.type === 'assistant' && e.seqs.includes(item.entry.seq)) item.entry = { ...item.entry, peer: e.peer };
+        break;
+      case 'relayed':
+        for (const item of out) if (item.type === 'user' && item.entry.relay === e.relay) item.relayed = e.ok;
         break;
       case 'result':
         group = null;

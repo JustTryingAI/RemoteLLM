@@ -10,6 +10,7 @@
 import type { L10n, Text } from './i18n/index.js';
 import type { ImageType } from './media.js';
 import type { Entry } from './store.js';
+import type { SubagentStatus } from './subagents.js';
 
 /**
  * Режим разрешений. Названия общие для всех движков — так их показывает телефон;
@@ -89,6 +90,8 @@ export type PermissionAsk = {
   always?: { rule: Text; scope: Text };
   /** Вызов инструмента, о котором запрос: тот же toolUseId, что в записи tool_use. */
   toolUseId?: string;
+  /** id субагента, если спрашивает он. */
+  subagentId?: string;
   /**
    * Агент не просит разрешения, а спрашивает. Тогда «разрешить» значит ответить:
    * ответы придут в PermissionReply.answers, «запретить» — не отвечать.
@@ -163,6 +166,17 @@ export interface SessionEvents {
   turnDropped(): void;
   /** Сколько фоновых задач (субсессий, команд) сейчас идёт. Пока они есть, сессию не закрываем по простою. */
   background(count: number): void;
+  /**
+   * Субагент начал работу (снова, если его продолжили) или закончил. title и toolUseId нужны при запуске,
+   * task — задание, с которым его запустили, steps и durationMs — итог работы.
+   */
+  subagent(change: {
+    id: string; status: SubagentStatus; title?: string; toolUseId?: string; task?: string; steps?: number; durationMs?: number;
+  }): void;
+  /** Запись в ленту субагента. Запись user — слова агента чата: он пишет субагенту сам. */
+  subagentEntry(id: string, entry: Entry): void;
+  /** Что стало с сообщением человека для субагента (EngineSession.relay). */
+  relayed(id: string, relay: string, ok: boolean): void;
   /** Заполненность контекста после хода (необязательно). */
   context(summary: ContextSummary | undefined): void;
   /** Строка из stderr движка — для журнала сервера. */
@@ -232,6 +246,13 @@ export interface EngineSession {
   title?(text: string): Promise<string | undefined>;
   /** Подробная заполненность контекста (необязательно). */
   contextUsage?(): Promise<ContextDetail>;
+  /**
+   * Сообщение человека субагенту передаёт агент чата. Возвращает текст, который обёртка отправит агенту
+   * обычным сообщением; чем кончилось, движок скажет через relayed. Нет метода — писать субагентам нельзя.
+   */
+  relay?(message: { relay: string; id: string; title: string; text: string }): string;
+  /** Остановить одного субагента; конец его работы придёт через subagent. */
+  stopSubagent?(id: string): Promise<void>;
   /**
    * Закрыть сессию: graceMs — сколько дать на аккуратный выход, 0 — сразу.
    * История на диске остаётся, её продолжит следующий start с resume: true.
@@ -329,6 +350,8 @@ export interface Engine {
   listSessions?(cwd: string): Promise<SessionSummary[]>;
   /** История сессии для импорта: заголовок и записи ленты; null — нет такой сессии. */
   loadSession?(cwd: string, sessionId: string, limit: number): Promise<{ title: Text; entries: Entry[] } | null>;
+  /** Лента субагента, который работал раньше: у таких обёртка знает только id. null — записи не сохранились. */
+  loadSubagent?(cwd: string, sessionId: string, id: string): Promise<Entry[] | null>;
   /**
    * Папки, где этим движком уже работали на компьютере, — для автопоиска проектов
    * (autoProjectRoots). at — когда последний раз, мс. Необязательно.

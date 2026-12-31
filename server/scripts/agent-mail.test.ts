@@ -10,6 +10,7 @@ import { mailAccess, MAIL_LIMIT } from '../src/agentMail.js';
 import { loadConfig } from '../src/config.js';
 import type { SessionOptions, TurnResult } from '../src/engine.js';
 import { ClaudeSession } from '../src/engines/claude/index.js';
+import { Letters } from '../src/engines/claude/letters.js';
 import { CodexEngine } from '../src/engines/codex/index.js';
 import { ENGINES } from '../src/engines/index.js';
 import { createApi } from '../src/http.js';
@@ -641,7 +642,7 @@ function claude() {
   const sdk = sdkQueue();
   const session = Object.assign(Object.create(ClaudeSession.prototype), {
     opts: { events: { started() {}, turnStart() {}, turnDropped() {}, turnEnd: (r: TurnResult, more: boolean) => { ends.push(r.messageId); queued.push(more); }, context() {}, log() {} } },
-    costBefore: 0, inTurn: false, acted: false, unanswered: false, queue: [], steers: [],
+    costBefore: 0, inTurn: false, acted: false, unanswered: false, queue: [], letters: new Letters(), steers: [],
     input: { push: (m: { uuid: string; message: { content: string } }) => { pushed.push(m.message.content); sdk.push(m); }, close() {} },
     q: { getContextUsage: () => Promise.reject(new Error('no process')) },
   }) as ClaudeSession;
@@ -661,7 +662,7 @@ async function letterToClaude(t: TestContext, script: (step: { init(woken?: bool
   const engine = s.runtime.engine(s.config.engine) as unknown as { start(opts: SessionOptions): object };
   const start = engine.start.bind(engine);
   engine.start = (opts) => opts.chatId !== b ? start(opts) : (session = Object.assign(Object.create(ClaudeSession.prototype), {
-    opts, costBefore: 0, inTurn: false, acted: false, unanswered: false, steerTarget: 'first', queue: [], steers: [],
+    opts, costBefore: 0, inTurn: false, acted: false, unanswered: false, steerTarget: 'first', queue: [], letters: new Letters(), steers: [],
     done: new Promise<void>(() => {}), close() {}, input: { push: sdk.push, close() {} },
     q: { getContextUsage: () => Promise.reject(new Error('no process')) },
   }));

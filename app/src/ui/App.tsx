@@ -41,8 +41,10 @@ export function App() {
       />
       <div class="detail">
         {route.name === 'chat' && (
-          <ChatScreen key={route.id} id={route.id} listHidden={collapsed} toggleList={() => setHideList(value => !value)} />
+          <ChatScreen key={route.id} id={route.id} covered={!!route.subagent} listHidden={collapsed} toggleList={() => setHideList(value => !value)} />
         )}
+        {/* Чат под лентой субагента остаётся на месте: «Назад» вернёт туда же, где его оставили. */}
+        {route.name === 'chat' && route.subagent && <ChatScreen key={`${route.id}/${route.subagent}`} id={route.id} subagentId={route.subagent} />}
         {route.name === 'new' && <NewChatScreen key={`${agent.id}:${route.projectId ?? ''}`} projectId={route.projectId} />}
         {route.name === 'import' && <ImportScreen projectId={route.projectId} />}
         {route.name === 'archive' && <ArchiveScreen />}

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AskQuestion, ContextSummary, EffortLevel, PermissionMode } from './engine.js';
 import { errorTexts } from './errors.js';
 import { dropL10n, l10nOf, localized, mergeL10n, t, texts, textsOf, type Key, type L10n, type Params } from './i18n/index.js';
+import { Subagents } from './subagents.js';
 
 /** idle — ждёт тебя, working — агент работает, waiting — нужен ответ на запрос разрешения. */
 export type ChatStatus = 'idle' | 'working' | 'waiting' | 'error';
@@ -92,7 +93,12 @@ export type Peer = { chatId: string; title: string; agent: string; project?: str
 type EntryBody =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   /** sendId — номер отправки у клиента: повтор с ним не станет вторым сообщением. sentAt — когда написано, если связь пропадала и сообщение пришло позже. */
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string;
+      /** Сообщение для субагента: передаёт его агент этого чата. */
+      to?: { id: string; title: string };
+      /** То же сообщение в ленте субагента. Дошло ли оно, скажет запись relayed с этим номером. */
+      relay?: string }
+  | { kind: 'relayed'; relay: string; ok: boolean }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
@@ -107,6 +113,8 @@ type EntryBody =
       always?: { rule: string; scope: string };
       /** Вызов инструмента, о котором запрос (toolUseId записи tool_use). В старых записях нет. */
       toolUseId?: string;
+      /** Спрашивает субагент, а не сам агент чата. */
+      subagent?: { id: string; title: string };
       /** Это не разрешение, а вопросы агента с вариантами ответа. */
       questions?: AskQuestion[];
     }
@@ -194,6 +202,7 @@ export class Store {
   private readonly steerProjects = new Set<string>();
   private readonly chatsFile: string;
   private readonly entriesDir: string;
+  readonly subagents: Subagents;
 
   constructor(dataDir: string, private readonly listeners: Listeners) {
     this.toolsFile = path.join(dataDir, 'tool-settings.json');
@@ -211,6 +220,7 @@ export class Store {
     this.chatsFile = path.join(dataDir, 'chats.json');
     this.entriesDir = path.join(dataDir, 'entries');
     mkdirSync(this.entriesDir, { recursive: true });
+    this.subagents = new Subagents(path.join(dataDir, 'subagents'), listeners.onEntry);
     if (existsSync(this.chatsFile)) {
       const list = JSON.parse(readFileSync(this.chatsFile, 'utf8')) as Chat[];
       // В старых данных выбор делался по чатам. При разногласиях оставляем очередь.
@@ -370,43 +380,11 @@ export class Store {
   }
 
   entries(chatId: string, afterSeq = 0): StoredEntry[] {
-    const file = this.entriesFile(chatId);
-    if (!existsSync(file)) return [];
-    const out: StoredEntry[] = [];
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      const entry = JSON.parse(line) as StoredEntry;
-      if (entry.seq > afterSeq) out.push(entry);
-    }
-    return out;
+    return readEntries(this.entriesFile(chatId), afterSeq);
   }
 
-  /**
-   * Порция ленты с конца: последние limit записей с seq в (after, before). Файл идёт по seq,
-   * поэтому разбираем его с хвоста и останавливаемся, как только набрали нужное.
-   * Окно расширяется назад, пока в него не попадут все записи-запросы из keep:
-   * карточка ожидающего разрешения должна найтись, даже если запрос был давно.
-   */
-  page(chatId: string, { after = 0, before = Infinity, limit, keep = [] }: {
-    after?: number;
-    before?: number;
-    limit: number;
-    keep?: readonly string[];
-  }): StoredEntry[] {
-    const file = this.entriesFile(chatId);
-    if (!existsSync(file)) return [];
-    const lines = readFileSync(file, 'utf8').split('\n');
-    const missing = new Set(keep);
-    const out: StoredEntry[] = [];
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (!lines[i].trim()) continue;
-      const entry = JSON.parse(lines[i]) as StoredEntry;
-      if (entry.seq >= before) continue;
-      if (entry.seq <= after || (out.length >= limit && !missing.size)) break;
-      out.push(entry);
-      if (entry.kind === 'permission') missing.delete(entry.requestId);
-    }
-    return out.reverse();
+  page(chatId: string, query: PageQuery): StoredEntry[] {
+    return readPage(this.entriesFile(chatId), query);
   }
 
   private entriesFile(chatId: string): string {
@@ -418,7 +396,42 @@ export class Store {
   }
 }
 
-function writeAtomic(file: string, json: string): void {
+export function readEntries(file: string, afterSeq = 0): StoredEntry[] {
+  if (!existsSync(file)) return [];
+  const out: StoredEntry[] = [];
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    const entry = JSON.parse(line) as StoredEntry;
+    if (entry.seq > afterSeq) out.push(entry);
+  }
+  return out;
+}
+
+export type PageQuery = { after?: number; before?: number; limit: number; keep?: readonly string[] };
+
+/**
+ * Порция ленты с конца: последние limit записей с seq в (after, before). Файл идёт по seq,
+ * поэтому разбираем его с хвоста и останавливаемся, как только набрали нужное.
+ * Окно расширяется назад, пока в него не попадут все записи-запросы из keep:
+ * карточка ожидающего разрешения должна найтись, даже если запрос был давно.
+ */
+export function readPage(file: string, { after = 0, before = Infinity, limit, keep = [] }: PageQuery): StoredEntry[] {
+  if (!existsSync(file)) return [];
+  const lines = readFileSync(file, 'utf8').split('\n');
+  const missing = new Set(keep);
+  const out: StoredEntry[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].trim()) continue;
+    const entry = JSON.parse(lines[i]) as StoredEntry;
+    if (entry.seq >= before) continue;
+    if (entry.seq <= after || (out.length >= limit && !missing.size)) break;
+    out.push(entry);
+    if (entry.kind === 'permission') missing.delete(entry.requestId);
+  }
+  return out.reverse();
+}
+
+export function writeAtomic(file: string, json: string): void {
   const tmp = file + '.tmp';
   try {
     writeFileSync(tmp, json, 'utf8');

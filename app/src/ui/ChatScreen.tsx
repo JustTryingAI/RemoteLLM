@@ -5,7 +5,7 @@ import { ContextDial } from './ContextDial';
 import { CommandSettings } from './CommandSettings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { onMessageKey } from '../messageKeys';
-import { useMessageDraft } from '../messageDraft';
+import { useGrowingField, useMessageDraft } from '../messageDraft';
 import { useAttachments } from '../attachments';
 import { pendingPermissions } from '../feed';
 import { inBackground } from '../chatFilters';
@@ -13,13 +13,14 @@ import { cost } from '../format';
 import { back } from '../router';
 import { resolveFile } from '../files';
 import type { Outgoing } from '../outbox';
-import { actions, arrived, reconnect, useAgent, useApp } from '../store';
+import { actions, arrived, reconnect, subagentFeed, useAgent, useApp } from '../store';
 import type { Chat, ModelInfo } from '../types';
 import { AUTO_MODES, Avatar, Empty, Icon, IconButton, modeInfo, ModeSheet, navigateFromSheet, OfflineBanner, Sheet, StatusBadge, dismissSheet } from './common';
 import { CONTINUE_TEXT, Feed } from './Feed';
 import { AttachButton, AttachmentStrip } from './Images';
 import { ContextSheet, ModelSheet, modelLabel } from './ModelContext';
 import { PermissionCard } from './Permission';
+import { SubagentComposer, SubagentHead, SubagentsBar, SubagentsSheet } from './Subagents';
 import { t } from '../i18n';
 
 // Допуск на округление при масштабировании страницы.
@@ -30,12 +31,15 @@ function ChatMenu({
   onMode,
   onModel,
   onContext,
+  onSubagents,
   onClose,
 }: {
   chat: Chat;
   onMode: () => void;
   onModel: () => void;
   onContext: () => void;
+  /** Нет — в чате ещё не было субагентов. */
+  onSubagents?: () => void;
   onClose: () => void;
 }) {
   const [view, setView] = useState<'menu' | 'rename' | 'about' | 'delivery' | 'hooks' | 'commands' | 'file'>('menu');
@@ -184,6 +188,11 @@ function ChatMenu({
         <button type="button" class="menu__item" onClick={() => { setView('file'); setError(''); }}>
           <Icon name="file" /><span class="menu__text">{t('chatScreen.openFile')}</span><Icon name="chevron" />
         </button>
+        {onSubagents && (
+          <button type="button" class="menu__item" onClick={onSubagents}>
+            <Icon name="agent" /><span class="menu__text">{t('subagents.title')}</span><Icon name="chevron" />
+          </button>
+        )}
         <button type="button" class="menu__item" onClick={onMode}>
           <Icon name="shield" />
           <span class="menu__text">
@@ -322,25 +331,7 @@ function Composer({ chat, offline, returned, onReturned, onSent }: { chat: Chat;
     setText([text.trimEnd(), returned.text].filter(Boolean).join('\n'));
   }, [returned]);
 
-  // Поле растёт до 5 строк, дальше — свой скролл.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fit = () => {
-      el.style.height = 'auto';
-      el.style.height = `${el.scrollHeight}px`;
-    };
-    fit();
-    if (typeof ResizeObserver === 'undefined') return;
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (width === el.clientWidth) return;
-      width = el.clientWidth;
-      fit();
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [text]);
+  useGrowingField(ref, text);
 
   async function send() {
     const value = text.trim();
@@ -458,27 +449,35 @@ function readingPosition(scroller: HTMLElement) {
   return { item, offset: item.getBoundingClientRect().top - top };
 }
 
-export function ChatScreen({ id, listHidden, toggleList }: {
+/** С subagentId — лента субагента этого чата: она открывается поверх него, а прокрутка и загрузка у них общие. */
+export function ChatScreen({ id, subagentId, covered = false, listHidden = false, toggleList }: {
   id: string;
-  listHidden: boolean;
-  toggleList: () => void;
+  subagentId?: string;
+  /** Поверх чата открыта лента субагента. */
+  covered?: boolean;
+  listHidden?: boolean;
+  toggleList?: () => void;
 }) {
+  const feedId = subagentId ? subagentFeed(id, subagentId) : id;
   const chat = useApp((s) => s.chats[id]);
-  const entries = useApp((s) => s.entries[id]);
-  const older = useApp((s) => s.older[id]);
-  const streaming = useApp((s) => s.streaming[id]);
+  const subagents = useApp((s) => s.subagents[id]);
+  const subagent = subagentId ? subagents?.find((s) => s.id === subagentId) : undefined;
+  const entries = useApp((s) => s.entries[feedId]);
+  const chatEntries = useApp((s) => s.entries[id]);
+  const older = useApp((s) => s.older[feedId]);
+  const streaming = useApp((s) => s.streaming[feedId]);
   const activity = useApp((s) => s.activity[id] ?? null);
   const conn = useApp((s) => s.conn);
   const projectName = useApp((s) => s.projects.find((p) => p.id === chat?.projectId)?.name ?? chat?.projectId ?? '');
   const [loadError, setLoadError] = useState('');
   const outbox = useApp((s) => s.outbox);
-  const outgoing = outbox.filter((m) => m.chatId === id && !arrived(id, m.id));
+  const outgoing = outbox.filter((m) => m.chatId === feedId && !arrived(id, m.id));
   // Историю ещё не загрузили, а сообщение уже ждёт: показываем хотя бы его.
   const history = entries ?? (outgoing.length ? [] : undefined);
   const [returned, setReturned] = useState<Outgoing>();
   // dial — карточка у кольца контекста; context — пункт меню «Контекст»
   // (у Codex открывает ту же карточку, у Claude — экран с категориями и сжатием).
-  const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'dial' | 'title'>('none');
+  const [sheet, setSheet] = useState<'none' | 'menu' | 'mode' | 'model' | 'context' | 'dial' | 'title' | 'subagents'>('none');
   const [newCount, setNewCount] = useState(0);
   const agent = useAgent(chat);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -495,11 +494,13 @@ export function ChatScreen({ id, listHidden, toggleList }: {
   // Последний seq, который ты видел внизу: новые записи считаем по seq, ведь лента растёт и сверху.
   const seen = useRef(0);
   const offline = conn !== 'online';
+  // Непрочитанное есть только у самого чата, и под лентой субагента его не видно.
+  const reads = !subagentId && !covered;
 
   useEffect(() => {
     setLoadError('');
-    actions.openChat(id).catch((err) => setLoadError(err.message));
-  }, [id, conn === 'online']);
+    actions.openChat(feedId).catch((err) => setLoadError(err.message));
+  }, [feedId, conn === 'online']);
 
   const lastSeq = entries?.length ? entries[entries.length - 1].seq : 0;
   const firstSeq = entries?.length ? entries[0].seq : 0;
@@ -522,8 +523,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     stick.current = true;
     seen.current = 0;
     // Ушёл из чата — в памяти остаётся только последняя порция ленты.
-    return () => actions.closeChat(id);
-  }, [id]);
+    return () => actions.closeChat(feedId);
+  }, [feedId]);
 
   // Ранние записи вставили сверху: возвращаем на экран то, что ты читал.
   useLayoutEffect(() => {
@@ -551,14 +552,14 @@ export function ChatScreen({ id, listHidden, toggleList }: {
   // До верха меньше экрана (или лента короче экрана) — заранее грузим, что было раньше.
   function loadOlderNearTop() {
     const el = scrollRef.current;
-    if (el && older === 'more' && !offline && el.scrollTop < el.clientHeight) void actions.loadOlder(id, keepPosition);
+    if (el && older === 'more' && !offline && el.scrollTop < el.clientHeight) void actions.loadOlder(feedId, keepPosition);
   }
   useEffect(loadOlderNearTop, [id, firstSeq, older, offline]);
 
   // Непрочитанное снимаем, когда конец ленты действительно виден.
   useEffect(() => {
-    if (chat?.unread && stick.current && document.visibilityState === 'visible' && entries) void actions.markRead(id);
-  }, [chat?.unread, lastSeq, newCount]);
+    if (reads && chat?.unread && stick.current && document.visibilityState === 'visible' && entries) void actions.markRead(id);
+  }, [chat?.unread, lastSeq, newCount, reads]);
 
   // Лента меняет высоту без новой записи: догрузились картинки, появилось «пишет…»,
   // открылась/закрылась клавиатура, выросло поле ввода. Если ты внизу — остаёмся внизу.
@@ -631,7 +632,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     if (near) {
       seen.current = lastSeq;
       setNewCount(0);
-      if (chat?.unread) void actions.markRead(id);
+      if (reads && chat?.unread) void actions.markRead(id);
     }
   }
 
@@ -677,14 +678,15 @@ export function ChatScreen({ id, listHidden, toggleList }: {
     );
   }
 
-  const perms = pendingPermissions(entries, chat.pendingPermissions);
+  // Карточку субагента видно и в чате: иначе запрос остался бы незамеченным.
+  const perms = pendingPermissions(chatEntries, chat.pendingPermissions).filter((p) => !subagentId || p.subagent?.id === subagentId);
   const nextMode = chat.nextSettings?.mode ?? chat;
   const next = chat.nextSettings;
-  const working = chat.status === 'working' || chat.status === 'waiting';
+  const working = subagentId ? subagent?.status === 'running' : chat.status === 'working' || chat.status === 'waiting';
 
   return (
-    <main class="screen">
-      <header class="chat-head">
+    <main class={subagentId ? 'screen screen--subagent' : 'screen'} inert={covered}>
+      {subagentId ? <SubagentHead chat={chat} subagent={subagent} offline={offline} /> : <header class="chat-head">
         {navigation}
         <button type="button" class="chat-head__titles" onClick={() => setSheet('title')} aria-label={chat.title}>
           <Avatar name={projectName} small />
@@ -704,7 +706,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           open={sheet === 'dial' || (sheet === 'context' && agent.id === 'codex')}
           onOpen={() => setSheet('dial')} onClose={() => setSheet('none')} />
         <IconButton icon="more" label={t('chatScreen.menu')} size={24} onClick={() => setSheet('menu')} />
-      </header>
+      </header>}
       <OfflineBanner conn={conn} onRetry={reconnect} />
 
       <div class="chat-body">
@@ -740,7 +742,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
               {older === 'error' ? (
                 <>
                   <span>{t('chatScreen.olderFailed')}</span>
-                  <button type="button" class="btn btn--small" onClick={() => void actions.loadOlder(id, keepPosition)}>
+                  <button type="button" class="btn btn--small" onClick={() => void actions.loadOlder(feedId, keepPosition)}>
                     {t('common.retry')}
                   </button>
                 </>
@@ -751,7 +753,7 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           )}
           {loadError && !history ? (
             <Empty title={t('chatScreen.loadFailed')} text={loadError}>
-              <button class="btn" onClick={() => actions.openChat(id).then(() => setLoadError(''), (e) => setLoadError(e.message))}>
+              <button class="btn" onClick={() => actions.openChat(feedId).then(() => setLoadError(''), (e) => setLoadError(e.message))}>
                 {t('common.retry')}
               </button>
             </Empty>
@@ -759,7 +761,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
             <Empty title={t('chatScreen.loadingHistory')} />
           ) : history.length === 0 && !outgoing.length && !streaming && !working ? (
             <div class="feed__empty">
-              <Empty title={t('chatScreen.firstTask')} text={t('chatScreen.firstTaskHint', { agent: agent.name })} />
+              {subagentId ? <Empty title={t('subagents.empty')} />
+                : <Empty title={t('chatScreen.firstTask')} text={t('chatScreen.firstTaskHint', { agent: agent.name })} />}
             </div>
           ) : (
             <Feed
@@ -770,8 +773,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
               waiting={perms.length > 0}
               outgoing={outgoing}
               onTakeBack={chat.archived ? undefined : setReturned}
-              onRetry={chat.archived ? undefined : (text) => actions.send(chat.id, text).then(() => toBottom(false))}
-              onContinue={chat.archived || offline ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(() => toBottom(false))}
+              onRetry={chat.archived || subagentId ? undefined : (text) => actions.send(chat.id, text).then(() => toBottom(false))}
+              onContinue={chat.archived || offline || subagentId ? undefined : () => actions.send(chat.id, CONTINUE_TEXT).then(() => toBottom(false))}
             />
           )}
         </div>
@@ -798,7 +801,8 @@ export function ChatScreen({ id, listHidden, toggleList }: {
             }
           />
         )}
-        {chat.archived ? (
+        {!subagentId && <SubagentsBar list={subagents} onOpen={() => setSheet('subagents')} />}
+        {subagentId ? subagent && <SubagentComposer key={feedId} chat={chat} subagent={subagent} offline={offline} onSent={() => toBottom(false)} /> : chat.archived ? (
           <div class="archived-bar">
             <span class="hint">{t('chatScreen.archived')}</span>
             <button type="button" class="btn btn--small" onClick={() => actions.setArchived(chat.id, false)}>
@@ -827,9 +831,11 @@ export function ChatScreen({ id, listHidden, toggleList }: {
           onMode={() => setSheet('mode')}
           onModel={() => setSheet('model')}
           onContext={() => setSheet('context')}
+          onSubagents={subagents?.length ? () => setSheet('subagents') : undefined}
           onClose={() => dismissSheet(() => setSheet('none'))}
         />
       )}
+      {sheet === 'subagents' && <SubagentsSheet chatId={chat.id} list={subagents} onClose={() => dismissSheet(() => setSheet('none'))} />}
       {sheet === 'model' && (
         <ModelSheet
           chat={chat}

@@ -45,6 +45,7 @@ export function summarizeTool(name: string, input: Record<string, unknown>): str
     if (questions) return clip(questions.map((q) => q.question).join(' · '), SUMMARY_MAX);
   }
   const pick =
+    (name === 'SendMessage' ? str(input.summary) : undefined) ??
     str(input.command) ??
     str(input.file_path) ??
     str(input.notebook_path) ??
@@ -139,6 +140,17 @@ export function assistantEntries(content: unknown, narration: readonly number[] 
   return out;
 }
 
+/** Последний отчёт субагент отдаёт инструментом SubagentHandback. Для человека это обычный ответ. */
+const report = (b: Block) => (b.type === 'tool_use' && b.name === 'SubagentHandback' ? str((b.input as { message?: unknown } | null)?.message) : undefined);
+
+export function subagentEntries(content: unknown, narration?: readonly number[]): Entry[] {
+  const list = blocks(content).map((b) => {
+    const text = report(b);
+    return text ? { type: 'text', text } : b;
+  });
+  return assistantEntries(list, narration);
+}
+
 /** Результаты инструментов, которые приходят в сообщениях с ролью user. */
 export function toolResultEntries(content: unknown, save?: SaveImage): Entry[] {
   const out: Entry[] = [];
@@ -172,7 +184,7 @@ export function historyEntries(type: string, message: unknown, save?: SaveImage)
   const msg = (message && typeof message === 'object' ? message : {}) as { content?: unknown };
   if (type === 'assistant') {
     // В сохранённой истории пометок SDK нет. Текст есть только у реплик, у размышлений он пустой.
-    return assistantEntries(msg.content, blocks(msg.content).map((_, i) => i));
+    return subagentEntries(msg.content, blocks(msg.content).map((_, i) => i));
   }
   if (type !== 'user') return [];
   if (typeof msg.content === 'string') {

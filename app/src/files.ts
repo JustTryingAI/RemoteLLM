@@ -7,14 +7,14 @@ export function fileHash(target: FileLink) {
 }
 
 export function currentFile(): FileLink | undefined {
-  const match = /^#\/(?:chat\/[^/]+\/)?file\/([^/]+)\/(.+)$/.exec(location.hash);
+  const match = /^#\/(?:chat\/[^/]+\/(?:subagent\/[^/]+\/)?)?file\/([^/]+)\/(.+)$/.exec(location.hash);
   if (!match) return;
   try { return { project: decodeURIComponent(match[1]), file: decodeURIComponent(match[2]) }; }
   catch { return; }
 }
 
 export function openFile(target: FileLink) {
-  const chat = /^#\/chat\/[^/]+/.exec(location.hash)?.[0];
+  const chat = /^#\/chat\/[^/]+(?:\/subagent\/[^/]+)?/.exec(location.hash)?.[0];
   const hash = chat ? chat + fileHash(target).slice(1) : fileHash(target);
   if (hash === location.hash) return;
   const body = document.querySelector('.reader__body');

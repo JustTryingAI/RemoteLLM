@@ -12,6 +12,7 @@ export default {
   'feed.kindSubtask': 'Подзадача',
   'feed.kindSkill': 'Навык',
   'feed.kindWeb': 'Запрос в интернете',
+  'feed.kindAgentMessage': 'Сообщение агенту',
   'feed.kindChats': 'Список чатов',
   'feed.kindLetter': 'Сообщение агенту',
   'feed.kindQuestion': 'Вопрос',

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { ClaudeEngine, ClaudeSession } from '../src/engines/claude/index.js';
+import { Letters } from '../src/engines/claude/letters.js';
 import { ENGINES } from '../src/engines/index.js';
 import { Media } from '../src/media.js';
 import { Runtime } from '../src/runtime.js';
@@ -31,7 +32,7 @@ function setup(t: TestContext) {
       // Настоящая сессия без процесса Claude Code: вместо него записываем, что ему отправлено.
       session = Object.assign(Object.create(ClaudeSession.prototype), {
         opts, costBefore: 0, inTurn: false, acted: false, unanswered: false,
-        steerTarget: 'first', queue: [], steers: [],
+        steerTarget: 'first', queue: [], letters: new Letters(), steers: [],
         done: new Promise<void>(() => {}),
         close() {},
         input: { push: (m: Sent) => sent.push(m), close() {} },

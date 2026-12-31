@@ -10,6 +10,7 @@ export default {
   'feed.kindSubtask': 'Subtask',
   'feed.kindSkill': 'Skill',
   'feed.kindWeb': 'Web request',
+  'feed.kindAgentMessage': 'Message to an agent',
   'feed.kindChats': 'List of chats',
   'feed.kindLetter': 'Message to an agent',
   'feed.kindQuestion': 'Question',

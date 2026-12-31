@@ -27,6 +27,11 @@ function decideError(err: unknown): string {
   return closed ? t('permission.closed') : t('permission.sendFailed');
 }
 
+/** Кто спрашивает, если это субагент. */
+function Asker({ perm }: { perm: PermEntry }) {
+  return perm.subagent ? <p class="perm__note">{t('subagents.asks', { title: perm.subagent.title })}</p> : null;
+}
+
 /** Запрос от агента: вопрос с вариантами или разрешение на действие. */
 export function PermissionCard(props: CardProps) {
   const questions = props.perm.questions;
@@ -94,6 +99,7 @@ function QuestionCard(props: CardProps & { questions: AskQuestion[] }) {
 
   return (
     <section class="perm perm--ask" aria-label={loc(perm, 'title', perm.title)} aria-live="polite">
+      <Asker perm={perm} />
       <div class="perm__top">
         <span class="perm__label perm__label--ask">
           <Icon name="agent" size={16} />
@@ -289,6 +295,7 @@ function ApprovalCard(props: CardProps) {
 
   return (
     <section class="perm" aria-label={t('permission.needed')} aria-live="polite">
+      <Asker perm={perm} />
       <div class="perm__top">
         <span class="perm__label">
           <Icon name="alert" size={16} />

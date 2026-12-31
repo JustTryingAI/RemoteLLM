@@ -53,7 +53,7 @@ function session(t: TestContext, resume = false, ask?: SessionEvents['ask'], ful
       turnEnd: (r, queued) => ends.push({ ...r, queued }),
       ask: ask ?? (async () => ({ decision: 'deny', always: false })),
       activity() {}, model() {}, log() {}, context(summary) { contexts.push(summary); },
-      turnStart() { counts.turnStart++; }, messageRead() { counts.messageRead++; }, turnDropped() {}, background() {},
+      turnStart() { counts.turnStart++; }, messageRead() { counts.messageRead++; }, turnDropped() {}, background() {}, subagent() {}, subagentEntry() {}, relayed() {},
     },
   });
   t.after(() => s.close(0));

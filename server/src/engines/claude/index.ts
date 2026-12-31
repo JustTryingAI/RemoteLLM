@@ -11,6 +11,7 @@ import { MAIL_SERVER, MAIL_TOOLS } from '../../agentMail.js';
 import {
   getSessionInfo,
   getSessionMessages,
+  getSubagentMessages,
   listSessions,
   query,
   type CanUseTool,
@@ -44,7 +45,8 @@ import { localized, texts, textsOf, type Key, type Text } from '../../i18n/index
 import { HookRuns, hooksOffInFiles, listHooks } from './hooks.js';
 import { ClaudeLimits } from './limits.js';
 import { AsyncQueue } from '../../queue.js';
-import { askQuestions, assistantEntries, historyEntries, permissionDetail, toolResultEntries } from './convert.js';
+import { askQuestions, assistantEntries, historyEntries, permissionDetail, subagentEntries, toolResultEntries } from './convert.js';
+import { Letters } from './letters.js';
 
 const PROBE_TIMEOUT_MS = 60_000;
 const CONTEXT_EVERY_MS = 5_000;
@@ -204,6 +206,8 @@ export class ClaudeSession implements EngineSession {
   /** Итог хода с уточнениями: ждём, остановится Claude или начнёт по ним новый ход. */
   private ending?: TurnResult;
   private endingTimer?: NodeJS.Timeout;
+  /** Сообщения субагентам. */
+  private readonly letters = new Letters();
 
   constructor(
     private readonly opts: SessionOptions,
@@ -226,6 +230,9 @@ export class ClaudeSession implements EngineSession {
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         includeHookEvents: true,
+        // Без этого SDK присылает только действия субагентов, без их слов.
+        forwardSubagentText: true,
+        hooks: { PreToolUse: [{ matcher: 'SendMessage', hooks: [async (input) => this.letters.hook(input)] }] },
         ...sessionSettings(opts),
         canUseTool,
         ...(opts.mail ? {
@@ -286,6 +293,19 @@ export class ClaudeSession implements EngineSession {
       this.push({ message });
     }
     return true;
+  }
+
+  relay(message: { relay: string; id: string; title: string; text: string }): string {
+    return this.letters.relay(message);
+  }
+
+  async stopSubagent(id: string): Promise<void> {
+    await this.q.stopTask(id);
+  }
+
+  /** Агент закончил, а сообщения субагентам остались у него: он про них уже не вспомнит. */
+  private dropRelays(): void {
+    for (const { id, relay } of this.letters.drop()) this.opts.events.relayed(id, relay, false);
   }
 
   /** «Стоп» относится и к непрочитанному: иначе Claude сразу начнёт по нему новый ход. */
@@ -355,6 +375,7 @@ export class ClaudeSession implements EngineSession {
     } finally {
       this.queue = [];
       this.finish();
+      this.dropRelays();
     }
   }
 
@@ -368,6 +389,7 @@ export class ClaudeSession implements EngineSession {
     const waits = more || this.unanswered;
     const next = waits ? undefined : this.queue.shift();
     this.steerTarget = randomUUID();
+    if (!waits && !next) this.dropRelays();
     this.opts.events.turnEnd(result, waits || !!next);
     if (next) this.push(next);
   }
@@ -385,8 +407,26 @@ export class ClaudeSession implements EngineSession {
     // Ход начался, но итога не будет (см. пустой итог ниже).
     this.inTurn = false;
     const next = this.queue.shift();
-    if (next) this.push(next);
-    else this.opts.events.turnDropped();
+    if (next) return this.push(next);
+    this.dropRelays();
+    this.opts.events.turnDropped();
+  }
+
+  /** События о работе субагента. Команды и прочие фоновые задачи сюда не относятся. */
+  private subagentTask(msg: Extract<SDKMessage, { subtype: 'task_started' | 'task_notification' }>): void {
+    const ev = this.opts.events;
+    if (msg.subtype === 'task_started') {
+      if (msg.task_type !== 'local_agent' || msg.skip_transcript || msg.ambient) return;
+      ev.subagent({ id: msg.task_id, status: 'running', title: msg.description, toolUseId: msg.tool_use_id, task: msg.prompt });
+      return;
+    }
+    // Обёртка знает своих субагентов и чужой id пропустит.
+    ev.subagent({
+      id: msg.task_id,
+      status: msg.status === 'completed' ? 'done' : msg.status,
+      steps: msg.usage?.tool_uses,
+      durationMs: msg.usage?.duration_ms,
+    });
   }
 
   private handle(msg: SDKMessage): void {
@@ -407,6 +447,8 @@ export class ClaudeSession implements EngineSession {
         } else if (msg.subtype === 'background_tasks_changed') {
           // ambient — служебные наблюдатели, а не работа.
           ev.background(msg.tasks.filter((task) => !task.ambient).length);
+        } else if (msg.subtype === 'task_started' || msg.subtype === 'task_notification') {
+          this.subagentTask(msg);
         } else if (msg.subtype === 'session_state_changed') {
           if (msg.state === 'idle') this.settled();
         } else if (msg.subtype === 'status') {
@@ -432,7 +474,11 @@ export class ClaudeSession implements EngineSession {
       }
 
       case 'assistant': {
-        if (msg.parent_tool_use_id) return;
+        if (msg.parent_tool_use_id) {
+          const { narration_block_indexes: narration } = msg as { narration_block_indexes?: number[] };
+          if (msg.agent_id) for (const e of subagentEntries(msg.message.content, narration)) ev.subagentEntry(msg.agent_id, e);
+          return;
+        }
         this.acted = true;
         const model = msg.message.model;
         if (model && model !== '<synthetic>') ev.model(model);
@@ -443,10 +489,21 @@ export class ClaudeSession implements EngineSession {
         return;
       }
 
-      case 'user':
-        if (msg.parent_tool_use_id) return;
-        for (const e of toolResultEntries(msg.message.content, this.saveImage)) ev.entry(e);
+      case 'user': {
+        const results = toolResultEntries(msg.message.content, this.saveImage);
+        if (msg.parent_tool_use_id) {
+          const { agent_id: id } = msg as SDKUserMessage;
+          if (id) for (const e of results) ev.subagentEntry(id, e);
+          return;
+        }
+        for (const e of results) {
+          ev.entry(e);
+          const letter = e.kind === 'tool_result' ? this.letters.sent(e) : undefined;
+          if (letter?.relay) ev.relayed(letter.id, letter.relay, letter.ok);
+          else if (letter?.ok) ev.subagentEntry(letter.id, { kind: 'user', text: letter.text });
+        }
         return;
+      }
 
       case 'result': {
         // Сессию открыли заново, а её фоновую задачу оборвало: сначала приходит пустой итог этого
@@ -512,6 +569,7 @@ export class ClaudeSession implements EngineSession {
         title: o.title || texts('claudeWantsTool', { tool: o.displayName || toolName }),
         detail: permissionDetail(toolName, input, o.description),
         toolUseId: o.toolUseID,
+        ...(o.agentID ? { subagentId: o.agentID } : {}),
         ...(always ? { always } : {}),
       },
       o.signal,
@@ -543,6 +601,7 @@ export class ClaudeSession implements EngineSession {
         title: texts(questions.length > 1 ? 'claudeAsksQuestions' : 'claudeAsksQuestion'),
         detail: questions.map((q) => q.question).join('\n'),
         toolUseId: o.toolUseID,
+        ...(o.agentID ? { subagentId: o.agentID } : {}),
         questions,
       },
       o.signal,
@@ -676,17 +735,23 @@ export class ClaudeEngine implements Engine {
     }));
   }
 
+  private readonly saveImage = (block: unknown) => {
+    const data = imageBlockData(block);
+    return data ? this.ctx.saveImage(data) : undefined;
+  };
+
+  async loadSubagent(cwd: string, sessionId: string, id: string) {
+    const messages = await getSubagentMessages(sessionId, id, { dir: cwd });
+    return messages.length ? messages.flatMap((m) => historyEntries(m.type, m.message, this.saveImage)) : null;
+  }
+
   async loadSession(cwd: string, sessionId: string, limit: number) {
     const info = await getSessionInfo(sessionId, { dir: cwd });
     if (!info) return null;
     const messages = await getSessionMessages(sessionId, { dir: cwd });
-    const save = (block: unknown) => {
-      const data = imageBlockData(block);
-      return data ? this.ctx.saveImage(data) : undefined;
-    };
     const entries = messages
       .filter((m) => !m.parent_tool_use_id)
-      .flatMap((m) => historyEntries(m.type, m.message, save))
+      .flatMap((m) => historyEntries(m.type, m.message, this.saveImage))
       .slice(-limit);
     return { title: info.customTitle || info.summary || info.firstPrompt || texts('importedChat'), entries };
   }

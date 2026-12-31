@@ -9,7 +9,7 @@ import { loc, locale, t } from '../i18n';
 import { HookRun } from './HookRun';
 import { returnable, type Outgoing } from '../outbox';
 import { actions, useAgent, useApp } from '../store';
-import type { Peer, StoredEntry } from '../types';
+import type { Peer, StoredEntry, Subagent } from '../types';
 import { Icon, reserveBackEntry, toolIcon } from './common';
 import { imagePaths, ImageStrip, ImageViewer } from './Images';
 import { openFile, resolveFile } from '../files';
@@ -46,9 +46,12 @@ const KIND: Record<string, string> = {
   WebFetch: t('feed.kindWeb'),
   WebSearch: t('feed.kindWeb'),
   AskUserQuestion: t('feed.kindQuestion'),
+  SendMessage: t('feed.kindAgentMessage'),
   mcp__remotellm__list_chats: t('feed.kindChats'),
   mcp__remotellm__send_message: t('feed.kindLetter'),
 };
+
+export const toolKind = (name: string) => KIND[name] ?? name;
 
 const dayDate = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
 
@@ -234,10 +237,14 @@ function actionState(a: Action): { cls: string; text: string; icon?: string } {
   return { cls: 'ok', text: '', icon: 'check' };
 }
 
-function ActionItem({ action, onOpen }: { action: Action; onOpen?: (open: boolean) => void }) {
+/** Запуск субагента: нажатие открывает его ленту. */
+type Launched = { status?: Subagent['status']; open: () => void };
+
+function ActionItem({ action, launched, onOpen }: { action: Action; launched?: Launched; onOpen?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
-  const st = actionState(action);
+  // Вызов вернулся сразу, а субагент ещё работает.
+  const st = launched?.status === 'running' ? { cls: 'run', text: t('feed.running') } : actionState(action);
   const kind = KIND[action.use.name] ?? action.use.name;
   const summary = loc(action.use, 'summary', action.use.summary);
   const result = action.result;
@@ -251,9 +258,10 @@ function ActionItem({ action, onOpen }: { action: Action; onOpen?: (open: boolea
       <button
         type="button"
         class="action__row"
-        aria-expanded={open}
-        aria-label={`${kind}: ${summary}. ${st.text || t('common.done')}. ${open ? t('feed.collapse') : t('feed.showDetails')}`}
+        aria-expanded={launched ? undefined : open}
+        aria-label={`${kind}: ${summary}. ${st.text || t('common.done')}. ${launched ? t('subagents.openFeed') : open ? t('feed.collapse') : t('feed.showDetails')}`}
         onClick={() => {
+          if (launched) return launched.open();
           setOpen(!open);
           onOpen?.(!open);
         }}
@@ -268,6 +276,7 @@ function ActionItem({ action, onOpen }: { action: Action; onOpen?: (open: boolea
         <span class={`action__state action__state--${st.cls}`}>
           {st.cls === 'run' ? <span class="spinner" style={{ width: 14, height: 14 }} /> : st.icon && <Icon name={st.icon} size={16} />}
           {st.text}
+          {launched && <Icon name="chevron" size={16} />}
         </span>
       </button>
 
@@ -327,7 +336,7 @@ function ActionItem({ action, onOpen }: { action: Action; onOpen?: (open: boolea
   );
 }
 
-function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; onToggle: () => void }) {
+function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; launched: (action: Action) => Launched | undefined; onToggle: () => void }) {
   const { actions, open, onToggle } = props;
   const hooks = !!actions[0].hook;
   const running = actions.some(a => a.hook ? a.hook.status === 'running' : !a.result && !a.outcome);
@@ -392,7 +401,7 @@ function ActionGroup(props: { actions: Action[]; open: boolean; live: boolean; o
       {shown.length > 0 && (
         <div class="actions__list">
           {shown.map((a) => (
-            <ActionItem key={a.use.seq} action={a} onOpen={fixed ? (on) => on !== open && onToggle() : undefined} />
+            <ActionItem key={a.use.seq} action={a} launched={props.launched(a)} onOpen={fixed ? (on) => on !== open && onToggle() : undefined} />
           ))}
         </div>
       )}
@@ -495,6 +504,7 @@ export function Feed(props: {
 }) {
   const agent = useAgent(useApp((s) => s.chats[props.chatId]));
   const project = useApp(s => s.chats[props.chatId]?.projectId);
+  const subagents = useApp((s) => s.subagents[props.chatId]);
   const projects = useApp(s => s.projects);
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
 
@@ -514,6 +524,12 @@ export function Feed(props: {
     if (!image?.naturalWidth) return;
     reserveBackEntry();
     setPreview({ src: image.currentSrc || image.src, alt: image.alt || t('format.image') });
+  }
+
+  const openSubagent = (id: string) => go({ name: 'chat', id: props.chatId, subagent: id });
+  function launched({ use }: Action): Launched | undefined {
+    const sub = subagents?.find((s) => s.toolUseId === use.toolUseId);
+    return sub && { status: sub.status, open: () => openSubagent(sub.id) };
   }
 
   const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set());
@@ -538,7 +554,7 @@ export function Feed(props: {
     for (let i = props.entries.length - 1; i >= 0; i--) {
       const e = props.entries[i];
       // Письмо другого агента повторить нельзя: оно ушло бы от имени человека.
-      if (e.kind === 'user') return e.peer ? undefined : e;
+      if (e.kind === 'user') return e.peer || e.to ? undefined : e;
     }
   }, [props.entries]);
   // Ключ ответа — его номер от первой записи, с которой чат открыли: ранние записи,
@@ -584,7 +600,8 @@ export function Feed(props: {
       {items.map((item) => {
         const at = itemAt(item);
         const day = new Date(at).toDateString();
-        const datePill = item !== pending && day !== prevDay ? <div class="pill-note feed__day">{dayLabel(at)}</div> : null;
+        // У лент, прочитанных из записей агента, времени нет.
+        const datePill = at && item !== pending && day !== prevDay ? <div class="pill-note feed__day">{dayLabel(at)}</div> : null;
         if (item !== pending) prevDay = day;
         let body;
         switch (item.type) {
@@ -607,6 +624,16 @@ export function Feed(props: {
               </div>
             ) : (
               <>
+                {item.entry.relay && (
+                  <span class={`feed__delivery${item.relayed === false ? ' feed__delivery--failed' : ''}`} role="status">
+                    {t(item.relayed === undefined ? 'subagents.relaying' : item.relayed ? 'subagents.relayed' : 'subagents.notRelayed')}
+                  </span>
+                )}
+                {item.entry.to && (
+                  <button type="button" class="feed__delivery feed__to" onClick={() => openSubagent((item.entry as { to: { id: string } }).to.id)}>
+                    {t('subagents.to', { title: item.entry.to.title })}<Icon name="chevron" size={14} />
+                  </button>
+                )}
                 {(item.entry.delivery || item.entry.sentAt) && (
                   <span class="feed__delivery">
                     {[item.entry.sentAt && lateLabel(item.entry.sentAt, item.entry.at), item.entry.delivery && (item.entry.delivery === 'steer' ? t('feed.deliverySteer') : t('feed.deliveryQueue'))].filter(Boolean).join(' · ')}
@@ -633,6 +660,7 @@ export function Feed(props: {
                 actions={item.actions}
                 open={openGroups.has(item.key)}
                 live={liveGroup && item === lastItem}
+                launched={launched}
                 onToggle={() => toggle(item.key)}
               />
             );

@@ -18,6 +18,7 @@ RemoteLLM is a small server and a phone app (PWA) for [Claude Code](https://www.
 - **Approve commands and file edits** from the phone: allow once, deny with a note, or always allow.
 - **Answer the agent's questions** by picking an option or typing your own answer.
 - **Stop a turn** or queue the next message while the agent is still busy.
+- **Follow Claude's subagents**: see who is working and on what. You can write to each one or stop it on its own.
 - **Choose the model and effort**, and check context usage and your account's usage limits. In Claude chats, choose how large the context may grow before Claude compacts the history.
 - **Send and view images**, and open project files mentioned in replies.
 - **Continue a Claude Code session** you started on the computer.

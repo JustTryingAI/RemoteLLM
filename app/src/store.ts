@@ -5,7 +5,7 @@ import type { ImageScope, ToolSettings } from './types';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, Socket, token, type ConnState } from './api';
 import { loc, t } from './i18n';
-import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry } from './types';
+import type { Agent, Chat, EffortLevel, ImageUpload, ModelInfo, PermissionMode, Project, ServerEvent, SessionInfo, StoredEntry, Subagent } from './types';
 
 export type State = {
   codexImagePreviews?: boolean;
@@ -15,7 +15,9 @@ export type State = {
   conn: ConnState;
   projects: Project[];
   chats: Record<string, Chat>;
-  /** Лента чата — загружается, когда чат открыли: последняя порция и то, что догрузили выше. */
+  /** Субагенты открытых чатов. */
+  subagents: Record<string, Subagent[] | undefined>;
+  /** Лента чата или субагента (subagentFeed) — загружается, когда её открыли: последняя порция и то, что догрузили выше. */
   entries: Record<string, StoredEntry[] | undefined>;
   /** Есть ли на сервере записи раньше загруженных: more — есть, loading — грузятся, error — не загрузились. */
   older: Record<string, 'more' | 'loading' | 'error' | undefined>;
@@ -60,6 +62,7 @@ let state: State = {
   pickedAgent: localStorage.getItem(LAST_AGENT) ?? undefined,
   projects: [],
   chats: {},
+  subagents: {},
   entries: {},
   older: {},
   outbox: [],
@@ -290,7 +293,7 @@ export function logout(): void {
   void stored.clear();
   limitsByAgent.clear();
   token.clear();
-  set({ conn: 'offline', chats: {}, entries: {}, older: {}, outbox: [], streaming: {}, activity: {}, agents: undefined, loaded: false });
+  set({ conn: 'offline', chats: {}, subagents: {}, entries: {}, older: {}, outbox: [], streaming: {}, activity: {}, agents: undefined, loaded: false });
 }
 
 async function loadAll(): Promise<void> {
@@ -309,6 +312,7 @@ async function loadAll(): Promise<void> {
       codexImageScope: settings?.codexImageScope, agentMail: settings?.agentMail };
   });
   for (const id of Object.keys(state.entries)) void syncEntries(id);
+  for (const id of Object.keys(state.subagents)) void loadSubagents(id);
   // Сервер может запускать агента, чтобы проверить вход, — список чатов этого не ждёт.
   loadAgents();
 }
@@ -325,6 +329,15 @@ function loadAgents(): void {
     // иначе форма нового чата ждала бы запомненного агента бесконечно. После подключения спросит loadAll.
     agentsTimer = setTimeout(() => { if (state.conn === 'online') loadAgents(); }, AGENTS_RETRY_MS);
   });
+}
+
+/** Адрес ленты субагента. Стоит там же, где у обычной ленты id чата, поэтому загрузка и события у них общие. */
+export const subagentFeed = (chatId: string, id: string) => `${chatId}/subagents/${id}`;
+
+async function loadSubagents(chatId: string): Promise<void> {
+  // Старый сервер о субагентах не знает.
+  const list = await api.subagents(chatId).catch(() => undefined);
+  if (Array.isArray(list)) set((s) => ({ subagents: { ...s.subagents, [chatId]: list } }));
 }
 
 /** Записей в одной порции ленты: столько грузим при открытии чата и при прокрутке вверх. */
@@ -393,6 +406,14 @@ function handleEvent(ev: ServerEvent): void {
       return;
     case 'activity':
       set((s) => ({ activity: { ...s.activity, [ev.chatId]: ev.status } }));
+      return;
+    case 'subagent':
+      set((s) => {
+        const list = s.subagents[ev.chatId];
+        if (!list) return {}; // чат не открыт — список загрузится при открытии
+        const next = list.some((a) => a.id === ev.subagent.id) ? list.map((a) => (a.id === ev.subagent.id ? ev.subagent : a)) : [...list, ev.subagent];
+        return { subagents: { ...s.subagents, [ev.chatId]: next } };
+      });
       return;
     case 'devices':
       set((s) => ({ devicesRev: s.devicesRev + 1, paired: ev.paired ?? s.paired }));
@@ -467,8 +488,10 @@ export const actions = {
     const settings = await api.setToolPreviews(value);
     set({ codexImagePreviews: settings.codexImagePreviews, codexImageScope: settings.codexImageScope, agentMail: settings.agentMail });
   },
+  subagentsSeen: (chatId: string) => (state.demo ? Promise.resolve() : api.subagentsSeen(chatId)),
   openChat: async (chatId: string) => {
     if (state.demo) return;
+    if (!chatId.includes('/')) void loadSubagents(chatId); // не лента субагента
     if (!state.entries[chatId]) {
       const page = await api.entries(chatId, { limit: PAGE });
       set((s) => withWindow(s, chatId, page));

@@ -160,10 +160,35 @@ export type HookDetails = {
 /** Переписка агентов: у записи user — кто написал этому чату, у assistant — кому написал его агент. reply — ответ на сообщение отсюда, project — имя проекта, если он другой. */
 export type Peer = { chatId: string; title: string; agent: string; project?: string; reply?: boolean };
 
+/** Субагент чата: помощник, которого запустил его агент. Лента у него своя. */
+export type Subagent = {
+  id: string;
+  title: string;
+  /** Вызов инструмента, которым его запустили. */
+  toolUseId?: string;
+  status: 'running' | 'done' | 'failed' | 'stopped';
+  startedAt: string;
+  endedAt?: string;
+  /** Что делает сейчас. */
+  last?: { name: string; summary: string };
+  /** Остановлен человеком: сообщения больше не получает. */
+  locked?: boolean;
+  /** Закончил, а список после этого ещё не открывали. */
+  fresh?: boolean;
+  /** Работал до появления лент: сколько он работал, неизвестно. */
+  old?: boolean;
+};
+
 export type Entry =
   | { kind: 'hook'; runId: string; event: string; title: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'stopped'; durationMs?: number; details?: HookDetails }
   /** sendId — номер отправки этого клиента, sentAt — когда написано, если связь пропадала. */
-  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string }
+  | { kind: 'user'; text: string; images?: string[]; delivery?: 'queue' | 'steer'; peer?: Peer; sendId?: string; sentAt?: string;
+      /** Сообщение для субагента: его передаёт агент чата. */
+      to?: { id: string; title: string };
+      /** То же сообщение в ленте субагента. */
+      relay?: string }
+  /** Передано ли субагенту сообщение relay. */
+  | { kind: 'relayed'; relay: string; ok: boolean }
   | { kind: 'assistant'; text: string; startedAfterSeq?: number; peer?: Peer }
   | { kind: 'tool_use'; toolUseId: string; name: string; summary: string }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; preview: string; images?: string[] }
@@ -177,6 +202,8 @@ export type Entry =
       always?: { rule: string; scope: string };
       /** Вызов инструмента, о котором запрос. В старых записях нет. */
       toolUseId?: string;
+      /** Спрашивает субагент. */
+      subagent?: { id: string; title: string };
       /** Не разрешение, а вопросы агента: ответить или не отвечать. */
       questions?: AskQuestion[];
     }
@@ -222,4 +249,5 @@ export type ServerEvent =
   | { type: 'entry'; chatId: string; entry: StoredEntry }
   | { type: 'delta'; chatId: string; text: string; startedAfterSeq?: number }
   | { type: 'activity'; chatId: string; status: string | null }
+  | { type: 'subagent'; chatId: string; subagent: Subagent }
   | { type: 'devices'; paired?: { invite: string; name: string } };

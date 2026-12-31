@@ -15,6 +15,7 @@ import type {
   ServerEvent,
   SessionInfo,
   StoredEntry,
+  Subagent,
   ToolSettings,
   UsageLimits,
 } from './types';
@@ -144,6 +145,11 @@ export const api = {
     const scope = fullAccess ? 'full-access' : 'full-auto';
     return request<Chat>('POST', `/api/chats/${id}/${scope}`, { projectId, engineId, scope, confirmed: true });
   },
+  subagents: (id: string) => request<Subagent[]>('GET', `/api/chats/${id}/subagents`),
+  subagentsSeen: (id: string) => request<{ ok: true }>('POST', `/api/chats/${id}/subagents/seen`),
+  /** feed — адрес ленты субагента, см. subagentFeed. */
+  tellSubagent: (feed: string, text: string) => request<{ ok: true }>('POST', `/api/chats/${feed}/messages`, { text }),
+  stopSubagent: (feed: string) => request<{ ok: true }>('POST', `/api/chats/${feed}/stop`),
   interrupt: (id: string) => request<{ interrupted: boolean }>('POST', `/api/chats/${id}/interrupt`),
   answer: (id: string, requestId: string, decision: 'allow' | 'deny', always = false, message?: string, answers?: Record<string, string>) =>
     request<{ ok: true }>('POST', `/api/chats/${id}/permissions/${requestId}`, { decision, always, message, answers }),
