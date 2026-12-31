@@ -302,25 +302,28 @@ function CompactWindow({ chat, windows, summary, offline }: {
   const [error, setError] = useState('');
   const [changed, setChanged] = useState(false);
   const current = chat.compactWindow;
+  // Не выбирали — действует настройка агента на компьютере: показываем её число.
+  const shown = current ?? summary?.maxTokens;
   // Прежний сервер писал в modelWindow окно автосжатия. Если они равны, размеру модели не верим и ничего не прячем.
   const max = summary?.modelWindow !== summary?.maxTokens ? summary?.modelWindow : undefined;
-  const options = [null, ...windows.filter((w) => !max || w <= max || w === current)];
+  const options = [...new Set([...windows.filter((w) => !max || w <= max), ...(shown ? [shown] : [])])].sort((a, b) => a - b);
   const works = chat.status === 'working' || chat.status === 'waiting' || !!chat.background;
   // Сжатие начинается раньше предела на запас, который агент оставляет себе. Запас одинаков при любом пределе.
   const reserve = summary?.compactAt ? summary.maxTokens - summary.compactAt : 0;
   const over = !!current && !!summary && summary.totalTokens >= current - reserve;
   // Сессия ещё открыта с прежним пределом. Прежний сервер этого не сообщал: тогда судим по самому окну.
-  const old = summary?.compactWindow === undefined
-    ? changed || (!!current && !!summary && summary.maxTokens > current)
-    : summary.compactWindow !== (current ?? null) && summary.maxTokens !== current;
+  const old = !!current && (summary?.compactWindow === undefined
+    ? changed || (!!summary && summary.maxTokens > current)
+    : summary.compactWindow !== current && summary.maxTokens !== current);
 
-  async function pick(window: number | null) {
-    if (window === (current ?? null)) return;
+  // Уже выбранный предел тоже отправляем: последний выбор переходит в новые чаты.
+  async function pick(window: number) {
+    if (!windows.includes(window)) return;
     setBusy(true);
     setError('');
     try {
       await actions.setCompactWindow(chat.id, window);
-      setChanged(true);
+      if (window !== current) setChanged(true);
     } catch (err) {
       setError(t('modelContext.windowFailed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -333,11 +336,11 @@ function CompactWindow({ chat, windows, summary, offline }: {
       <span class="group__title" id="compact-window">{t('modelContext.windowTitle')}</span>
       <div class="ctx__windows" role="radiogroup" aria-labelledby="compact-window">
         {options.map((w) => {
-          const on = w === (current ?? null);
+          const on = w === shown;
           return (
-            <button key={w ?? 'default'} type="button" role="radio" aria-checked={on} class={`chip${on ? ' chip--on' : ''}`}
+            <button key={w} type="button" role="radio" aria-checked={on} class={`chip${on ? ' chip--on' : ''}`}
               disabled={busy || offline} onClick={() => pick(w)}>
-              {w === null ? t('modelContext.windowDefault') : limitText(w)}
+              {limitText(w)}
             </button>
           );
         })}

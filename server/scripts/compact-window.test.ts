@@ -118,6 +118,29 @@ test('an idle chat reopens with the new limit, its history goes on', async (t) =
   assert.equal(started[2].opts.compactWindow, undefined);
 });
 
+test('a new chat starts with the limit picked last', async (t) => {
+  const { store, runtime, started, patch, projectId } = await setup(t);
+  const limit = () => runtime.createChat(projectId).compactWindow;
+  const a = runtime.createChat(projectId);
+  assert.equal(a.compactWindow, undefined, 'nothing picked yet');
+  await patch(a.id, 500_000);
+  await wait(5);
+  const b = runtime.createChat(projectId);
+  assert.equal(b.compactWindow, 500_000);
+  await runtime.send(b.id, 'first');
+  assert.equal(started[0].opts.compactWindow, 500_000, 'from the very first message');
+  await wait(5);
+  await patch(a.id, 200_000);
+  assert.deepEqual([limit(), store.get(b.id)?.compactWindow], [200_000, 500_000], 'an older chat counts too, other chats keep theirs');
+  await wait(5);
+  await patch(b.id, 500_000);
+  assert.deepEqual([limit(), started[0].closed], [500_000, false], 'the same limit again is a pick, but the session stays open');
+  assert.equal(runtime.createChat(projectId, undefined, undefined, 'en', 'compact-no').compactWindow, undefined, 'another agent');
+  await wait(5);
+  await patch(b.id, null);
+  assert.equal(limit(), undefined, 'an older client can still go back to the computer setting');
+});
+
 test('a limit the agent does not offer is refused', async (t) => {
   const { store, runtime, patch, projectId } = await setup(t);
   const { id } = runtime.createChat(projectId);

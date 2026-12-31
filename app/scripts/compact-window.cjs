@@ -9,7 +9,7 @@ async function test(browser, width) {
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  const claude = { id: 'claude', name: 'Claude', product: 'Claude Code', compactWindows: [200000, 300000, 500000, 1000000] }
+  const claude = { id: 'claude', name: 'Claude', product: 'Claude Code', compactWindows: [200000, 300000, 400000, 500000, 1000000] }
   const chat = {
     id: 'a', projectId: 'demo', agent: claude, title: 'Чат', status: 'idle', started: true, updatedAt: new Date().toISOString(),
     pendingPermissions: [], permissionMode: 'default',
@@ -54,25 +54,25 @@ async function test(browser, width) {
 
   // Прежний сервер прислал окно автосжатия вместо окна модели: варианты больше него всё равно видны.
   await open()
-  assert.deepEqual(await limits.allInnerTexts(), ['Как на компьютере', '200 тыс.', '300 тыс.', '500 тыс.', '1 млн'])
-  assert.equal(await chosen(), 'Как на компьютере')
+  assert.deepEqual(await limits.allInnerTexts(), ['200 тыс.', '300 тыс.', '400 тыс.', '500 тыс.', '1 млн'])
+  assert.equal(await chosen(), '400 тыс.', 'не выбирали: показан предел с компьютера')
   assert.equal(await note.innerText(), '')
   await limits.nth(3).tap()
   await note.getByText('Новый предел подействует со следующего сообщения.').waitFor()
   assert.equal(await chosen(), '500 тыс.')
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `compact-${width}.png`) })
   // Занято 180 тыс., а при пределе 200 тыс. сжатие начинается со 167 тыс.
-  await limits.nth(1).tap()
-  await note.getByText('Уже занято 180 тыс.').waitFor()
-  await limits.nth(1).tap()
   await limits.nth(0).tap()
-  await note.getByText('со следующего сообщения').waitFor()
-  assert.deepEqual(patches, [{ compactWindow: 500000 }, { compactWindow: 200000 }, { compactWindow: null }], 'повторное нажатие ничего не шлёт')
+  await note.getByText('Уже занято 180 тыс.').waitFor()
+  await limits.nth(0).tap()
+  await limits.nth(2).tap()
+  await sheet.locator('.ctx__windows [aria-checked=true]').getByText('400 тыс.').waitFor()
+  assert.deepEqual(patches.map(p => p.compactWindow), [500000, 200000, 200000, 400000], 'повторное нажатие тоже выбор: он переходит в новые чаты')
 
   fail = true
-  await limits.nth(2).tap()
+  await limits.nth(1).tap()
   await sheet.locator('.form-error').getByText('Не удалось сменить предел').waitFor()
-  assert.equal(await chosen(), 'Как на компьютере')
+  assert.equal(await chosen(), '400 тыс.')
   fail = false
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'нет горизонтальной прокрутки')
   for (const box of await limits.evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right] })))
@@ -81,9 +81,10 @@ async function test(browser, width) {
   // Агент работает: сессию он сменит только после работы. Окно модели известно — больше него не предлагаем.
   chat.status = 'working'
   chat.context = { ...chat.context, maxTokens: 300000, compactAt: 267000, modelWindow: 500000 }
+  chat.compactWindow = undefined
   await open()
-  assert.deepEqual(await limits.allInnerTexts(), ['Как на компьютере', '200 тыс.', '300 тыс.', '500 тыс.'])
-  await limits.nth(2).tap()
+  assert.deepEqual(await limits.allInnerTexts(), ['200 тыс.', '300 тыс.', '400 тыс.', '500 тыс.'])
+  await limits.nth(3).tap()
   await note.getByText('когда Claude закончит работу').waitFor()
 
   // Подсказка держится и после закрытия окна, пока сессия работает с прежним пределом.
@@ -91,29 +92,35 @@ async function test(browser, width) {
   const session = compactWindow => ({ ...chat.context, totalTokens: 50000, percentage: 5, maxTokens: 1000000, compactAt: 967000, modelWindow: 1000000, compactWindow })
   chat.context = session(null)
   await open()
-  await note.getByText('когда Claude закончит работу и фоновые задачи. Пока показан прежний: 1 млн.').waitFor()
+  await note.getByText('когда Claude закончит работу и фоновые задачи. Пока показан прежний (1 млн).').waitFor()
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `compact-wait-${width}.png`) })
   chat.status = 'idle'
   await open()
-  await note.getByText('со следующего сообщения. Пока показан прежний: 1 млн.').waitFor()
+  await note.getByText('со следующего сообщения. Пока показан прежний (1 млн).').waitFor()
   // Прежний сервер о пределе сессии не сообщал: судим по самому окну.
   chat.context = session(undefined)
   await open()
-  await note.getByText('Пока показан прежний: 1 млн.').waitFor()
-  // Вернули прежний выбор или предел уже подействовал — ждать нечего.
+  await note.getByText('Пока показан прежний (1 млн).').waitFor()
+  // Вернули прежний размер или предел уже подействовал — ждать нечего.
   chat.context = session(null)
   await open()
-  await limits.nth(0).tap()
+  await limits.nth(4).tap()
   await note.locator('p').first().waitFor({ state: 'detached' })
   chat.compactWindow = 500000
   chat.context = { ...session(500000), maxTokens: 500000, compactAt: 467000 }
   await open()
   assert.equal(await chosen(), '500 тыс.')
   assert.equal(await note.innerText(), '')
-  // С выбором вернулись к настройке компьютера: по одному размеру окна этого не понять.
+  // На компьютере свой размер, которого сервер не предлагает: видно и его, но выбирать там нечего.
   chat.compactWindow = undefined
+  chat.context = { ...session(null), maxTokens: 250000, compactAt: 217000 }
   await open()
-  await note.getByText('Пока показан прежний: 500 тыс.').waitFor()
+  assert.deepEqual((await limits.allInnerTexts()).slice(0, 3), ['200 тыс.', '250 тыс.', '300 тыс.'])
+  assert.equal(await chosen(), '250 тыс.')
+  const sent = patches.length
+  await limits.nth(1).tap()
+  assert.equal(patches.length, sent)
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `compact-pc-${width}.png`) })
 
   // Автосжатие выключено на компьютере — предел ничего бы не менял.
   const live = on => () => ({ live: true, summary: chat.context, model: 'm', categories: [], memoryFiles: [], isAutoCompactEnabled: on })

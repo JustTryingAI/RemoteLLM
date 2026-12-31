@@ -667,7 +667,7 @@ export class ClaudeEngine implements Engine {
   readonly permissionModes = PERMISSION_MODES;
   readonly canSteer = true;
   readonly steerByDefault = true;
-  readonly compactWindows = [200_000, 300_000, 500_000, 1_000_000];
+  readonly compactWindows = [200_000, 300_000, 400_000, 500_000, 1_000_000];
   private readonly open = new Set<ClaudeSession>();
   private readonly limits = new ClaudeLimits();
 

@@ -29,6 +29,8 @@ export type Chat = {
   hooksOff?: boolean;
   /** Окно автосжатия этого чата в токенах; нет — как настроен агент на компьютере. */
   compactWindow?: number;
+  /** Когда предел выбрали в этом чате сами; нет — достался при создании чата. */
+  compactWindowAt?: string;
   id: string;
   projectId: string;
   /** Какой движок ведёт чат ('claude', 'codex'); нет — чат старый, его вёл Claude. */
@@ -308,6 +310,7 @@ export class Store {
     permissionMode: PermissionMode;
     sessionId?: string;
     started?: boolean;
+    compactWindow?: number;
   }): Chat {
     const now = new Date().toISOString();
     const chat: Chat = {
@@ -317,6 +320,7 @@ export class Store {
       queuePicked: [...this.chats.values()].find(c => c.projectId === input.projectId)?.queuePicked,
       confirmations: [...this.chats.values()].find(c => c.projectId === input.projectId)?.confirmations,
       hooksOff: [...this.chats.values()].find(c => c.projectId === input.projectId)?.hooksOff,
+      compactWindow: input.compactWindow,
       engine: input.engine,
       title: input.title,
       sessionId: input.sessionId ?? randomUUID(),

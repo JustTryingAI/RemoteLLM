@@ -600,9 +600,8 @@ export const actions = {
     if (state.demo) return putChat({ ...state.chats[chatId], modelChoice: model || undefined, effort: effort || undefined, fast });
     return putChat(await api.patchChat(chatId, { model, effort, fast }));
   },
-  /** window: null — как настроен агент на компьютере. */
-  setCompactWindow: async (chatId: string, window: number | null) => {
-    if (state.demo) return putChat({ ...state.chats[chatId], compactWindow: window ?? undefined });
+  setCompactWindow: async (chatId: string, window: number) => {
+    if (state.demo) return putChat({ ...state.chats[chatId], compactWindow: window });
     return putChat(await api.patchChat(chatId, { compactWindow: window }));
   },
   rename: (chatId: string, title: string) => patchChat(chatId, { title }),

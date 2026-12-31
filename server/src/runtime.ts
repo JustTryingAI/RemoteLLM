@@ -315,7 +315,18 @@ export class Runtime implements MailHost {
     const engine = this.newChatEngine(engineId);
     const permissionMode = mode ?? this.defaultMode(engine);
     this.assertMode(engine, permissionMode);
-    return this.store.create({ projectId, engine: engine.id, title: title?.trim() || t(lang, 'newChat'), permissionMode });
+    return this.store.create({
+      projectId, engine: engine.id, title: title?.trim() || t(lang, 'newChat'), permissionMode, compactWindow: this.lastCompactWindow(engine),
+    });
+  }
+
+  /** Предел автосжатия, выбранный последним в чатах этого движка: с ним начинаются новые чаты. */
+  private lastCompactWindow(engine: Engine): number | undefined {
+    const at = (c: Chat) => c.compactWindowAt ?? c.createdAt;
+    const [last] = this.store.list(true)
+      .filter((c) => (c.engine ?? LEGACY_ENGINE) === engine.id && (c.compactWindow || c.compactWindowAt))
+      .sort((a, b) => at(b).localeCompare(at(a)));
+    return engine.compactWindows?.find((w) => w === last?.compactWindow);
   }
 
   steering(chat: Chat) {
@@ -887,8 +898,9 @@ export class Runtime implements MailHost {
   setCompactWindow(chatId: string, window: number | undefined): void {
     const chat = this.chat(chatId);
     if (window !== undefined && !this.engineOf(chat).compactWindows?.includes(window)) throw new HttpError(400, 'compactWindowUnavailable');
-    if (window === chat.compactWindow) return;
-    this.store.update(chatId, { compactWindow: window });
+    const same = window === chat.compactWindow;
+    this.store.update(chatId, { compactWindow: window, compactWindowAt: new Date().toISOString() });
+    if (same) return;
     const live = this.live.get(chatId);
     if (live) this.reopen(live);
   }
