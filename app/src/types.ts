@@ -82,6 +82,8 @@ export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'persist
 export type ContextSummary = {
   percentage: number; totalTokens: number; maxTokens: number; at: string;
   model?: string; effort?: string; modelWindow?: number; compactAt?: number;
+  /** Предел автосжатия, с которым работала сессия; null — как на компьютере, нет поля — прежний сервер. */
+  compactWindow?: number | null;
 };
 
 /** Окно лимита аккаунта: израсходовано в процентах, сброс — секунды Unix. */

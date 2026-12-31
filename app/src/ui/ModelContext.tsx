@@ -309,6 +309,10 @@ function CompactWindow({ chat, windows, summary, offline }: {
   // Сжатие начинается раньше предела на запас, который агент оставляет себе. Запас одинаков при любом пределе.
   const reserve = summary?.compactAt ? summary.maxTokens - summary.compactAt : 0;
   const over = !!current && !!summary && summary.totalTokens >= current - reserve;
+  // Сессия ещё открыта с прежним пределом. Прежний сервер этого не сообщал: тогда судим по самому окну.
+  const old = summary?.compactWindow === undefined
+    ? changed || (!!current && !!summary && summary.maxTokens > current)
+    : summary.compactWindow !== (current ?? null) && summary.maxTokens !== current;
 
   async function pick(window: number | null) {
     if (window === (current ?? null)) return;
@@ -340,11 +344,13 @@ function CompactWindow({ chat, windows, summary, offline }: {
       </div>
       <p class="sheet__note">{t('modelContext.windowNote', { agent })}</p>
       <div aria-live="polite">
-        {over ? (
-          <p class="sheet__note">{t('modelContext.windowOver', { agent, used: tokens(summary.totalTokens) })}</p>
-        ) : changed && (
-          <p class="sheet__note">{t(works ? 'modelContext.windowAfterWork' : 'modelContext.windowNext', { agent })}</p>
+        {old && (
+          <p class="sheet__note">
+            {t(works ? 'modelContext.windowAfterWork' : 'modelContext.windowNext', { agent })}
+            {summary && ' ' + t('modelContext.windowOld', { max: limitText(summary.maxTokens) })}
+          </p>
         )}
+        {over && <p class="sheet__note">{t('modelContext.windowOver', { agent, used: tokens(summary.totalTokens) })}</p>}
       </div>
       {error && <p class="form-error" role="alert">{error}</p>}
     </div>

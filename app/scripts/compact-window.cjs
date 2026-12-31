@@ -85,7 +85,35 @@ async function test(browser, width) {
   assert.deepEqual(await limits.allInnerTexts(), ['Как на компьютере', '200 тыс.', '300 тыс.', '500 тыс.'])
   await limits.nth(2).tap()
   await note.getByText('когда Claude закончит работу').waitFor()
+
+  // Подсказка держится и после закрытия окна, пока сессия работает с прежним пределом.
+  chat.compactWindow = 500000
+  const session = compactWindow => ({ ...chat.context, totalTokens: 50000, percentage: 5, maxTokens: 1000000, compactAt: 967000, modelWindow: 1000000, compactWindow })
+  chat.context = session(null)
+  await open()
+  await note.getByText('когда Claude закончит работу и фоновые задачи. Пока показан прежний: 1 млн.').waitFor()
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `compact-wait-${width}.png`) })
   chat.status = 'idle'
+  await open()
+  await note.getByText('со следующего сообщения. Пока показан прежний: 1 млн.').waitFor()
+  // Прежний сервер о пределе сессии не сообщал: судим по самому окну.
+  chat.context = session(undefined)
+  await open()
+  await note.getByText('Пока показан прежний: 1 млн.').waitFor()
+  // Вернули прежний выбор или предел уже подействовал — ждать нечего.
+  chat.context = session(null)
+  await open()
+  await limits.nth(0).tap()
+  await note.locator('p').first().waitFor({ state: 'detached' })
+  chat.compactWindow = 500000
+  chat.context = { ...session(500000), maxTokens: 500000, compactAt: 467000 }
+  await open()
+  assert.equal(await chosen(), '500 тыс.')
+  assert.equal(await note.innerText(), '')
+  // С выбором вернулись к настройке компьютера: по одному размеру окна этого не понять.
+  chat.compactWindow = undefined
+  await open()
+  await note.getByText('Пока показан прежний: 500 тыс.').waitFor()
 
   // Автосжатие выключено на компьютере — предел ничего бы не менял.
   const live = on => () => ({ live: true, summary: chat.context, model: 'm', categories: [], memoryFiles: [], isAutoCompactEnabled: on })

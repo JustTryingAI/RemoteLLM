@@ -632,6 +632,7 @@ export class ClaudeSession implements EngineSession {
       ...(this.windows[u.model] ? { modelWindow: this.windows[u.model] } : {}),
       // Автосжатие можно выключить: тогда порога нет и считать до него нечего.
       ...(u.isAutoCompactEnabled && u.autoCompactThreshold ? { compactAt: u.autoCompactThreshold } : {}),
+      compactWindow: this.opts.compactWindow ?? null,
     };
   }
 

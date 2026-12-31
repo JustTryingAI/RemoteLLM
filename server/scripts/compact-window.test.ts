@@ -83,6 +83,15 @@ test('the compaction window is never reported as the model window', async () => 
   assert.deepEqual([known.modelWindow, known.maxTokens, known.compactAt], [1_000_000, 200_000, 167_000]);
 });
 
+test('the context tells which limit its session was opened with', async () => {
+  const usage = { model: 'm', totalTokens: 1, maxTokens: 1_000_000, percentage: 0, isAutoCompactEnabled: true, categories: [], memoryFiles: [] };
+  const limit = async (opts: { compactWindow?: number }) => {
+    const session = Object.assign(Object.create(ClaudeSession.prototype), { opts, windows: {}, q: { getContextUsage: async () => usage } }) as ClaudeSession;
+    return (await session.contextUsage()).summary.compactWindow;
+  };
+  assert.deepEqual([await limit({}), await limit({ compactWindow: 500_000 })], [null, 500_000]);
+});
+
 test('an idle chat reopens with the new limit, its history goes on', async (t) => {
   const { dir, store, runtime, started, patch, projectId } = await setup(t);
   const { id } = runtime.createChat(projectId);

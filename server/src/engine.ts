@@ -51,6 +51,8 @@ export type OutgoingImage = { type: ImageType; data: Buffer };
 export type ContextSummary = {
   percentage: number; totalTokens: number; maxTokens: number; at: string;
   model?: string; effort?: string; modelWindow?: number; compactAt?: number;
+  /** Предел автосжатия, с которым открыта сессия (SessionOptions.compactWindow); null — как настроен агент. */
+  compactWindow?: number | null;
 };
 
 /** Подробная заполненность контекста (как /context). Всё, кроме summary, необязательно. */
